@@ -304,7 +304,7 @@ export default function LeadPanel({ id, onClose, onNext, onPrev, onChanged }) {
                 {l.quotes.map((q) => (
                   <button key={q.id} type="button" onClick={() => navigate(`/dashboard/quotations/${q.id}`)} className="flex w-full items-center justify-between gap-3 px-3 py-2 text-left hover:bg-slate-50">
                     <span className="min-w-0 truncate"><b className="font-medium">{q.number}{q.revision ? `-R${q.revision}` : ''}</b> <span className="text-xs text-slate-500">{fmtDate(q.created_at)}</span></span>
-                    <span className="flex shrink-0 items-center gap-2"><span className="tabular-nums">{inr(q.grand_total)}</span><Chip tone={QUOTE_TONE[q.status]}>{{ draft: 'Draft', sent: 'Sent', accepted: 'Accepted', rejected: 'Not accepted', converted: 'Sold' }[q.status]}</Chip></span>
+                    <span className="flex shrink-0 items-center gap-2"><span className="tabular-nums">{inr(q.grand_total)}</span><Chip tone={QUOTE_TONE[q.status]}>{{ draft: 'Draft', sent: 'Sent', accepted: 'Confirmed', rejected: 'Not accepted', converted: 'Sold' }[q.status]}</Chip></span>
                   </button>
                 ))}
               </div>

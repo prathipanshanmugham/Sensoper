@@ -22,7 +22,7 @@ import { useLiveRefresh } from '../lib/liveSync';
 import { confirmAction } from '../components/kit/confirm';
 const STATUS_COLORS = { pending: 'bg-amber-100 text-amber-700', approved: 'bg-blue-100 text-blue-700', arrived: 'bg-violet-100 text-violet-700', qc_done: 'bg-teal-100 text-teal-700', completed: 'bg-emerald-100 text-emerald-700' };
 const BLANK_PO = { vendor_id: '', supplier_name: '', supplier_contact: '', items: [{ name: '', qty: '', unit_price: '', inventory_item_id: '', sku_code: '' }], expected_delivery: '', notes: '', location_id: '', po_number: '', skip_reason: '' };
-const STATUS_LABELS = { pending: 'Pending Approval', approved: 'Approved', arrived: 'Material Arrived', qc_done: 'QC Passed', completed: 'Completed' };
+const STATUS_LABELS = { pending: 'Pending Approval', approved: 'Approved', arrived: 'Material Arrived', qc_done: 'QC Passed', completed: 'Completed', rejected: 'Rejected' };
 
 export default function PurchaseInboundPage() {
   const { user, isAdmin, isManager, can } = useAuth();
@@ -327,8 +327,15 @@ export default function PurchaseInboundPage() {
                       <Badge className={`text-[10px] ${STATUS_COLORS[po.status] || ''}`}>{STATUS_LABELS[po.status] || po.status}</Badge>
                       {po.rfq_number && <button type="button" onClick={() => { setTab('requests'); setPrId(po.rfq_id); }} className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-800 ring-1 ring-emerald-200" data-testid={`po-rfq-${po.id}`}>From {po.rfq_number}</button>}
                       {po.direct_po && <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-900 ring-1 ring-amber-200" title={po.direct_reason}>No quotes: {po.direct_reason}</span>}
+                      {po.source === 'odoo' && <span className="rounded-full bg-violet-100 px-2 py-0.5 text-[10px] font-semibold text-violet-800" data-testid={`po-odoo-${po.id}`}>Odoo</span>}
                     </div>
-                    <p className="text-xs text-slate-500 mt-1">{po.items?.length || 0} items | ₹{(po.total_amount || 0).toLocaleString('en-IN')} | {new Date(po.created_at).toLocaleDateString('en-IN')}</p>
+                    <p className="text-xs text-slate-500 mt-1">{po.items?.length || 0} items | ₹{(po.total_amount || 0).toLocaleString('en-IN')}{po.grand_total ? ` + GST = ₹${po.grand_total.toLocaleString('en-IN')}` : ''} | {new Date(po.order_date || po.created_at).toLocaleDateString('en-IN')}</p>
+                    {po.source === 'odoo' && (
+                      <div className="mt-2 space-y-0.5 text-xs text-slate-600" data-testid={`po-odoo-lines-${po.id}`}>
+                        {(po.items || []).map((it, i) => <p key={i}>{it.name}: {it.qty_received || 0} of {it.qty} received</p>)}
+                        <p className="text-violet-800">Copied from Odoo — approve, receive and pay it in Odoo; the next sync brings the change here.</p>
+                      </div>
+                    )}
                     {po.transport && <p className="text-xs text-slate-400 mt-1"><Truck className="inline h-3 w-3 mr-1" />{po.transport.transporter} | {po.transport.vehicle}</p>}
                     {po.qc && <p className="text-xs text-slate-400 mt-1"><ClipboardCheck className="inline h-3 w-3 mr-1" />QC: {po.qc.overall}</p>}
                     {po.storage_location && <p className="text-xs text-slate-400 mt-1"><Package className="inline h-3 w-3 mr-1" />Location: {po.storage_location}</p>}
@@ -339,7 +346,7 @@ export default function PurchaseInboundPage() {
                       </div>
                     )}
                   </div>
-                  <div className="flex flex-wrap gap-1 shrink-0">
+                  {po.source !== 'odoo' && <div className="flex flex-wrap gap-1 shrink-0">
                     {po.status === 'pending' && can('can_approve_purchase') && <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => approvePo(po)} disabled={saving} data-testid={`approve-${po.id}`}>Approve</Button>}
                     {po.status === 'pending' && <Button size="sm" variant="outline" className="h-7 text-xs gap-1 text-rose-600 border-rose-200" onClick={() => handleDeletePo(po)} data-testid={`delete-po-${po.id}`}><Trash2 className="h-3 w-3" />Delete</Button>}
                     {po.status === 'approved' && <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => setActiveAction({ poId: po.id, type: 'arrival' })} data-testid={`arrival-${po.id}`}>Record Arrival</Button>}
@@ -352,7 +359,7 @@ export default function PurchaseInboundPage() {
                       </>
                     )}
                     {(isAdmin || isManager) && <HardDeleteButton type="purchase_order" id={po.id} label="Hard Delete" onDeleted={fetch} testid={`hard-delete-po-${po.id}`} />}
-                  </div>
+                  </div>}
                 </div>
               </CardContent>
             </Card>

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { toast } from 'sonner';
 import {
-  CloudDownload, KeyRound, Loader2, RefreshCw, Eye, Settings2, Plus, Table2, Trash2, Pencil, CheckCircle2, AlertTriangle, Users, Package, Contact, FileSpreadsheet,
+  CloudDownload, KeyRound, Loader2, RefreshCw, Eye, Settings2, Plus, Table2, Trash2, Pencil, CheckCircle2, AlertTriangle, Users, Package, Contact, FileSpreadsheet, PackageOpen, Layers,
 } from 'lucide-react';
 import { Button } from '../components/ui/button';
 import { Switch } from '../components/ui/switch';
@@ -12,10 +12,10 @@ import { PageHeader, Chip, Field, inputCls, errText, fmtDate, Loading } from '..
 import { confirmAction } from '../components/kit/confirm';
 import { odooAPI } from '../utils/api';
 import { useAuth } from '../contexts/AuthContext';
-import { SyncSetupDialog, TableDialog, PreviewDialog } from '../components/odoo/OdooDialogs';
+import { SyncSetupDialog, TableDialog, PreviewDialog, CatalogDialog } from '../components/odoo/OdooDialogs';
 
-const ICON = { contacts: Users, products: Package, leads: Contact, orders: FileSpreadsheet };
-const WHERE = { contacts: '/dashboard/odoo/data/customers', products: '/dashboard/inventory', leads: '/dashboard/leads', orders: '/dashboard/quotations' };
+const ICON = { contacts: Users, products: Package, leads: Contact, orders: FileSpreadsheet, purchases: PackageOpen };
+const WHERE = { contacts: '/dashboard/odoo/data/customers', products: '/dashboard/inventory', leads: '/dashboard/leads', orders: '/dashboard/quotations', purchases: '/dashboard/purchase-inbound' };
 const when = (iso) => (iso ? new Date(iso).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '');
 const daysSince = (iso) => (iso ? Math.floor((Date.now() - new Date(iso).getTime()) / 86400000) : 0);
 
@@ -122,6 +122,7 @@ export default function OdooSyncPage() {
   const [setup, setSetup] = useState(null);
   const [table, setTable] = useState(undefined);    // undefined = closed, null = new
   const [preview, setPreview] = useState(null);
+  const [catalogOpen, setCatalogOpen] = useState(false);
   const [busy, setBusy] = useState('');
   const poll = useRef(null);
 
@@ -180,7 +181,8 @@ export default function OdooSyncPage() {
   const counts = s.counts || {};
   const n = (v, one, many) => `${v || 0} ${v === 1 ? one : many}`;
   const countText = { contacts: `${n(counts.customers, 'customer', 'customers')} · ${n(counts.vendors, 'vendor', 'vendors')}`, products: n(counts.products, 'item', 'items'),
-    leads: n(counts.leads, 'lead', 'leads'), orders: n(counts.orders, 'quotation', 'quotations') };
+    leads: n(counts.leads, 'lead', 'leads'), orders: `${n(counts.orders, 'quotation', 'quotations')} · ${n(counts.sales, 'confirmed sale', 'confirmed sales')}`,
+    purchases: n(counts.purchases, 'purchase order', 'purchase orders') };
 
   return (
     <div className="mx-auto max-w-6xl space-y-4 p-4 sm:p-6" data-testid="odoo-page">
@@ -247,8 +249,9 @@ export default function OdooSyncPage() {
         <section className="rounded-xl border border-slate-200 bg-white p-4" data-testid="odoo-tables">
           <div className="mb-3 flex flex-wrap items-center gap-2">
             <Table2 className="h-5 w-5 text-slate-500" />
-            <div className="mr-auto"><h2 className="font-semibold text-slate-900">Other Odoo tables</h2><p className="text-xs text-slate-500">Any Odoo table — Studio models, custom apps — to look through and download in Sensoper.</p></div>
-            {canRun && <Button variant="outline" className="h-9 gap-1.5" onClick={() => setTable(null)} data-testid="odoo-add-table"><Plus className="h-4 w-4" />Add an Odoo table</Button>}
+            <div className="mr-auto"><h2 className="font-semibold text-slate-900">Other Odoo tables</h2><p className="text-xs text-slate-500">Invoices, payments, employees, projects, Studio and custom apps — anything else in Odoo, to look through and download here.</p></div>
+            {canRun && <Button className="h-9 gap-1.5 bg-emerald-600 text-white hover:bg-emerald-700" onClick={() => setCatalogOpen(true)} data-testid="odoo-bring-more"><Layers className="h-4 w-4" />Bring in more of Odoo</Button>}
+            {canRun && <Button variant="outline" className="h-9 gap-1.5" onClick={() => setTable(null)} data-testid="odoo-add-table"><Plus className="h-4 w-4" />Pick fields yourself</Button>}
           </div>
           {(s.tables || []).length === 0 ? <p className="py-3 text-sm text-slate-500">None yet.</p> : (
             <ul className="divide-y divide-slate-100">
@@ -306,6 +309,7 @@ export default function OdooSyncPage() {
 
       {setup && <SyncSetupDialog preset={setup} cfg={s.syncs?.[setup.key] || {}} onClose={() => setSetup(null)} onSaved={(d) => setS((x) => ({ ...x, ...d, counts: x.counts }))} />}
       {table !== undefined && <TableDialog table={table} onClose={() => setTable(undefined)} onSaved={() => load()} />}
+      {catalogOpen && <CatalogDialog onClose={() => setCatalogOpen(false)} onAdded={(d) => { load(); if (d.added?.length) run('all'); }} />}
       {preview && <PreviewDialog title={preview.title} data={preview.data} onClose={() => setPreview(null)} onRun={canRun ? () => run(preview.name) : null} />}
     </div>
   );

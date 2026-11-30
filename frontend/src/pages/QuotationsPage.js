@@ -41,7 +41,7 @@ export default function QuotationsPage() {
     { keys: 'enter', when: () => !!items[sel], run: () => navigate(`/dashboard/quotations/${items[sel].id}`) },
   ], [items, sel]);
 
-  const tabs = [['open', 'Open', (c.draft || 0) + (c.sent || 0)], ['draft', 'Drafts'], ['sent', 'Sent'], ['accepted', 'Accepted', c.accepted], ['expired', 'Expired'],
+  const tabs = [['open', 'Open', (c.draft || 0) + (c.sent || 0)], ['draft', 'Drafts'], ['sent', 'Sent'], ['accepted', 'Confirmed', c.accepted], ['expired', 'Expired'],
     ['converted', 'Sold'], ['rejected', 'Not accepted'], ['all', 'All']];
 
   return (
@@ -56,7 +56,7 @@ export default function QuotationsPage() {
 
       <div className="grid grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-4">
         <Tile label="Out with customers" value={c.sent || 0} sub={c.open_value ? `${inrShort(c.open_value)} sent or accepted` : 'Sent, waiting for a yes'} icon={Send} onClick={() => setTab('sent')} testid="q-tile-sent" />
-        <Tile label="Accepted — make the sale" value={c.accepted || 0} sub="Ready to bill" icon={CheckCircle2} tone={c.accepted ? 'good' : undefined} onClick={() => setTab('accepted')} testid="q-tile-accepted" />
+        <Tile label="Confirmed — to bill" value={c.accepted || 0} sub="Ready to bill" icon={CheckCircle2} tone={c.accepted ? 'good' : undefined} onClick={() => setTab('accepted')} testid="q-tile-accepted" />
         <Tile label="Expired" value={c.expired || 0} sub="Past their 'valid till' date" icon={Clock} tone={c.expired ? 'warn' : undefined} onClick={() => setTab('expired')} testid="q-tile-expired" />
         <Tile label="Sold this month" value={c.converted_month || 0} sub={c.converted_month_value ? inrShort(c.converted_month_value) : '—'} icon={Receipt} onClick={() => setTab('converted')} testid="q-tile-sold" />
       </div>

@@ -1109,7 +1109,7 @@ export const quotesAPI = {
   get: (id) => api.get(`/material-quotes/${id}`),
   create: (data) => api.post('/material-quotes', data),
   update: (id, data) => api.put(`/material-quotes/${id}`, data),
-  setStatus: (id, status, reason = '') => api.post(`/material-quotes/${id}/status`, { status, reason }),
+  setStatus: (id, status, reason = '', extra = {}) => api.post(`/material-quotes/${id}/status`, { status, reason, ...extra }),
   duplicate: (id) => api.post(`/material-quotes/${id}/duplicate`),
   remove: (id) => api.delete(`/material-quotes/${id}`),
 };
@@ -1136,4 +1136,6 @@ export const odooAPI = {
   editTable: (key, data) => api.put(`/odoo/tables/${key}`, data),
   removeTable: (key) => api.delete(`/odoo/tables/${key}`),
   data: (key, params = {}) => api.get(`/odoo/data/${key}`, { params }),
+  catalog: () => api.get('/odoo/catalog'),
+  addTables: (models) => api.post('/odoo/tables/bulk', { models }),
 };
