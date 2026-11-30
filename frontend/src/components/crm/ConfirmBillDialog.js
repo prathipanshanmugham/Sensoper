@@ -27,7 +27,7 @@ export default function ConfirmBillDialog({ quote, total, onClose, onConfirm }) 
 
   return (
     <Dialog open onOpenChange={(o) => !o && !busy && onClose()}>
-      <DialogContent className="max-w-md" data-testid="confirm-bill-dialog">
+      <DialogContent className="max-w-lg" data-testid="confirm-bill-dialog">
         <DialogHeader>
           <DialogTitle>Confirm and bill {quote.display_number}</DialogTitle>
           <DialogDescription>This is a store sale, so confirming it makes the GST invoice in Direct sales and takes the items out of stock.</DialogDescription>
@@ -39,12 +39,15 @@ export default function ConfirmBillDialog({ quote, total, onClose, onConfirm }) 
           </div>
           <div>
             <label className="mb-1 block text-xs font-medium text-slate-700" htmlFor="cb-paid">Paid now</label>
-            <div className="flex gap-2">
-              <input id="cb-paid" type="number" inputMode="decimal" min="0" className={`${inputCls} w-36`} value={paid} onChange={(e) => setPaid(e.target.value)} data-testid="cb-paid" />
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative w-40 shrink-0">
+                <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-slate-500">₹</span>
+                <input id="cb-paid" type="number" inputMode="decimal" min="0" className={`${inputCls} pl-7`} value={paid} onChange={(e) => setPaid(e.target.value)} data-testid="cb-paid" />
+              </div>
               <div className="flex flex-wrap gap-1" role="radiogroup" aria-label="Paid by">
                 {MODES.map(([v, l]) => (
                   <button key={v} type="button" role="radio" aria-checked={mode === v} onClick={() => setMode(v)} data-testid={`cb-mode-${v}`}
-                    className={`h-10 rounded-md border px-2.5 text-sm ${mode === v ? 'border-emerald-500 bg-emerald-50 font-medium text-emerald-900' : 'border-slate-200 text-slate-600 hover:bg-slate-50'}`}>{l}</button>
+                    className={`h-9 rounded-md border px-2.5 text-sm ${mode === v ? 'border-emerald-500 bg-emerald-50 font-medium text-emerald-900' : 'border-slate-200 text-slate-600 hover:bg-slate-50'}`}>{l}</button>
                 ))}
               </div>
             </div>

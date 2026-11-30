@@ -147,9 +147,8 @@ export async function generateCeoSummaryPDF({ data, company = {}, locationLabel 
   text(`New leads ${h.new_leads.value} · quotations open ${compact(data.pipeline.quotes_open_value)} · quotes won ${data.pipeline.quotes_won}${data.pipeline.quote_win_rate != null ? ` (${data.pipeline.quote_win_rate}%)` : ''}`, R, yr, { size: 6.6, color: INK2 });
   y = Math.max(yl, yr + 4) + 6;
 
-  // page 2
-  doc.addPage();
-  y = 16;
+  const need = (h) => { if (y + h > 280) { doc.addPage(); y = 16; } };
+  need(50);
   let a = title('Owed to us, by age', L, y, 'Unpaid bills today');
   a = bars(L, a + 1, data.owed.bands, RAMP);
   let b = title('Spending', R, y, `${data.period.label} · expenses entered in Accounts`);
@@ -157,6 +156,7 @@ export async function generateCeoSummaryPDF({ data, company = {}, locationLabel 
   text(`Purchases placed ${compact(data.spending.purchases.value)} · open purchase orders ${compact(data.spending.open_po_value)} (${data.spending.open_po_count})`, R, b, { size: 6.6, color: INK2 });
   y = Math.max(a, b + 4) + 6;
 
+  need(10 + Math.max(data.owed.top.length * 5, data.people.length * 7) + 8);
   if (data.owed.top.length) {
     autoTable(doc, {
       startY: y, margin: { left: L, right: PW - L - colW }, tableWidth: colW, head: [['Owe the most', 'Amount']], theme: 'plain',
@@ -167,13 +167,15 @@ export async function generateCeoSummaryPDF({ data, company = {}, locationLabel 
   }
   let pY = title('Who sold the most', R, y, data.period.label);
   pY = data.people.length ? bars(R, pY + 1, data.people.map((p) => ({ label: p.name, value: p.revenue })), S1) : pY + 4;
-  y = Math.max(doc.lastAutoTable?.finalY || y, pY) + 8;
+  y = Math.max(data.owed.top.length ? doc.lastAutoTable.finalY : y, pY) + 8;
 
   if (data.consolidated && data.branches.length) {
+    need(12 + data.branches.length * 7);
     let by = title('Branches', L, y, `Revenue, ${data.period.label}`);
     by = bars(L, by + 1, data.branches.map((x) => ({ label: x.name, value: x.revenue })), S1);
     y = by + 4;
   }
+  need(22 + data.stock.top_items.length * 5);
   let py = title('Projects and stock', L, y);
   text(`kW won ${Math.round(data.projects.kw_won.value * 10) / 10} · kW installed ${Math.round(data.projects.kw_completed.value * 10) / 10}`, L, py + 1, { size: 7.5 });
   text(`Stock value ${compact(data.stock.value)} · ${data.stock.low} items low on stock`, L, py + 5.5, { size: 7.5 });

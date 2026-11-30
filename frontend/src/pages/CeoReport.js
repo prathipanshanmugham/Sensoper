@@ -36,7 +36,7 @@ const day = (d) => (d ? new Date(`${d}T00:00:00`).toLocaleDateString('en-IN', { 
 
 function Delta({ cur, prev, goodUp = true, against }) {
   if (!prev && !cur) return <span className="text-xs text-slate-400">No change</span>;
-  if (!prev) return <span className="text-xs text-slate-500">New — nothing in {against}</span>;
+  if (!prev) return <span className="text-xs text-slate-500">Nothing {against === 'before' ? 'before' : `in ${against}`}</span>;
   const pct = ((cur - prev) / Math.abs(prev)) * 100;
   const flat = Math.abs(pct) < 0.5;
   const good = flat ? null : (pct > 0) === goodUp;
@@ -112,6 +112,7 @@ function TrendTip({ active, payload, label }) {
 }
 
 const SERIES = [['revenue', 'Revenue', VIZ.s1], ['received', 'Money received', VIZ.s2], ['spent', 'Spent', VIZ.s3]];
+const SHORT = { revenue: 'Revenue', received: 'Received', spent: 'Spent' };
 
 function EndLabel({ viewBox, value, name, color, offset = 0 }) {   // direct label at a line's last point
   if (!viewBox) return null;
@@ -212,7 +213,7 @@ export default function CeoReport({ embedded = false }) {
                 <ResponsiveContainer width="100%" height="100%">
                   <AreaChart data={trend} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
                     <defs><linearGradient id="ceoRev" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor={VIZ.s1} stopOpacity={0.18} /><stop offset="100%" stopColor={VIZ.s1} stopOpacity={0} /></linearGradient></defs>
-                    <XAxis dataKey="month" tickFormatter={monthName} tick={{ fontSize: 11, fill: VIZ.ink2 }} axisLine={{ stroke: VIZ.axis }} tickLine={false} interval={1} />
+                    <XAxis dataKey="month" tickFormatter={monthName} tick={{ fontSize: 11, fill: VIZ.ink2 }} axisLine={{ stroke: VIZ.axis }} tickLine={false} interval={1} padding={{ left: 12, right: 12 }} />
                     <YAxis hide domain={[0, 'auto']} />
                     <Tooltip content={<TrendTip />} cursor={{ stroke: VIZ.axis }} />
                     <Area type="monotone" dataKey="revenue" name="Revenue" stroke={VIZ.s1} strokeWidth={2} fill="url(#ceoRev)" dot={false} activeDot={{ r: 4, stroke: '#fff', strokeWidth: 2 }} />
@@ -224,13 +225,13 @@ export default function CeoReport({ embedded = false }) {
           </section>
 
           <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
-            <Stat label="Money received" value={compact(h.received.value)} to="/dashboard/credits" testid="ceo-received"><Delta cur={h.received.value} prev={h.received.prev} against={against} /></Stat>
-            <Stat label="Gross profit" value={compact(h.gross_profit.value)} testid="ceo-profit">
-              {margin != null ? <span className="text-xs text-slate-500">{margin}% of revenue · <Delta cur={h.gross_profit.value} prev={h.gross_profit.prev} against="before" /></span> : <Delta cur={h.gross_profit.value} prev={h.gross_profit.prev} against={against} />}
+            <Stat label="Money received" value={compact(h.received.value)} to="/dashboard/credits" testid="ceo-received"><Delta cur={h.received.value} prev={h.received.prev} against="before" /></Stat>
+            <Stat label={margin != null ? `Gross profit · ${margin}% of revenue` : 'Gross profit'} value={compact(h.gross_profit.value)} testid="ceo-profit">
+              <Delta cur={h.gross_profit.value} prev={h.gross_profit.prev} against="before" />
             </Stat>
-            <Stat label="Spent" value={compact(h.spent.value)} to="/dashboard/credits?section=expenses" testid="ceo-spent"><Delta cur={h.spent.value} prev={h.spent.prev} goodUp={false} against={against} /></Stat>
+            <Stat label="Spent" value={compact(h.spent.value)} to="/dashboard/credits?section=expenses" testid="ceo-spent"><Delta cur={h.spent.value} prev={h.spent.prev} goodUp={false} against="before" /></Stat>
             <Stat label="Cash in hand" value={compact(h.cash_in_hand.value)} to="/dashboard/credits?section=accounts" testid="ceo-cash">
-              <span className="text-xs text-slate-500">{h.cash_in_hand.counted_on ? `Counted ${day(h.cash_in_hand.counted_on)}, kept up to date` : 'Count the cash once in Accounts'}{h.bank.value ? ` · bank ${compact(h.bank.value)}` : ''}</span>
+              <span className="text-xs text-slate-500">{h.cash_in_hand.counted_on ? `Counted ${day(h.cash_in_hand.counted_on)}, updated since` : 'Count the cash once in Accounts'}{h.bank.value ? ` · bank ${compact(h.bank.value)}` : ''}</span>
             </Stat>
             <Stat label="Owed to us" value={compact(h.owed_to_us.value)} to="/dashboard/credits" testid="ceo-owed">
               <span className="text-xs text-slate-500">{h.owed_to_us.customers} customer{h.owed_to_us.customers === 1 ? '' : 's'}, today</span>
@@ -255,14 +256,14 @@ export default function CeoReport({ embedded = false }) {
             ) : (
               <div className="h-[260px]">
                 <ResponsiveContainer width="100%" height="100%">
-                  <LineChart data={trend} margin={{ top: 8, right: 132, bottom: 0, left: 4 }}>
+                  <LineChart data={trend} margin={{ top: 8, right: 124, bottom: 0, left: 4 }}>
                     <CartesianGrid stroke={VIZ.grid} vertical={false} />
                     <XAxis dataKey="month" tickFormatter={monthName} tick={{ fontSize: 11, fill: VIZ.ink2 }} axisLine={{ stroke: VIZ.axis }} tickLine={false} />
                     <YAxis tickFormatter={compact} tick={{ fontSize: 11, fill: VIZ.ink2 }} axisLine={false} tickLine={false} width={64} />
                     <Tooltip content={<TrendTip />} cursor={{ stroke: VIZ.axis }} />
                     {SERIES.map(([k, l, c], si) => (
                       <Line key={k} type="monotone" dataKey={k} name={l} stroke={c} strokeWidth={2} dot={false} activeDot={{ r: 4, stroke: '#fff', strokeWidth: 2 }} isAnimationActive={false}
-                        label={(p) => (p.index === lastIdx ? <EndLabel key={k} viewBox={{ x: p.x, y: p.y }} value={p.value} name={l} color={c} offset={(si - 1) * 13} /> : null)} />
+                        label={(p) => (p.index === lastIdx ? <EndLabel key={k} viewBox={{ x: p.x, y: p.y }} value={p.value} name={SHORT[k] || l} color={c} offset={(si - 1) * 13} /> : null)} />
                     ))}
                   </LineChart>
                 </ResponsiveContainer>

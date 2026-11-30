@@ -398,7 +398,7 @@ SYNONYMS: Dict[str, Tuple[str, ...]] = {
     "outstanding": ("credits", "due", "pending", "balance"),
     "owed": ("credits", "outstanding"), "receivable": ("credits", "outstanding"), "overdue": ("credits", "outstanding"),
     "invoice": ("invoice", "credits", "sales", "billing", "gst"), "bill": ("invoice", "credits", "billing"),
-    "stock": ("inventory", "items", "stock"), "inventory": ("inventory", "items", "stock"), "store": ("inventory", "storage"),
+    "stock": ("inventory", "items", "stock"), "inventory": ("inventory", "items", "stock"),
     "panel": ("inventory", "items", "module", "solar"), "module": ("inventory", "items"), "inverter": ("inventory", "items"),
     "battery": ("inventory", "items"), "cable": ("inventory", "items"), "material": ("inventory", "items", "material", "material-quotes"),
     "customer": ("customer", "client", "projects", "credits"), "client": ("client", "customer", "projects"),
@@ -426,6 +426,9 @@ SYNONYMS: Dict[str, Tuple[str, ...]] = {
     "event": ("calendar", "events"), "meeting": ("calendar",), "todo": ("dashboard",), "task": ("dashboard",),
     "approval": ("approvals", "inbox"), "approve": ("approve", "approvals"), "investor": ("investors",),
     "subsidy": ("subsidy",), "reading": ("readings", "generation"), "generation": ("readings",),
+    "cash": ("cash-book", "accounts"), "hand": ("cash-book",), "ceo": ("reports/ceo", "ceo"), "kpi": ("reports/ceo", "ceo"),
+    "summary": ("reports/ceo", "summary"), "collection": ("reports/ceo", "payments", "credits"), "odoo": ("odoo",),
+    "confirm": ("material-quotes", "status"), "store": ("inventory", "storage", "material-quotes"),
 }
 
 _SPLIT = re.compile(r"[^a-z0-9]+")
