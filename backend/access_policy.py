@@ -37,7 +37,7 @@ SECTIONS: List[Dict[str, Any]] = [
     {"id": "home", "label": "Home", "pages": [
         _page("module_dashboard", "Home", "The starting screen: today’s to-dos and quick buttons.", actions=(V,), always=True,
               staff=(V,), manager=(V,)),
-        _page("module_ceo_dashboard", "Business health", "Revenue, profit, cash and the Company Health Score (Home → Business health).",
+        _page("module_ceo_dashboard", "CEO report", "The business on one page: sales, money received, cash, dues, pipeline and branches (Reports → CEO report, Home → Business health).",
               actions=(V, X), manager=(V, X)),
     ]},
     {"id": "daily", "label": "Daily work", "pages": [
@@ -456,6 +456,7 @@ for m, pat in [("GET", "/api/inventory/items*"), ("GET", "/api/inventory/alerts"
 
 # pages
 rule("GET", "/api/dashboard/ceo", page("module_ceo_dashboard", V))
+rule("GET", "/api/reports/ceo", page("module_ceo_dashboard", V))
 rule("GET", "/api/dashboard/health/history", page("module_ceo_dashboard", V))
 rule("POST", "/api/dashboard/health/snapshot", page("module_ceo_dashboard", V))
 rule("POST", "/api/attendance/check-*", page("module_attendance", C))

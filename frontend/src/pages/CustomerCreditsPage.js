@@ -19,7 +19,7 @@ import { toast } from 'sonner';
 const STATUS_COLORS = { active: 'bg-blue-100 text-blue-700', overdue: 'bg-red-100 text-red-700', closed: 'bg-emerald-100 text-emerald-700' };
 
 export default function CustomerCreditsPage() {
-  const [section, setSection] = useState('customer');
+  const [section, setSection] = useState(() => { const v = new URLSearchParams(window.location.search).get('section'); return ['customer', 'credits', 'accounts', 'expenses', 'gst'].includes(v) ? v : 'customer'; });
   const [credits, setCredits] = useState([]);
   const [loading, setLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);

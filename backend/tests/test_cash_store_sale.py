@@ -205,3 +205,53 @@ def test_confirming_a_store_sale_quotation_bills_it(app, loop, world):
         r = await world["ravi"].post(f"/api/material-quotes/{q4['id']}/status", json={"status": "accepted"})
         assert r.status_code == 200 and r.json()["status"] == "converted", r.text
     run(loop, go())
+
+
+def test_period_ranges():
+    import ceo_report
+    from datetime import date
+    t = date(2026, 11, 30)
+    m = ceo_report.period_range("this_month", today=t)
+    assert (m["start"], m["end"], m["prev_start"], m["prev_end"]) == ("2026-11-01", "2026-11-30", "2026-10-01", "2026-10-30")
+    lm = ceo_report.period_range("last_month", today=t)
+    assert (lm["start"], lm["end"], lm["prev_start"], lm["prev_end"]) == ("2026-10-01", "2026-10-31", "2026-09-01", "2026-09-30")
+    q = ceo_report.period_range("this_quarter", today=t)          # Oct–Dec is Q3 of the Indian FY
+    assert q["start"] == "2026-10-01" and q["prev_start"] == "2026-07-01" and q["prev_end"] == "2026-09-30" and q["label"].startswith("Q3")
+    q1 = ceo_report.period_range("this_quarter", today=date(2027, 2, 10))
+    assert q1["start"] == "2027-01-01" and q1["prev_start"] == "2026-10-01" and q1["label"].startswith("Q4")
+    fy = ceo_report.period_range("this_fy", today=t)
+    assert fy["start"] == "2026-04-01" and fy["prev_start"] == "2025-04-01" and fy["prev_end"] == "2025-11-30"
+    lfy = ceo_report.period_range("last_fy", today=t)
+    assert (lfy["start"], lfy["end"]) == ("2025-04-01", "2026-03-31")
+    c = ceo_report.period_range("custom", "2026-11-10", "2026-11-19", today=t)
+    assert (c["prev_start"], c["prev_end"]) == ("2026-10-31", "2026-11-09")
+    with pytest.raises(Exception):
+        ceo_report.period_range("custom", "2026-11-19", "2026-11-10", today=t)
+    assert ceo_report.months_back("2026-11-30", 3) == ["2026-09", "2026-10", "2026-11"]
+
+
+def test_ceo_report_adds_up(app, loop, world):
+    async def go():
+        a = world["admin"]
+        r = await a.get("/api/reports/ceo", params={"period": "this_month"})
+        assert r.status_code == 200, r.text
+        d = r.json()
+        h = d["headline"]
+        sales = [s for s in (await a.get("/api/sales", params={"start": d["period"]["start"], "end": d["period"]["end"]})).json()
+                 if s["status"] not in ("cancelled", "returned")]
+        assert h["revenue"]["value"] >= round(sum(s["grand_total"] for s in sales), 2) - 0.01
+        assert next(x for x in d["mix"] if x["key"] == "sales")["value"] == round(sum(s["grand_total"] for s in sales), 2)
+        assert h["received"]["value"] >= 9000           # the cash and UPI taken on this module's sales
+        assert h["spent"]["value"] >= 50000             # the rent entered earlier (bank) still counts as spending
+        assert h["cash_in_hand"]["value"] == (await cash(a))["amount"]
+        assert len(d["trend"]) == 12 and d["trend"][-1]["month"] == d["period"]["end"][:7]
+        assert d["trend"][-1]["revenue"] >= h["revenue"]["value"] - 0.01
+        assert [s["key"] for s in d["pipeline"]["stages"]] == ["new", "contacted", "site_visit", "quoted", "won"]
+        assert [b["key"] for b in d["owed"]["bands"]] == ["0_30", "31_60", "61_90", "90_plus"]
+        assert d["owed"]["bands"][0]["value"] > 0 and h["owed_to_us"]["value"] == round(sum(b["value"] for b in d["owed"]["bands"]), 2)
+        assert d["stock"]["value"] > 0 and any("Panel" in i["name"] for i in d["stock"]["top_items"])
+        assert (await a.get("/api/reports/ceo", params={"period": "custom", "start": "2026-11-20", "end": "2026-11-01"})).status_code == 400
+        assert (await a.get("/api/reports/ceo", params={"period": "this_fy"})).status_code == 200
+        assert (await world["ravi"].get("/api/reports/ceo")).status_code == 403
+        assert (await world["mgr"].get("/api/reports/ceo")).status_code == 200
+    run(loop, go())

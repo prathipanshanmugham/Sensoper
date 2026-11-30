@@ -2718,8 +2718,10 @@ _brands_router = _create_brands_router(db, get_current_user, require_role, creat
 _procurement_router = _create_procurement_router(db, get_current_user, require_role, create_audit_log, require_module, check_module_permission,
                                                  insert_purchase_order=lambda *a, **k: insert_purchase_order(*a, **k))
 _hr_router = _create_hr_router(db, get_current_user, require_role, create_audit_log, hash_password, get_permissions, check_module_permission)
+from ceo_report import create_router as _create_ceo_report_router  # noqa: E402
+_ceo_report_router = _create_ceo_report_router(db, get_current_user, check_module_permission, lambda: _get_health_config())
 _loans_router = _create_loans_router(db, get_current_user, require_role, create_audit_log, get_permissions, check_module_permission)
-for _r in (_brands_router, _procurement_router, _hr_router, _loans_router):
+for _r in (_brands_router, _procurement_router, _hr_router, _loans_router, _ceo_report_router):
     api_router.include_router(_r)
 # Nov 2026: payroll & benefits (salary, PF/ESI/PT/TDS, insurance, incentives, commission, payslips) and the staff help desk
 from payroll import create_router as _create_payroll_router  # noqa: E402

@@ -60,6 +60,8 @@ import WebsitePage from "./pages/WebsitePage";
 import LeadsPage from "./pages/LeadsPage";
 import QuotationsPage from "./pages/QuotationsPage";
 import OdooSyncPage from "./pages/OdooSyncPage";
+import CeoReport from "./pages/CeoReport";
+import CeoDashboard from "./pages/CeoDashboard";
 import OdooDataPage from "./pages/OdooDataPage";
 import QuotationEditor from "./pages/QuotationEditor";
 import InvestorsPage from "./pages/InvestorsPage";
@@ -156,7 +158,9 @@ function AppRoutes() {
       <Route path="/dashboard/company-profile" element={<ProtectedRoute module="module_company"><DashboardLayout><CompanyProfile /></DashboardLayout></ProtectedRoute>} />
       <Route path="/dashboard/permissions" element={<ProtectedRoute allowedRoles={["admin"]} module="module_permissions"><DashboardLayout><PermissionsPage /></DashboardLayout></ProtectedRoute>} />
       <Route path="/dashboard/form-tabs" element={<ProtectedRoute module="module_form_builder"><DashboardLayout><FormTabsManager /></DashboardLayout></ProtectedRoute>} />
-      <Route path="/dashboard/ceo" element={<Navigate to="/dashboard?tab=health" replace />} />
+      <Route path="/dashboard/ceo" element={<Navigate to="/dashboard/ceo-report" replace />} />
+      <Route path="/dashboard/ceo-report" element={<ProtectedRoute module="module_ceo_dashboard"><DashboardLayout><CeoReport /></DashboardLayout></ProtectedRoute>} />
+      <Route path="/dashboard/health-score" element={<ProtectedRoute module="module_ceo_dashboard"><DashboardLayout><CeoDashboard /></DashboardLayout></ProtectedRoute>} />
       <Route path="/dashboard/reports" element={<ProtectedRoute module="module_reports"><DashboardLayout><ReportsPage /></DashboardLayout></ProtectedRoute>} />
       <Route path="/dashboard/daily-report" element={<ProtectedRoute module="module_daily_updates"><DashboardLayout><DailyReportPage /></DashboardLayout></ProtectedRoute>} />
       <Route path="/dashboard/site-diary" element={<ProtectedRoute module="module_site_diary"><DashboardLayout><SiteDiaryPage /></DashboardLayout></ProtectedRoute>} />
