@@ -45,6 +45,7 @@ if not JWT_SECRET or not JWT_SECRET.strip():
 JWT_ALGORITHM = "HS256"
 
 import access_policy  # noqa: E402  — who may do what (Permissions page ↔ menu ↔ API)
+from cash_book import cash_book, cash_summary_card, PAID_BY, CASH_OUT_TYPES  # noqa: E402  — cash in hand that keeps itself up to date
 
 # Object Storage Configuration — local filesystem (Emergent's hosted object store is not
 # provisioned for this deployment; store files on local disk instead).
@@ -2717,8 +2718,10 @@ _brands_router = _create_brands_router(db, get_current_user, require_role, creat
 _procurement_router = _create_procurement_router(db, get_current_user, require_role, create_audit_log, require_module, check_module_permission,
                                                  insert_purchase_order=lambda *a, **k: insert_purchase_order(*a, **k))
 _hr_router = _create_hr_router(db, get_current_user, require_role, create_audit_log, hash_password, get_permissions, check_module_permission)
+from ceo_report import create_router as _create_ceo_report_router  # noqa: E402
+_ceo_report_router = _create_ceo_report_router(db, get_current_user, check_module_permission, lambda: _get_health_config())
 _loans_router = _create_loans_router(db, get_current_user, require_role, create_audit_log, get_permissions, check_module_permission)
-for _r in (_brands_router, _procurement_router, _hr_router, _loans_router):
+for _r in (_brands_router, _procurement_router, _hr_router, _loans_router, _ceo_report_router):
     api_router.include_router(_r)
 # Nov 2026: payroll & benefits (salary, PF/ESI/PT/TDS, insurance, incentives, commission, payslips) and the staff help desk
 from payroll import create_router as _create_payroll_router  # noqa: E402
@@ -5202,7 +5205,7 @@ async def delete_branch(branch_id: str, request: Request):
 async def _ceo_accounts_summary():
     """Latest snapshot per account_entries type for CEO Dashboard cards."""
     out = {}
-    for t in ("cash_on_hand", "account_balance"):
+    for t in ("account_balance",):
         latest = await db.account_entries.find_one({"entry_type": t}, sort=[("entry_date", -1), ("created_at", -1)])
         if latest:
             out[t] = {
@@ -5214,6 +5217,7 @@ async def _ceo_accounts_summary():
             }
         else:
             out[t] = {"amount": 0, "entry_date": None, "description": "", "entered_by": "", "updated_at": None}
+    out["cash_on_hand"] = await cash_summary_card(db)
     # Month-to-date expense + GST totals
     today_utc = datetime.now(timezone.utc)
     month_start = today_utc.strftime("%Y-%m-01")
@@ -5233,6 +5237,9 @@ async def _ceo_accounts_summary():
     # 30-day cash history
     docs = await db.account_entries.find({"entry_type": "cash_on_hand"}).sort("entry_date", -1).limit(30).to_list(30)
     out["cash_history"] = [{"date": d.get("entry_date"), "amount": d.get("amount", 0)} for d in reversed(docs)]
+    today_ist = datetime.now(timezone(timedelta(hours=5, minutes=30))).date().isoformat()
+    if out["cash_on_hand"]["movements"] or not out["cash_history"]:
+        out["cash_history"].append({"date": today_ist, "amount": out["cash_on_hand"]["amount"]})   # where the counts stand today
     return out
 
 async def _ceo_readings_summary():
@@ -6979,6 +6986,12 @@ def _check_po_items(items) -> None:
             raise HTTPException(status_code=400, detail=f"{i.get('name') or 'An item'}: the quantity must be more than 0 and the price can't be negative")
 
 
+def _po_not_from_odoo(po) -> None:
+    """A purchase order copied from Odoo is for reference: Odoo approves it, receives the stock and pays the vendor."""
+    if po and po.get("source") == "odoo":
+        raise HTTPException(status_code=400, detail=f"PO {po.get('po_number')} comes from Odoo — approve, receive and change it in Odoo")
+
+
 async def insert_purchase_order(user: dict, *, supplier_name: str, supplier_contact: str, items: list, expected_delivery: str,
                                 notes: str, location_id: Optional[str], po_number: Optional[str] = None, extra: Optional[dict] = None) -> dict:
     """Number and save a purchase order (status pending → normal approval). Used by New PO and by a chosen vendor quote."""
@@ -7075,6 +7088,7 @@ async def delete_po(po_id: str, request: Request):
     happened yet); once approved/arrived/received it must go through the existing reverse-inbound flow."""
     user = await require_module(request, "module_purchase_inbound", "delete")
     po = await db.purchase_orders.find_one({"_id": ObjectId(po_id)})
+    _po_not_from_odoo(po)
     if not po:
         raise HTTPException(status_code=404, detail="Purchase order not found")
     if po.get("status") != "pending":
@@ -7087,6 +7101,7 @@ async def delete_po(po_id: str, request: Request):
 async def approve_po(po_id: str, request: Request):
     user = await require_permission(request, "can_approve_purchase")
     po = await db.purchase_orders.find_one({"_id": ObjectId(po_id)})
+    _po_not_from_odoo(po)
     if not po:
         raise HTTPException(status_code=404, detail="Purchase order not found")
     if po.get("status") != "pending":
@@ -7112,6 +7127,7 @@ async def reject_po(po_id: str, request: Request):
     user = await require_permission(request, "can_approve_purchase")
     body = await request.json() if (await request.body()) else {}
     po = await db.purchase_orders.find_one({"_id": ObjectId(po_id)})
+    _po_not_from_odoo(po)
     if not po:
         raise HTTPException(status_code=404, detail="Purchase order not found")
     if po.get("status") != "pending":
@@ -7140,6 +7156,7 @@ async def _po_for_step(po_id: str, step: str, user: Dict[str, Any]) -> Dict[str,
     po = await db.purchase_orders.find_one({"_id": ObjectId(po_id)})
     if not po or not location_allowed(user, po.get("location_id")):
         raise HTTPException(status_code=404, detail="Purchase order not found")
+    _po_not_from_odoo(po)
     status = po.get("status")
     if status not in _PO_STEP_FROM[step]:
         if status == "completed":
@@ -7248,6 +7265,7 @@ async def edit_inbound(po_id: str, payload: InboundEditRequest, request: Request
         raise HTTPException(status_code=403, detail="You don't have permission to edit a completed inbound")
 
     po = await db.purchase_orders.find_one({"_id": ObjectId(po_id)})
+    _po_not_from_odoo(po)
     if not po or po.get("status") != "completed":
         raise HTTPException(status_code=400, detail="Only a completed inbound can be edited")
 
@@ -7319,6 +7337,7 @@ async def reverse_inbound(po_id: str, request: Request):
     """Undo a completed inbound. Admins act directly; others without delete rights are queued for admin approval."""
     current_user = await get_current_user(request)
     po = await db.purchase_orders.find_one({"_id": ObjectId(po_id)})
+    _po_not_from_odoo(po)
     if not po or po.get("status") != "completed":
         raise HTTPException(status_code=400, detail="Only a completed inbound can be reversed")
 
@@ -8290,6 +8309,7 @@ class AccountEntryCreate(BaseModel):
     marketing_channel: Optional[str] = None       # google_ads|meta|referral|organic|hoardings|local_events|whatsapp|print|tv_radio|other
     campaign_name: Optional[str] = None
     target_district: Optional[str] = None
+    paid_by: Optional[str] = None                 # expenses / partner payments: cash|bank|upi|card|cheque — cash ones move cash in hand
 
 class AccountEntryUpdate(BaseModel):
     entry_type: Optional[str] = None
@@ -8299,6 +8319,7 @@ class AccountEntryUpdate(BaseModel):
     marketing_channel: Optional[str] = None
     campaign_name: Optional[str] = None
     target_district: Optional[str] = None
+    paid_by: Optional[str] = None
 
 ACCOUNT_TYPES = {"cash_on_hand", "account_balance", "operational_expense", "marketing_expense", "gst_input", "gst_paid", "partner_payment"}
 
@@ -8325,6 +8346,7 @@ async def list_accounts(request: Request, entry_type: Optional[str] = None, date
         "marketing_channel": d.get("marketing_channel"),
         "campaign_name": d.get("campaign_name"),
         "target_district": d.get("target_district"),
+        "paid_by": d.get("paid_by"),
         "entered_by_id": d.get("entered_by_id"),
         "entered_by": d.get("entered_by", ""),
         "created_at": d.get("created_at")
@@ -8344,6 +8366,8 @@ async def create_account_entry(entry: AccountEntryCreate, request: Request):
         "entered_by": user.get("name", ""),
         "created_at": datetime.now(timezone.utc).isoformat()
     }
+    if entry.entry_type in CASH_OUT_TYPES:
+        doc["paid_by"] = _paid_by(entry.paid_by, entry.entry_type)
     if entry.entry_type == "marketing_expense":
         doc["marketing_channel"] = entry.marketing_channel or "other"
         doc["campaign_name"] = entry.campaign_name or ""
@@ -8363,6 +8387,12 @@ async def update_account_entry(entry_id: str, updates: AccountEntryUpdate, reque
     update_data = {k: v for k, v in updates.dict(exclude_unset=True).items() if v is not None}
     if "entry_type" in update_data and update_data["entry_type"] not in ACCOUNT_TYPES:
         raise HTTPException(status_code=400, detail="Invalid entry_type")
+    new_type = update_data.get("entry_type", existing.get("entry_type"))
+    if "paid_by" in update_data or (new_type in CASH_OUT_TYPES and not existing.get("paid_by")):
+        if new_type in CASH_OUT_TYPES:
+            update_data["paid_by"] = _paid_by(update_data.get("paid_by") or existing.get("paid_by"), new_type)
+        else:
+            update_data.pop("paid_by", None)
     if update_data:
         update_data["updated_at"] = datetime.now(timezone.utc).isoformat()
         await db.account_entries.update_one({"_id": ObjectId(entry_id)}, {"$set": update_data})
@@ -8381,6 +8411,23 @@ async def delete_account_entry(entry_id: str, request: Request):
     await create_audit_log(user["id"], user.get("name",""), "delete", "account_entry", entry_id, existing, None)
     return {"message": "Deleted"}
 
+def _paid_by(value, entry_type):
+    """How an expense was paid. Left out → cash for expenses, bank for partner payments (what people usually mean)."""
+    v = (value or ("bank" if entry_type == "partner_payment" else "cash")).strip().lower()
+    if v not in PAID_BY:
+        raise HTTPException(status_code=400, detail="Paid by must be cash, bank, UPI, card or cheque")
+    return v
+
+
+@api_router.get("/accounts/cash-book")
+async def accounts_cash_book(request: Request):
+    """Cash in hand, worked out: the last cash count, then every cash expense and cash payment received since."""
+    user = await get_current_user(request)
+    if not role_ok(request, user, "admin", "manager", "staff"):
+        raise HTTPException(status_code=403, detail="Forbidden")
+    return await cash_book(db, with_lines=True)
+
+
 @api_router.get("/accounts/summary")
 async def accounts_summary(request: Request):
     """Latest snapshot per account type + month-to-date totals for expense types — used by Accounts page + CEO Dashboard."""
@@ -8398,6 +8445,7 @@ async def accounts_summary(request: Request):
             }
         else:
             summary[t] = {"amount": 0, "entry_date": None, "description": "", "entered_by": "", "updated_at": None}
+    summary["cash_on_hand"] = await cash_summary_card(db)   # last count − cash out + cash in since
     # Month-to-date totals for expense / gst types
     today = datetime.now(timezone.utc)
     month_start = today.strftime("%Y-%m-01")

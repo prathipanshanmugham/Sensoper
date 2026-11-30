@@ -13,9 +13,11 @@ import {
   CreditCard, AlertTriangle, BarChart3, MapPin, Building2, UserCog, Shield, Map, SlidersHorizontal, ScrollText,
   Layers, History, KeyRound, LockKeyhole, FileText, UserRound, Clock, Network, Gift, Landmark,
   LifeBuoy, CalendarDays, BadgeCheck, IdCard, HandCoins, Bot, Wallet, Banknote, MessageCircleQuestion, Globe, Contact, FileSpreadsheet, CloudDownload,
+  Sun, PieChart,
 } from 'lucide-react';
 
-export const NAV_SECTIONS = [
+// Every page, with its help. The menu itself is NAV_SECTIONS below: the same pages grouped by the job they're for.
+const RAW_SECTIONS = [
   {
     id: 'home', label: 'Home', items: [
       {
@@ -459,7 +461,7 @@ export const NAV_SECTIONS = [
         help: {
           what: 'Copies contacts, products, CRM leads and quotations from Odoo into Sensoper — one way, nothing in Odoo changes. It runs every hour and whenever you press Sync.',
           steps: ['An admin pastes the Odoo address and an API key, then presses Connect and test.', 'Switch on what should come in and press Preview to see it first.', 'Press Sync everything now. Use Set up to map stages and salespeople, or add extra Odoo fields.', 'Add any other Odoo table (Studio or custom apps) to see and download it here.'],
-          tip: 'If you change a field in Sensoper, the next sync keeps your change — Odoo only updates fields you haven’t touched.',
+          tip: 'If you change a field in Sensoper, the next sync keeps your change. Archived Odoo records never come in; anything deleted or archived in Odoo later is removed here — or kept and marked when Sensoper work depends on it (stock, sales, notes).',
         },
       },
       {
@@ -515,14 +517,82 @@ export const NAV_SECTIONS = [
   },
 ];
 
+// The CEO report: the business on one page, for owners and managers.
+const CEO_REPORT = {
+  href: '/dashboard/ceo-report', label: 'CEO report', icon: PieChart, module: 'module_ceo_dashboard',
+  keywords: 'ceo owner business health dashboard revenue profit cash collections pipeline branches kpi',
+  help: {
+    what: 'The whole business on one page: sales, collections, cash, the pipeline, projects, purchases and stock — with the trend and how each branch is doing.',
+    steps: ['Pick the period at the top (this month, last month, this financial year…) and, if you like, one branch.',
+      'Read the five headline numbers first; each says how it compares with the period before.',
+      'Tap any chart or number to open the page behind it.', 'Download the PDF to share it on WhatsApp or print it for a review.'],
+    tip: 'Cash in hand on this report updates by itself as cash expenses and cash payments are entered.',
+  },
+};
+
+// Plain names where the old one said little.
+const RENAME = {
+  '/dashboard/credits': 'Accounts & cash',
+  '/dashboard/pricing-config': 'Targets & rounding',
+  '/dashboard/readings': 'Generation readings',
+  '/dashboard/help-desk': 'Ask for help',
+  '/dashboard/support': 'Customer complaints',
+  '/dashboard/audits': 'Weekly site audits',
+};
+
+// The menu: grouped by the job, in the order a day goes. `blurb` is shown under the section name when it's open.
+const GROUPS = [
+  { id: 'home', label: 'Home', hrefs: ['/dashboard'] },
+  { id: 'myday', label: 'My day', icon: Sun, blurb: 'Attendance, your daily report, calendar and pay',
+    hrefs: ['/dashboard/attendance', '/dashboard/daily-report', '/dashboard/calendar', '/dashboard/my-pay', '/dashboard/help-desk'] },
+  { id: 'sell', label: 'Sell', icon: ShoppingCart, blurb: 'From enquiry to bill',
+    hrefs: ['/dashboard/leads', '/dashboard/quotations', '/dashboard/sales', '/dashboard/ecommerce', '/dashboard/customer-offers', '/dashboard/website'] },
+  { id: 'projects', label: 'Projects & sites', icon: FolderKanban, blurb: 'Solar installations, start to handover',
+    hrefs: ['/dashboard/projects/new', '/dashboard/projects', '/dashboard/approvals', '/dashboard/site-diary', '/dashboard/readings', '/dashboard/audits'] },
+  { id: 'service', label: 'After-sales service', icon: RefreshCw, blurb: 'AMC visits and customer complaints',
+    hrefs: ['/dashboard/amc', '/dashboard/support'] },
+  { id: 'stock', label: 'Stock & buying', icon: Package, blurb: 'What we have, buy and send out',
+    hrefs: ['/dashboard/inventory', '/dashboard/purchase-inbound', '/dashboard/delivery-outbound', '/dashboard/pricelist', '/dashboard/inventory/kits',
+      '/dashboard/vendors', '/dashboard/brands', '/dashboard/returns'] },
+  { id: 'money', label: 'Money', icon: Wallet, blurb: 'Cash, credits, expenses and loans',
+    hrefs: ['/dashboard/credits', '/dashboard/loans', '/dashboard/investors'] },
+  { id: 'reports', label: 'Reports', icon: BarChart3, blurb: 'How the business is doing',
+    hrefs: ['/dashboard/ceo-report', '/dashboard/reports', '/dashboard/alerts', '/dashboard/expansion'] },
+  { id: 'team', label: 'Team', icon: Users, blurb: 'People, pay, partners and tools',
+    hrefs: ['/dashboard/hr', '/dashboard/hr?tab=pay', '/dashboard/org-structure', '/dashboard/teams', '/dashboard/partners', '/dashboard/assets'] },
+  { id: 'settings', label: 'Settings', icon: SlidersHorizontal, blurb: 'Company, people’s access and connections',
+    hrefs: ['/dashboard/company-profile', '/dashboard/users', '/dashboard/permissions', '/dashboard/locations', '/dashboard/pricing-config',
+      '/dashboard/terms', '/dashboard/form-tabs', '/dashboard/odoo', '/dashboard/ai-agents', '/dashboard/vault', '/dashboard/audit-logs', '/dashboard/security'] },
+];
+
+const BY_HREF = Object.fromEntries([...RAW_SECTIONS.flatMap((sec) => sec.items), CEO_REPORT].map((i) => [i.href, { ...i, label: RENAME[i.href] || i.label }]));
+
+export const NAV_SECTIONS = (() => {
+  const used = new Set();
+  const out = GROUPS.map(({ hrefs, ...g }) => ({ ...g, items: hrefs.map((h) => { used.add(h); return BY_HREF[h]; }).filter(Boolean) }));
+  const rest = Object.values(BY_HREF).filter((i) => !used.has(i.href));   // a page added later but not placed: never lose it
+  if (rest.length) out.splice(out.length - 1, 0, { id: 'more', label: 'More', icon: Layers, items: rest });
+  return out;
+})();
+
+/** Pages pinned to the top of the menu until someone pins their own. */
+export function defaultPins(role) {
+  if (role === 'admin' || role === 'manager') return ['/dashboard/leads', '/dashboard/quotations', '/dashboard/sales', '/dashboard/credits', '/dashboard/ceo-report'];
+  return ['/dashboard/attendance', '/dashboard/daily-report', '/dashboard/leads', '/dashboard/site-diary'];
+}
+
 // Screens that aren't in the menu but still get a title and help.
 const EXTRA_ROUTES = [
   {
-    match: /^\/dashboard\/projects\/[^/]+\/edit$/, label: 'Edit project', icon: FileText, section: 'Sales & projects',
+    match: /^\/dashboard\/health-score$/, label: 'Company health score', icon: Activity, section: 'Reports',
+    help: { what: 'The older one-page view with the Company Health Score gauge and its five parts.', steps: ['Pick the period and branch.', 'Save a monthly snapshot to track the score over time.'] },
+  },
+  {
+    match: /^\/dashboard\/projects\/[^/]+\/edit$/, label: 'Edit project', icon: FileText, section: 'Projects & sites',
     help: { what: 'Change a project’s details, materials or costs.', steps: ['Move through the steps and update what changed.', 'Save to keep a draft or submit it for approval.'] },
   },
   {
-    match: /^\/dashboard\/projects\/[^/]+$/, label: 'Project', icon: FileText, section: 'Sales & projects',
+    match: /^\/dashboard\/projects\/[^/]+$/, label: 'Project', icon: FileText, section: 'Projects & sites',
     help: {
       what: 'Everything about one project: customer, site, materials, cost, documents and progress.',
       steps: ['Use "Documents" to download the quotation PDF, kit quotation, Excel or share on WhatsApp.',
@@ -531,7 +601,7 @@ const EXTRA_ROUTES = [
     },
   },
   {
-    match: /^\/dashboard\/partners\/[^/]+$/, label: 'Subcontractor', icon: UserRound, section: 'People & field',
+    match: /^\/dashboard\/partners\/[^/]+$/, label: 'Subcontractor', icon: UserRound, section: 'Team',
     help: { what: 'One partner’s rate card, assignments, retention and payments.', steps: ['Assign them to a project.', 'Record payments and release retention after commissioning.'] },
   },
 ];

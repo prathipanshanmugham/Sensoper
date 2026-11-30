@@ -4,7 +4,44 @@ Your server already has `/root/Sensoper/deploy.sh`. It pulls the code, installs 
 copies the build to `/var/www/sensoper`, restarts the `sensoper` service and checks the live bundle. This release needs
 nothing new installed.
 
-## This release: Odoo sync (Odoo → Sensoper, one way)
+## This release: easier menu, cash in hand by itself, store sales bill on confirm, more from Odoo, CEO report
+
+No new packages, no server settings. On the server, as root:
+
+    /root/Sensoper/deploy.sh
+
+What changes for people:
+- **Menu.** Pages are grouped by the job: My day, Sell, Projects & sites, After-sales service, Stock & buying, Money,
+  Reports, Team, Settings. One group opens at a time (the one you're in opens by itself). **Pinned** sits at the top:
+  point at any page and tap the star. A few names are plainer ("Accounts & cash", "Targets & rounding",
+  "Ask for help", "Customer complaints").
+- **Cash in hand updates itself.** Expenses now ask **Paid by** (Cash / UPI / Bank / Card / Cheque; Cash is ticked).
+  Cash in hand = the last cash count − cash expenses + cash received on sales, project payments and credits since
+  then. Accounts shows every movement since the count; **Count cash** records a fresh count and starts again from it.
+  Count the cash once after deploying so it starts from the right amount.
+- **Store sales.** Material quotations have a **Store sale** switch (on by default). **Customer said yes** on a store
+  sale opens **Confirm & bill**: what was paid now (the rest goes on credit) and how it leaves the store — the Direct
+  sale, GST invoice and stock out happen there and then. "Just mark confirmed" is still there for later billing.
+  Quotations for projects or B2B supply: switch Store sale off. "Accepted" is now called "Confirmed".
+- **Odoo.** New **Purchase orders** sync: Odoo RFQs and POs show in Purchases, read-only, with what's been received.
+  Orders confirmed in Odoo now also show in **Direct sales** and the reports with Odoo's number (no second invoice, no
+  stock change); cancelled in Odoo → cancelled here. **Bring in more of Odoo** lists everything else that Odoo has
+  (invoices, payments, employees, projects, timesheets, custom apps…) with record counts; tick and sync.
+  Switch on Purchase orders under Settings → Odoo sync after deploying.
+- **Archived in Odoo = not synced.** Only active Odoo records come in (lost CRM leads are archived in Odoo, so they stay
+  out too). **Deleted or archived in Odoo later = removed from Sensoper** on the next sync. A record Sensoper work depends
+  on is kept and marked instead: a product with stock or used in a sale/quote/PO, a customer with Sensoper sales or
+  credit, a vendor with Sensoper POs, a lead with notes, calls or quotations (closed as "Removed in Odoo"); a record that
+  was already in Sensoper before it was linked is only unlinked. Quotations, orders and POs copied from Odoo are simply
+  removed. If it comes back in Odoo, it comes back here. Safety: if Odoo returns nothing, or more than half of a list
+  would go, nothing is removed and the run says why ("Check every record again" confirms a big removal).
+- **CEO report** (Reports → CEO report, also Home → CEO report): revenue with its 12 months and the monthly target,
+  money received, gross profit, spending, cash in hand and dues, then month by month, where revenue came from, the
+  pipeline, dues by age, spending, branches, who sold most, projects and stock — for this month, last month, the
+  quarter, the financial year or any dates, any branch, with a PDF. The older Health Score view is still at
+  /dashboard/health-score.
+
+## Earlier release: Odoo sync (Odoo → Sensoper, one way)
 
 No new packages, no server settings. On the server, as root:
 

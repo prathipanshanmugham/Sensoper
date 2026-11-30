@@ -440,6 +440,214 @@ def _unify_customer_by_phone(db, customer, existing_customer_id):
 
 # ═══════════ Router ═══════════
 
+def _check_payment(amount: float) -> float:
+    if not _finite(amount) or float(amount) <= 0:
+        raise HTTPException(400, "The payment amount must be more than ₹0")
+    if float(amount) > MAX_PRICE:
+        raise HTTPException(400, "That payment amount is too large — check for a typing slip")
+    return float(amount)
+
+
+async def make_sale(db, user: dict, payload: "SaleCreate", company_profile_fn=None) -> dict:
+    """Record a direct sale: price the lines, GST invoice number, stock out, credit record for any balance, and mark the
+    material quotation it came from as sold. Used by the Direct sales page and by confirming a store-sale quotation."""
+    raw_lines = [l.model_dump() for l in payload.lines]
+    _check_lines(raw_lines)
+    # Compute lines (stock cost first, so the margin is real)
+    lines = _price_lines(await _with_costs(db, raw_lines), payload.discount_amount or 0)
+
+    location_id = payload.location_id or user.get("default_location_id")
+    if not location_allowed(user, location_id):
+        raise HTTPException(403, "You can only record sales for your own branch")
+
+    # Company state from profile → GST split (location-specific profile wins if one exists)
+    profile = await company_profile_fn(location_id) if company_profile_fn else {}
+    company_state = (profile or {}).get("state", "Tamil Nadu")
+
+    t = _sale_totals(lines, payload.round_off or 0, payload.customer.state, company_state, payload.customer.gstin, (profile or {}).get("gst_number"))
+    grand_total = t["grand_total"]
+
+    amount_paid = sum(_check_payment(p.amount) for p in (payload.payments or []))
+    if amount_paid > grand_total + 1:
+        raise HTTPException(400, f"The payments (₹{amount_paid:,.2f}) are more than the bill (₹{grand_total:,.2f})")
+    payment_status = "paid" if amount_paid >= grand_total - 1 else "partial" if amount_paid > 0 else "credit"
+
+    quote = None
+    if payload.material_quote_id:
+        quote = await db.material_quotes.find_one({"_id": ObjectId(payload.material_quote_id)}) if ObjectId.is_valid(payload.material_quote_id) else None
+        if not quote or not location_allowed(user, quote.get("location_id")):
+            raise HTTPException(400, "That quotation doesn't exist")
+        if quote.get("read_only"):
+            raise HTTPException(400, f"Quotation {quote.get('number')} comes from Odoo — bill it in Odoo, or copy it and sell the copy")
+        if quote.get("status") == "converted":
+            raise HTTPException(400, f"Quotation {quote.get('number')} is already sold — invoice {quote.get('invoice_number')}")
+
+    # Check stock before the invoice number is taken, so a refused sale doesn't leave a gap in the series
+    await _check_stock(db, lines, payload.override_negative_stock)
+    invoice_no = await _generate_invoice_number(db, location_id)
+    now = datetime.now(timezone.utc).isoformat()
+    sale_date = _ist_now().date().isoformat()
+
+    # Unified customer by phone
+    unified_customer_id = payload.customer.existing_customer_id
+    if not unified_customer_id and payload.customer.phone:
+        existing = await db.customers.find_one({"phone": payload.customer.phone})
+        if existing:
+            unified_customer_id = str(existing["_id"])
+        else:
+            r = await db.customers.insert_one({
+                "name": payload.customer.name, "phone": payload.customer.phone,
+                "email": payload.customer.email, "gstin": payload.customer.gstin,
+                "first_touch_channel": payload.lead_source,
+                "first_touch_campaign": payload.lead_source_campaign,
+                "created_at": now, "source": "direct_sale"
+            })
+            unified_customer_id = str(r.inserted_id)
+
+    doc = {
+        "invoice_number": invoice_no,
+        "sale_date": sale_date,
+        "sale_type": payload.sale_type,
+        "customer": {**payload.customer.model_dump(), "unified_customer_id": unified_customer_id},
+        "linked_project_id": payload.linked_project_id,
+        "location_id": location_id,
+        "lead_source": payload.lead_source,
+        "lead_source_campaign": payload.lead_source_campaign,
+        "lines": lines,
+        "subtotal": t["subtotal"],
+        "total_discount": t["total_discount"],
+        "header_discount": t["header_discount"],
+        "taxable_value": t["taxable_value"],
+        "cgst": t["cgst"], "sgst": t["sgst"], "igst": t["igst"],
+        "gst_total": t["gst_total"],
+        "round_off": _round(payload.round_off or 0),
+        "grand_total": grand_total,
+        "amount_paid": _round(amount_paid),
+        "balance_due": _round(grand_total - amount_paid),
+        "payment_status": payment_status,
+        "payments": [p.model_dump() for p in (payload.payments or [])],
+        "delivery_mode": payload.delivery_mode,
+        "warranty_months": payload.warranty_months,
+        "warranty_expiry": (_ist_now() + timedelta(days=30 * (payload.warranty_months or 0))).date().isoformat() if payload.warranty_months else None,
+        "sold_by": user.get("id"), "sold_by_name": user.get("name") or user.get("email"),
+        "notes": payload.notes, "status": "confirmed",
+        "material_quote_id": payload.material_quote_id if quote else None,
+        "material_quote_number": quote.get("number") if quote else None,
+        "created_at": now, "updated_at": now,
+    }
+
+    r = await db.sales.insert_one(doc)
+    sale_id = str(r.inserted_id)
+
+    # Stock decrement + movement trail (may raise → sale is deleted to keep DB consistent)
+    try:
+        await _decrement_stock(db, doc["lines"], sale_id, payload.override_negative_stock, user)
+    except HTTPException:
+        await db.sales.delete_one({"_id": r.inserted_id})
+        raise
+
+    # If credit, create customer_credit
+    if payment_status in ("credit", "partial"):
+        await db.customer_credits.insert_one({
+            "customer_name": payload.customer.name,
+            "customer_phone": payload.customer.phone,
+            "unified_customer_id": unified_customer_id,
+            "reference_type": "sale", "reference_id": sale_id,
+            "invoice_number": invoice_no,
+            "total_amount": doc["grand_total"],
+            "paid_amount": doc["amount_paid"],
+            "amount_paid": doc["amount_paid"],   # the Credits page reads amount_paid
+            "balance": doc["balance_due"],
+            "status": "outstanding",
+            "location_id": location_id,
+            "created_at": now,
+        })
+
+    if quote:
+        from material_quotes import mark_converted   # imported here: material_quotes imports this module
+        await mark_converted(db, payload.material_quote_id, sale_id, invoice_no, doc["grand_total"], user)
+
+    return {"id": sale_id, "invoice_number": invoice_no, "grand_total": doc["grand_total"]}
+
+
+ODOO_CONFIRMED = ("sale", "done")
+
+
+async def upsert_odoo_sale(db, quote: dict) -> Optional[str]:
+    """An order confirmed in Odoo shows in Direct sales with Odoo's number and totals, so sales reports are complete.
+    Odoo already billed it: no Sensoper invoice number, no stock out, no payments or credit here. Cancelled or set back to a
+    quotation in Odoo → the sale is marked cancelled here too. Returns the sale id when there is one."""
+    odoo = quote.get("odoo") or {}
+    oid = odoo.get("id")
+    if quote.get("source") != "odoo" or not oid:
+        return None
+    existing = await db.sales.find_one({"source": "odoo", "odoo.model": "sale.order", "odoo.id": oid})
+    now = datetime.now(timezone.utc).isoformat()
+    if odoo.get("state") not in ODOO_CONFIRMED:
+        if existing and existing.get("status") != "cancelled":
+            await db.sales.update_one({"_id": existing["_id"]}, {"$set": {
+                "status": "cancelled", "cancelled_reason": "Cancelled (or set back to a quotation) in Odoo", "updated_at": now}})
+        return str(existing["_id"]) if existing else None
+    lines = []
+    for ln in await _with_costs(db, [dict(x) for x in quote.get("lines") or []]):
+        qty = float(ln.get("quantity") or 0)
+        taxable = round(float(ln.get("line_total") or 0) - float(ln.get("gst_amount") or 0), 2)
+        cost = float(ln.get("cost_price") or 0)
+        margin = round(taxable - cost * qty, 2) if cost else 0.0   # cost unknown → no margin claimed
+        lines.append({k: ln.get(k) for k in ("inventory_item_id", "name", "sku_code", "hsn_code", "quantity", "unit", "unit_price",
+                                             "discount_pct", "discount_amount", "gst_percentage", "gst_amount", "line_total")}
+                     | {"cost_price": cost, "margin_amount": margin, "margin_pct": round(margin / taxable * 100, 2) if taxable > 0 and cost else 0,
+                        "serial_numbers": []})
+    c = quote.get("customer") or {}
+    unified = None
+    if c.get("phone"):
+        found = await db.customers.find_one({"phone": c["phone"]}, {"_id": 1})
+        unified = str(found["_id"]) if found else None
+    doc = {
+        "invoice_number": quote.get("number"), "sale_date": quote.get("quote_date") or _ist_now().date().isoformat(),
+        "sale_type": "b2b" if c.get("gstin") else "counter",
+        "customer": {"name": c.get("name") or "Customer", "phone": c.get("phone") or None, "email": c.get("email") or None,
+                     "address": c.get("address") or None, "state": c.get("state") or None, "gstin": c.get("gstin") or None,
+                     "is_registered": bool(c.get("gstin")), "unified_customer_id": unified},
+        "location_id": quote.get("location_id"), "lines": lines,
+        "subtotal": quote.get("subtotal", 0), "total_discount": quote.get("total_discount", 0), "header_discount": 0,
+        "taxable_value": quote.get("taxable_value", 0), "cgst": quote.get("cgst", 0), "sgst": quote.get("sgst", 0), "igst": quote.get("igst", 0),
+        "gst_total": quote.get("gst_total", 0), "round_off": quote.get("round_off", 0), "grand_total": quote.get("grand_total", 0),
+        "amount_paid": 0, "balance_due": 0, "payment_status": "odoo", "payments": [],
+        "delivery_mode": "delivered", "warranty_months": 0, "warranty_expiry": None,
+        "sold_by": None, "sold_by_name": quote.get("created_by_name") or "Odoo",
+        "notes": f"Confirmed in Odoo — order {quote.get('number')}", "status": "confirmed",
+        "material_quote_id": str(quote["_id"]), "material_quote_number": quote.get("number"),
+        "source": "odoo", "odoo": {"model": "sale.order", "id": oid, "state": odoo.get("state")}, "updated_at": now,
+    }
+    if existing:
+        same = all(existing.get(k) == v for k, v in doc.items() if k != "updated_at")
+        if not same:
+            await db.sales.update_one({"_id": existing["_id"]}, {"$set": doc})
+        return str(existing["_id"])
+    try:
+        r = await db.sales.insert_one({**doc, "created_at": now})
+    except DuplicateKeyError:   # another sync made it at the same moment
+        return None
+    return str(r.inserted_id)
+
+
+async def backfill_odoo_sales(db) -> int:
+    """Orders confirmed in Odoo that came in before Direct sales showed them."""
+    n = 0
+    async for q in db.material_quotes.find({"source": "odoo", "odoo.model": "sale.order", "odoo.state": {"$in": list(ODOO_CONFIRMED)}}):
+        if not await db.sales.find_one({"source": "odoo", "odoo.id": q["odoo"]["id"]}, {"_id": 1}):
+            if await upsert_odoo_sale(db, q):
+                n += 1
+    return n
+
+
+def _not_from_odoo(sale: dict) -> None:
+    """A sale confirmed in Odoo is shown here for reports only; Odoo holds its invoice, payments and stock."""
+    if sale.get("source") == "odoo":
+        raise HTTPException(400, f"Sale {sale.get('invoice_number')} was confirmed in Odoo — its invoice, payments and returns are handled in Odoo")
+
+
 def create_router(db, get_current_user, require_role, generate_pdf=None, company_profile_fn=None, check_module_permission=None):
     """Factory returning an APIRouter mounted at /sales.
     `db`, `get_current_user`, `require_role` are injected from server.py so
@@ -456,13 +664,6 @@ def create_router(db, get_current_user, require_role, generate_pdf=None, company
         if not sale or not location_allowed(user, sale.get("location_id")):
             raise HTTPException(404, "Sale not found")
         return sale
-
-    def _check_payment(amount: float) -> float:
-        if not _finite(amount) or float(amount) <= 0:
-            raise HTTPException(400, "The payment amount must be more than ₹0")
-        if float(amount) > MAX_PRICE:
-            raise HTTPException(400, "That payment amount is too large — check for a typing slip")
-        return float(amount)
 
     @router.get("")
     async def list_sales(request: Request,
@@ -540,123 +741,7 @@ def create_router(db, get_current_user, require_role, generate_pdf=None, company
     @router.post("")
     async def create_sale(payload: SaleCreate, request: Request):
         user = await get_current_user(request)
-        raw_lines = [l.model_dump() for l in payload.lines]
-        _check_lines(raw_lines)
-        # Compute lines (stock cost first, so the margin is real)
-        lines = _price_lines(await _with_costs(db, raw_lines), payload.discount_amount or 0)
-
-        location_id = payload.location_id or user.get("default_location_id")
-        if not location_allowed(user, location_id):
-            raise HTTPException(403, "You can only record sales for your own branch")
-
-        # Company state from profile → GST split (location-specific profile wins if one exists)
-        profile = await company_profile_fn(location_id) if company_profile_fn else {}
-        company_state = (profile or {}).get("state", "Tamil Nadu")
-
-        t = _sale_totals(lines, payload.round_off or 0, payload.customer.state, company_state, payload.customer.gstin, (profile or {}).get("gst_number"))
-        grand_total = t["grand_total"]
-
-        amount_paid = sum(_check_payment(p.amount) for p in (payload.payments or []))
-        if amount_paid > grand_total + 1:
-            raise HTTPException(400, f"The payments (₹{amount_paid:,.2f}) are more than the bill (₹{grand_total:,.2f})")
-        payment_status = "paid" if amount_paid >= grand_total - 1 else "partial" if amount_paid > 0 else "credit"
-
-        quote = None
-        if payload.material_quote_id:
-            quote = await db.material_quotes.find_one({"_id": ObjectId(payload.material_quote_id)}) if ObjectId.is_valid(payload.material_quote_id) else None
-            if not quote or not location_allowed(user, quote.get("location_id")):
-                raise HTTPException(400, "That quotation doesn't exist")
-            if quote.get("read_only"):
-                raise HTTPException(400, f"Quotation {quote.get('number')} comes from Odoo — bill it in Odoo, or copy it and sell the copy")
-            if quote.get("status") == "converted":
-                raise HTTPException(400, f"Quotation {quote.get('number')} is already sold — invoice {quote.get('invoice_number')}")
-
-        # Check stock before the invoice number is taken, so a refused sale doesn't leave a gap in the series
-        await _check_stock(db, lines, payload.override_negative_stock)
-        invoice_no = await _generate_invoice_number(db, location_id)
-        now = datetime.now(timezone.utc).isoformat()
-        sale_date = _ist_now().date().isoformat()
-
-        # Unified customer by phone
-        unified_customer_id = payload.customer.existing_customer_id
-        if not unified_customer_id and payload.customer.phone:
-            existing = await db.customers.find_one({"phone": payload.customer.phone})
-            if existing:
-                unified_customer_id = str(existing["_id"])
-            else:
-                r = await db.customers.insert_one({
-                    "name": payload.customer.name, "phone": payload.customer.phone,
-                    "email": payload.customer.email, "gstin": payload.customer.gstin,
-                    "first_touch_channel": payload.lead_source,
-                    "first_touch_campaign": payload.lead_source_campaign,
-                    "created_at": now, "source": "direct_sale"
-                })
-                unified_customer_id = str(r.inserted_id)
-
-        doc = {
-            "invoice_number": invoice_no,
-            "sale_date": sale_date,
-            "sale_type": payload.sale_type,
-            "customer": {**payload.customer.model_dump(), "unified_customer_id": unified_customer_id},
-            "linked_project_id": payload.linked_project_id,
-            "location_id": location_id,
-            "lead_source": payload.lead_source,
-            "lead_source_campaign": payload.lead_source_campaign,
-            "lines": lines,
-            "subtotal": t["subtotal"],
-            "total_discount": t["total_discount"],
-            "header_discount": t["header_discount"],
-            "taxable_value": t["taxable_value"],
-            "cgst": t["cgst"], "sgst": t["sgst"], "igst": t["igst"],
-            "gst_total": t["gst_total"],
-            "round_off": _round(payload.round_off or 0),
-            "grand_total": grand_total,
-            "amount_paid": _round(amount_paid),
-            "balance_due": _round(grand_total - amount_paid),
-            "payment_status": payment_status,
-            "payments": [p.model_dump() for p in (payload.payments or [])],
-            "delivery_mode": payload.delivery_mode,
-            "warranty_months": payload.warranty_months,
-            "warranty_expiry": (_ist_now() + timedelta(days=30 * (payload.warranty_months or 0))).date().isoformat() if payload.warranty_months else None,
-            "sold_by": user.get("id"), "sold_by_name": user.get("name") or user.get("email"),
-            "notes": payload.notes, "status": "confirmed",
-            "material_quote_id": payload.material_quote_id if quote else None,
-            "material_quote_number": quote.get("number") if quote else None,
-            "created_at": now, "updated_at": now,
-        }
-
-        r = await db.sales.insert_one(doc)
-        sale_id = str(r.inserted_id)
-
-        # Stock decrement + movement trail (may raise → sale is deleted to keep DB consistent)
-        try:
-            await _decrement_stock(db, doc["lines"], sale_id, payload.override_negative_stock, user)
-        except HTTPException:
-            await db.sales.delete_one({"_id": r.inserted_id})
-            raise
-
-        # If credit, create customer_credit
-        if payment_status in ("credit", "partial"):
-            await db.customer_credits.insert_one({
-                "customer_name": payload.customer.name,
-                "customer_phone": payload.customer.phone,
-                "unified_customer_id": unified_customer_id,
-                "reference_type": "sale", "reference_id": sale_id,
-                "invoice_number": invoice_no,
-                "total_amount": doc["grand_total"],
-                "paid_amount": doc["amount_paid"],
-                "amount_paid": doc["amount_paid"],   # the Credits page reads amount_paid
-                "balance": doc["balance_due"],
-                "status": "outstanding",
-                "location_id": location_id,
-                "created_at": now,
-            })
-
-        if quote:
-            from material_quotes import mark_converted   # imported here: material_quotes imports this module
-            await mark_converted(db, payload.material_quote_id, sale_id, invoice_no, doc["grand_total"], user)
-
-        return {"id": sale_id, "invoice_number": invoice_no, "grand_total": doc["grand_total"]}
+        return await make_sale(db, user, payload, company_profile_fn)
 
     @router.post("/{sale_id}/payment")
     async def add_payment(sale_id: str, payload: SalePaymentAdd, request: Request):
@@ -664,6 +749,7 @@ def create_router(db, get_current_user, require_role, generate_pdf=None, company
         if user["role"] != "admin" and check_module_permission and not await check_module_permission(user, "module_direct_sales", "edit"):
             raise HTTPException(status_code=403, detail="Permission denied: module_direct_sales.edit")
         sale = await _sale_for(user, sale_id)
+        _not_from_odoo(sale)
         amount = _check_payment(payload.amount)
         out = await record_sale_payment(db, sale, {**payload.model_dump(), "amount": amount, "received_by": user.get("id")})
         return out
@@ -672,6 +758,7 @@ def create_router(db, get_current_user, require_role, generate_pdf=None, company
     async def return_sale(sale_id: str, payload: SaleReturn, request: Request):
         user = await require_role("admin", "manager")(request)
         sale = await _sale_for(user, sale_id)
+        _not_from_odoo(sale)
         if sale.get("status") in ("returned", "cancelled"):
             # a cancelled sale's stock is already back — returning it too would add the stock a second time
             raise HTTPException(400, "Sale already returned" if sale.get("status") == "returned" else "This sale was cancelled — its stock is already back")
@@ -697,6 +784,7 @@ def create_router(db, get_current_user, require_role, generate_pdf=None, company
     async def update_sale(sale_id: str, payload: SaleUpdate, request: Request):
         user = await require_role("admin", "manager")(request)
         sale = await _sale_for(user, sale_id)
+        _not_from_odoo(sale)
         upd = {k: v for k, v in payload.model_dump(exclude_unset=True).items() if v is not None}
         if "status" in upd:
             # cancelling / returning puts stock back — only the Cancel and Return actions do that
@@ -716,6 +804,7 @@ def create_router(db, get_current_user, require_role, generate_pdf=None, company
         if check_module_permission and not await check_module_permission(user, "module_direct_sales", "edit"):
             raise HTTPException(403, "You don't have permission to edit sales")
         sale = await _sale_for(user, sale_id)
+        _not_from_odoo(sale)
         if sale.get("status") in ("returned", "cancelled"):
             raise HTTPException(400, f"Cannot edit a sale that is '{sale.get('status')}'")
 
@@ -811,6 +900,7 @@ def create_router(db, get_current_user, require_role, generate_pdf=None, company
         Permission-gated, with an admin-approval queue fallback (Iter 43 Change 2)."""
         user = await get_current_user(request)
         sale = await _sale_for(user, sale_id)
+        _not_from_odoo(sale)
         if sale.get("status") in ("returned", "cancelled"):
             raise HTTPException(400, f"Sale is already '{sale.get('status')}'")
 
@@ -837,6 +927,7 @@ def create_router(db, get_current_user, require_role, generate_pdf=None, company
         For MVP returns invoice HTML preview payload; frontend jsPDF prints."""
         user = await get_current_user(request)
         sale = await _sale_for(user, sale_id)
+        _not_from_odoo(sale)
         profile = await company_profile_fn(sale.get("location_id")) if company_profile_fn else {}
         # the profile is a raw Mongo document: its ObjectId made every invoice request a server error
         profile = {**{k: v for k, v in (profile or {}).items() if k != "_id"}, **({"id": str(profile["_id"])} if (profile or {}).get("_id") else {})}

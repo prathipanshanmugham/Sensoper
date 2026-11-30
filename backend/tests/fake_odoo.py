@@ -75,6 +75,30 @@ FIELDS: Dict[str, Dict[str, Any]] = {
                         "price_unit": F("Unit Price", "float"), "discount": F("Discount (%)", "float"), "tax_ids": F("Taxes", "many2many", relation="account.tax"),
                         "price_subtotal": F("Subtotal", "monetary"), "price_tax": F("Total Tax", "float"), "price_total": F("Total", "monetary"),
                         "display_type": F("Display Type", "selection"), "sequence": F("Sequence", "integer")},
+    "purchase.order": {"name": F("Order Reference", "char"), "partner_id": F("Vendor", "many2one", relation="res.partner"),
+                       "partner_ref": F("Vendor Reference", "char"), "origin": F("Source Document", "char"), "date_order": F("Order Deadline", "datetime"),
+                       "date_approve": F("Confirmation Date", "datetime"), "date_planned": F("Expected Arrival", "datetime"),
+                       "state": F("Status", "selection", selection=[["draft", "RFQ"], ["sent", "RFQ Sent"], ["to approve", "To Approve"],
+                                                                     ["purchase", "Purchase Order"], ["done", "Locked"], ["cancel", "Cancelled"]]),
+                       "amount_untaxed": F("Untaxed Amount", "monetary"), "amount_tax": F("Taxes", "monetary"), "amount_total": F("Total", "monetary"),
+                       "user_id": F("Buyer", "many2one", relation="res.users"), "notes": F("Terms and Conditions", "html"),
+                       "order_line": F("Order Lines", "one2many", relation="purchase.order.line"),
+                       "receipt_status": F("Receipt Status", "selection", selection=[["pending", "Not Received"], ["partial", "Partially Received"], ["full", "Fully Received"]]),
+                       "invoice_status": F("Billing Status", "selection"), "write_date": F("Last Updated on", "datetime"), "create_date": F("Created on", "datetime")},
+    "purchase.order.line": {"order_id": F("Order", "many2one", relation="purchase.order"), "product_id": F("Product", "many2one", relation="product.product"),
+                            "name": F("Description", "text"), "product_qty": F("Quantity", "float"), "qty_received": F("Received Qty", "float"),
+                            "product_uom_id": F("Unit", "many2one", relation="uom.uom"), "price_unit": F("Unit Price", "float"), "discount": F("Discount (%)", "float"),
+                            "tax_ids": F("Taxes", "many2many", relation="account.tax"), "price_subtotal": F("Subtotal", "monetary"),
+                            "price_tax": F("Tax", "float"), "price_total": F("Total", "monetary"), "display_type": F("Display Type", "selection"),
+                            "sequence": F("Sequence", "integer")},
+    "hr.employee": {"name": F("Employee Name", "char"), "job_title": F("Job Title", "char"), "work_phone": F("Work Phone", "char"),
+                    "department_id": F("Department", "many2one", relation="hr.department"), "message_ids": F("Messages", "one2many", relation="mail.message"),
+                    "activity_state": F("Activity State", "selection"), "image_1920": F("Image", "binary"), "write_date": F("Last Updated on", "datetime")},
+    "account.move": {"name": F("Number", "char"), "partner_id": F("Partner", "many2one", relation="res.partner"), "invoice_date": F("Invoice Date", "date"),
+                     "move_type": F("Type", "selection", selection=[["out_invoice", "Customer Invoice"], ["in_invoice", "Vendor Bill"]]),
+                     "amount_total": F("Total", "monetary"), "amount_residual": F("Amount Due", "monetary"),
+                     "payment_state": F("Payment Status", "selection", selection=[["not_paid", "Not Paid"], ["paid", "Paid"]]),
+                     "state": F("Status", "selection", selection=[["draft", "Draft"], ["posted", "Posted"]]), "write_date": F("Last Updated on", "datetime")},
     "x_site_survey": {"x_name": F("Site", "char"), "x_roof_type": F("Roof", "selection", selection=[["rcc", "RCC"], ["sheet", "Metal sheet"]]),
                       "x_area_sqft": F("Area (sq ft)", "float"), "x_tag_ids": F("Tags", "many2many", relation="x_tag"),
                       "x_photo": F("Photo", "binary"), "write_date": F("Last Updated on", "datetime")},
@@ -170,13 +194,39 @@ def seed() -> Dict[str, Dict[int, Dict[str, Any]]]:
                   "product_uom_id": [2, "Job"], "price_unit": 5000, "discount": 0, "tax_ids": [4], "price_subtotal": 5000, "price_tax": 900,
                   "price_total": 5900, "display_type": False, "sequence": 1},
         },
+        "purchase.order": {
+            600: {"name": "P00017", "partner_id": [11, "Sky Power"], "partner_ref": "SP/INV/88", "origin": "S00042", "date_order": _ts(140),
+                  "date_approve": _ts(130), "date_planned": _ts(-2880), "state": "purchase", "amount_untaxed": 160401.0, "amount_tax": 8020.05,
+                  "amount_total": 168421.05, "user_id": [1, "Prathipan"], "notes": "<p>Deliver to Erode store</p>", "order_line": [610, 611],
+                  "receipt_status": "partial", "invoice_status": "to invoice", "write_date": _ts(130), "create_date": _ts(800)},
+            601: {"name": "P00018", "partner_id": [11, "Sky Power"], "partner_ref": False, "origin": False, "date_order": _ts(120), "date_approve": False,
+                  "date_planned": _ts(-4320), "state": "draft", "amount_untaxed": 78000.0, "amount_tax": 14040.0, "amount_total": 92040.0,
+                  "user_id": [2, "Ravi Kumar"], "notes": False, "order_line": [612], "receipt_status": False, "invoice_status": "no",
+                  "write_date": _ts(120), "create_date": _ts(700)},
+        },
+        "purchase.order.line": {
+            610: {"order_id": [600, "P00017"], "product_id": [100, "[WAR-605] Waaree 605 W Panel"], "name": "[WAR-605] Waaree 605 W Panel", "product_qty": 10,
+                  "qty_received": 4, "product_uom_id": [1, "Units"], "price_unit": 16040.1, "discount": 0, "tax_ids": [1], "price_subtotal": 160401.0,
+                  "price_tax": 8020.05, "price_total": 168421.05, "display_type": False, "sequence": 1},
+            611: {"order_id": [600, "P00017"], "product_id": False, "name": "Delivery terms", "product_qty": 0, "qty_received": 0, "product_uom_id": False,
+                  "price_unit": 0, "discount": 0, "tax_ids": [], "price_subtotal": 0, "price_tax": 0, "price_total": 0, "display_type": "line_note", "sequence": 2},
+            612: {"order_id": [601, "P00018"], "product_id": [101, "[DEYE-5H] Deye 5 kW Hybrid Inverter"], "name": "[DEYE-5H] Deye 5 kW Hybrid Inverter",
+                  "product_qty": 1, "qty_received": 0, "product_uom_id": [1, "Units"], "price_unit": 78000, "discount": 0, "tax_ids": [4],
+                  "price_subtotal": 78000, "price_tax": 14040, "price_total": 92040, "display_type": False, "sequence": 1},
+        },
+        "hr.employee": {700: {"name": "Ravi Kumar", "job_title": "Sales", "work_phone": "9443300000", "department_id": [1, "Sales"], "write_date": _ts(60)},
+                        701: {"name": "Meena", "job_title": "Accounts", "work_phone": False, "department_id": [2, "Accounts"], "write_date": _ts(50)}},
+        "account.move": {800: {"name": "INV/2026/0042", "partner_id": [10, "Murugan Textiles"], "invoice_date": date.today().isoformat(), "move_type": "out_invoice",
+                               "amount_total": 279084.8, "amount_residual": 100000.0, "payment_state": "not_paid", "state": "posted", "write_date": _ts(40)}},
         "x_tag": {1: {"x_name": "Priority", "display_name": "Priority"}, 2: {"x_name": "Shade", "display_name": "Shade"}},
         "x_site_survey": {
             500: {"x_name": "Murugan Textiles roof", "x_roof_type": "sheet", "x_area_sqft": 4200.0, "x_tag_ids": [1, 2], "x_photo": "AAAA", "write_date": _ts(100)},
             501: {"x_name": "Kala Devi house", "x_roof_type": "rcc", "x_area_sqft": 450.0, "x_tag_ids": [], "x_photo": False, "write_date": _ts(90)},
         },
         "ir.model": {1: {"model": "res.partner", "name": "Contact", "transient": False}, 2: {"model": "x_site_survey", "name": "Site survey", "transient": False},
-                     3: {"model": "crm.lead", "name": "Lead/Opportunity", "transient": False}, 4: {"model": "x_tag", "name": "Tag", "transient": False}},
+                     3: {"model": "crm.lead", "name": "Lead/Opportunity", "transient": False}, 4: {"model": "x_tag", "name": "Tag", "transient": False},
+                     5: {"model": "purchase.order", "name": "Purchase Order", "transient": False}, 6: {"model": "hr.employee", "name": "Employee", "transient": False},
+                     7: {"model": "account.move", "name": "Journal Entry", "transient": False}, 8: {"model": "helpdesk.ticket", "name": "Ticket", "transient": False}},
     }
 
 
@@ -223,6 +273,9 @@ class FakeOdoo:
                     ok = cur not in v
                 elif op == "ilike":
                     ok = str(v).lower() in str(cur or "").lower()
+                elif op == "=like":
+                    import re as _re
+                    ok = bool(_re.fullmatch(_re.escape(str(v)).replace("%", ".*").replace("_", "."), str(cur or "")))
                 else:
                     if cur in (False, None):
                         ok = False
@@ -287,6 +340,15 @@ class FakeOdoo:
 
     def _make_app(self) -> FastAPI:
         app = FastAPI()
+
+        @app.post("/_fake/{action}")
+        async def fake_admin(action: str, request: Request):   # walk-throughs only: delete or change a record, like someone would in Odoo
+            b = await request.json()
+            if action == "delete":
+                self.data.get(b["model"], {}).pop(int(b["id"]), None)
+            elif action == "touch":
+                self.touch(b["model"], int(b["id"]), **(b.get("values") or {}))
+            return {"ok": True}
 
         @app.post("/json/2/{model}/{method}")
         async def json2(model: str, method: str, request: Request):

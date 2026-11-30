@@ -378,20 +378,20 @@ export default function DirectSalesPage() {
                 <thead className="bg-slate-50 text-[11px] text-slate-500"><tr><th className="text-left px-3 py-2">Invoice</th><th className="text-left px-3 py-2">Date</th><th className="text-left px-3 py-2">Customer</th><th className="text-left px-3 py-2">Items</th><th className="text-right px-3 py-2">Total</th><th className="text-left px-3 py-2">Payment</th>{canManage && <th className="text-right px-3 py-2">Actions</th>}</tr></thead>
                 <tbody className="divide-y divide-slate-100">
                   {sales.map(s => (
-                    <tr key={s.id} data-testid={`sale-row-${s.id}`}><td className="px-3 py-2 font-mono text-xs">{s.invoice_number}</td>
+                    <tr key={s.id} data-testid={`sale-row-${s.id}`}><td className="px-3 py-2 font-mono text-xs">{s.invoice_number}{s.source === 'odoo' && <span className="ml-1.5 rounded bg-violet-100 px-1.5 py-0.5 font-sans text-[10px] font-medium text-violet-800" title="Confirmed in Odoo — its invoice and payments are in Odoo">Odoo</span>}</td>
                       <td className="px-3 py-2 text-slate-600">{s.sale_date}</td>
                       <td className="px-3 py-2 truncate max-w-[150px]">{s.customer?.name}</td>
                       <td className="px-3 py-2 text-slate-500 truncate max-w-[200px]">{(s.lines || []).map(l => l.name).join(', ')}</td>
                       <td className="px-3 py-2 text-right font-bold">₹{(s.grand_total || 0).toLocaleString('en-IN')}</td>
-                      <td className="px-3 py-2"><Badge className={s.payment_status === 'paid' ? 'bg-emerald-100 text-emerald-700' : s.status === 'returned' ? 'bg-slate-100 text-slate-600' : 'bg-amber-100 text-amber-700'}>{s.status === 'returned' || s.status === 'cancelled' ? s.status : s.payment_status}</Badge></td>
+                      <td className="px-3 py-2"><Badge className={s.source === 'odoo' ? 'bg-violet-100 text-violet-800' : s.payment_status === 'paid' ? 'bg-emerald-100 text-emerald-700' : s.status === 'returned' ? 'bg-slate-100 text-slate-600' : 'bg-amber-100 text-amber-700'}>{s.status === 'returned' || s.status === 'cancelled' ? s.status : s.source === 'odoo' ? 'in Odoo' : s.payment_status}</Badge></td>
                       {canManage && (
                         <td className="px-3 py-2 text-right">
                           <div className="flex gap-1 justify-end">
-                            {s.status !== 'returned' && s.status !== 'cancelled' && (<>
+                            {s.source !== 'odoo' && s.status !== 'returned' && s.status !== 'cancelled' && (<>
                               <Button size="icon" variant="ghost" className="h-7 w-7 text-blue-500" onClick={() => openEditSale(s)} data-testid={`edit-sale-${s.id}`}><Pencil className="h-3.5 w-3.5" /></Button>
                               <Button size="icon" variant="ghost" className="h-7 w-7 text-rose-500" onClick={() => { setDeleteTarget(s); setActionError(''); }} data-testid={`delete-sale-${s.id}`}><Trash2 className="h-3.5 w-3.5" /></Button>
                             </>)}
-                            {(isAdmin || isManager) && <HardDeleteButton type="sale" id={s.id} label="" onDeleted={fetchAll} testid={`hard-delete-sale-${s.id}`} />}
+                            {(isAdmin || isManager) && s.source !== 'odoo' && <HardDeleteButton type="sale" id={s.id} label="" onDeleted={fetchAll} testid={`hard-delete-sale-${s.id}`} />}
                           </div>
                         </td>
                       )}

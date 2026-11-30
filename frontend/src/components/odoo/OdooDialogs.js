@@ -1,5 +1,5 @@
 /* The Odoo sync set-up dialogs: pick extra Odoo fields, set up one of the four syncs, add an Odoo table, preview a run. */
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { Loader2, Search, Plus, X, ArrowRight } from 'lucide-react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '../ui/dialog';
@@ -9,6 +9,7 @@ import { odooAPI } from '../../utils/api';
 
 const STAGES = [['new', 'New'], ['contacted', 'Called'], ['site_visit', 'Site visit booked'], ['quoted', 'Quote sent'], ['won', 'Won'], ['lost', 'Not going ahead']];
 const ORDER_STATES = [['draft', 'Quotation'], ['sent', 'Quotation sent'], ['sale', 'Sales order'], ['done', 'Locked / done'], ['cancel', 'Cancelled']];
+const PO_STATES = [['draft', 'RFQ'], ['sent', 'RFQ sent'], ['to approve', 'To approve'], ['purchase', 'Purchase order'], ['done', 'Locked / done'], ['cancel', 'Cancelled']];
 const OPS = ['=', '!=', '>', '>=', '<', '<=', 'contains', 'is set', 'is not set'];
 const selectCls = `${inputCls.replace('w-full ', '')} w-full`;
 
@@ -68,6 +69,7 @@ const BASE_FIELDS = {
   products: ['name', 'display_name', 'default_code', 'list_price', 'lst_price', 'standard_price', 'categ_id', 'l10n_in_hsn_code', 'taxes_id', 'qty_available', 'type', 'active', 'write_date', 'create_date'],
   leads: ['name', 'contact_name', 'partner_name', 'email_from', 'phone', 'mobile', 'street', 'street2', 'city', 'zip', 'description', 'stage_id', 'user_id', 'expected_revenue', 'probability', 'active', 'lost_reason_id', 'activity_date_deadline', 'activity_summary', 'source_id', 'medium_id', 'priority', 'write_date', 'create_date'],
   orders: ['name', 'partner_id', 'date_order', 'validity_date', 'state', 'amount_untaxed', 'amount_tax', 'amount_total', 'user_id', 'note', 'opportunity_id', 'client_order_ref', 'order_line', 'write_date', 'create_date'],
+  purchases: ['name', 'partner_id', 'partner_ref', 'origin', 'date_order', 'date_approve', 'date_planned', 'state', 'amount_untaxed', 'amount_tax', 'amount_total', 'user_id', 'notes', 'order_line', 'receipt_status', 'invoice_status', 'write_date', 'create_date'],
 };
 
 export function SyncSetupDialog({ preset, cfg, onClose, onSaved }) {
@@ -126,12 +128,23 @@ export function SyncSetupDialog({ preset, cfg, onClose, onSaved }) {
                   <Check key={k} checked={(opts.states || []).includes(k)} onChange={(v) => setOpt('states', v ? [...(opts.states || []), k] : (opts.states || []).filter((x) => x !== k))}>{l}</Check>
                 ))}
               </div>
-              <p className="mt-1 text-xs text-slate-500">They come in read-only, exactly as Odoo priced them. Copy one in Sensoper to quote again.</p>
+              <p className="mt-1 text-xs text-slate-500">They come in read-only, exactly as Odoo priced them. Orders confirmed in Odoo also show in Direct sales (no second invoice, no stock change). Copy one in Sensoper to quote again.</p>
+            </section>
+          )}
+          {preset.key === 'purchases' && (
+            <section>
+              <p className="mb-1.5 text-xs font-medium text-slate-700">Bring in Odoo purchase orders that are</p>
+              <div className="grid grid-cols-2 gap-x-4">
+                {PO_STATES.map(([k, l]) => (
+                  <Check key={k} checked={(opts.states || []).includes(k)} onChange={(v) => setOpt('states', v ? [...(opts.states || []), k] : (opts.states || []).filter((x) => x !== k))}>{l}</Check>
+                ))}
+              </div>
+              <p className="mt-1 text-xs text-slate-500">They show in Purchases read-only, with how much has been received. Odoo stays in charge of approving, receiving and paying them.</p>
             </section>
           )}
           {preset.key === 'leads' && (
             <section className="space-y-4">
-              <Check checked={opts.include_lost} onChange={(v) => setOpt('include_lost', v)} hint="Lost and archived Odoo leads come in as “Not going ahead”, with the reason.">Include lost leads</Check>
+              <p className="rounded-md bg-slate-50 px-3 py-2 text-xs text-slate-600">Only active Odoo leads come in. Lost leads are archived in Odoo, so they stay out; a lead archived or deleted later is removed here, or closed as “Removed in Odoo” if it has Sensoper notes, calls or quotations.</p>
               {!look ? <Loading /> : (<>
                 <div>
                   <p className="mb-1.5 text-xs font-medium text-slate-700">Odoo stage → Sensoper stage</p>
@@ -262,25 +275,27 @@ export function TableDialog({ table, onClose, onSaved }) {
   );
 }
 
-const ACTION_TONE = { created: 'green', updated: 'blue', unchanged: 'slate' };
+const ACTION_TONE = { created: 'green', updated: 'blue', unchanged: 'slate', removed: 'red', kept: 'amber' };
 const show = (v) => (v === null || v === undefined || v === '' ? '—' : typeof v === 'object' ? JSON.stringify(v) : String(v));
 
 export function PreviewDialog({ title, data, onClose, onRun }) {
-  const totals = Object.values(data?.results || {}).reduce((a, r) => ({ created: a.created + (r.created || 0), updated: a.updated + (r.updated || 0), unchanged: a.unchanged + (r.unchanged || 0), kept: a.kept + (r.kept_local || 0) }), { created: 0, updated: 0, unchanged: 0, kept: 0 });
+  const totals = Object.values(data?.results || {}).reduce((a, r) => ({ created: a.created + (r.created || 0), updated: a.updated + (r.updated || 0), unchanged: a.unchanged + (r.unchanged || 0),
+    kept: a.kept + (r.kept_local || 0), removed: a.removed + (r.removed || 0), retired: a.retired + (r.retired || 0) }), { created: 0, updated: 0, unchanged: 0, kept: 0, removed: 0, retired: 0 });
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="max-h-[92dvh] max-w-2xl overflow-y-auto" data-testid="preview-dialog">
         <DialogHeader>
           <DialogTitle>Preview: {title}</DialogTitle>
-          <DialogDescription>The first 25 Odoo records and what a sync would do with them. Nothing has been changed.</DialogDescription>
+          <DialogDescription>The first 25 Odoo records and what a sync would do with them, plus anything deleted or archived in Odoo that would come out of Sensoper. Nothing has been changed.</DialogDescription>
         </DialogHeader>
-        <p className="text-sm text-slate-700"><b>{totals.created}</b> new · <b>{totals.updated}</b> updated · {totals.unchanged} already the same{totals.kept ? ` · ${totals.kept} of your changes kept` : ''}</p>
+        <p className="text-sm text-slate-700"><b>{totals.created}</b> new · <b>{totals.updated}</b> updated · {totals.unchanged} already the same{totals.kept ? ` · ${totals.kept} of your changes kept` : ''}
+          {totals.removed ? <> · <b>{totals.removed}</b> to remove (deleted or archived in Odoo)</> : ''}{totals.retired ? ` · ${totals.retired} kept but marked (used in Sensoper)` : ''}</p>
         {(data?.errors || []).length > 0 && <div className="rounded-md bg-rose-50 p-3 text-xs text-rose-800">{data.errors.map((e, i) => <p key={i}>{e.record ? `${e.record}: ` : ''}{e.message}</p>)}</div>}
         <ul className="divide-y divide-slate-100 rounded-lg border border-slate-200 text-sm">
           {(data?.changes || []).length === 0 && <li className="px-3 py-6 text-center text-slate-500">Nothing to change — Sensoper already matches Odoo.</li>}
           {(data?.changes || []).map((c, i) => (
             <li key={i} className="px-3 py-2">
-              <p className="flex items-center gap-2"><Chip tone={ACTION_TONE[c.action]}>{c.action === 'created' ? 'New' : c.action === 'updated' ? 'Update' : 'Same'}</Chip><span className="truncate font-medium text-slate-900">{c.title}</span></p>
+              <p className="flex items-center gap-2"><Chip tone={ACTION_TONE[c.action]}>{{ created: 'New', updated: 'Update', removed: 'Remove', kept: 'Keep, mark removed' }[c.action] || 'Same'}</Chip><span className="truncate font-medium text-slate-900">{c.title}</span></p>
               {c.action === 'updated' && (c.changes || []).length > 0 && (
                 <ul className="mt-1 space-y-0.5 pl-1 text-xs text-slate-600">
                   {c.changes.map((ch, j) => <li key={j}><span className="text-slate-500">{ch.field}:</span> {show(ch.from)} <ArrowRight className="inline h-3 w-3" /> <b className="font-medium text-slate-800">{show(ch.to)}</b></li>)}
@@ -293,6 +308,65 @@ export function PreviewDialog({ title, data, onClose, onRun }) {
         <DialogFooter className="gap-2">
           <Button variant="outline" onClick={onClose}>Close</Button>
           {onRun && <Button onClick={() => { onClose(); onRun(); }} className="bg-emerald-600 text-white hover:bg-emerald-700" data-testid="preview-run">Sync now</Button>}
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** "Bring in more of Odoo": tick the Odoo tables to copy (invoices, payments, employees, projects, custom apps…). */
+export function CatalogDialog({ onClose, onAdded }) {
+  const [data, setData] = useState(null);
+  const [pick, setPick] = useState([]);
+  const [busy, setBusy] = useState(false);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  useEffect(() => {   // once, when it opens
+    odooAPI.catalog().then((r) => { setData(r.data); setPick(r.data.tables.filter((t) => !t.added && t.count > 0 && !t.custom).map((t) => t.model)); })
+      .catch((e) => { toast.error(errText(e, 'Couldn’t read the list from Odoo')); closeRef.current(); });
+  }, []);
+  const add = async () => {
+    setBusy(true);
+    try {
+      const r = await odooAPI.addTables(pick);
+      toast.success(`${r.data.added.length} Odoo table${r.data.added.length === 1 ? '' : 's'} added — syncing them now`);
+      onAdded(r.data);
+      onClose();
+    } catch (e) { toast.error(errText(e, 'Couldn’t add them')); } finally { setBusy(false); }
+  };
+  const rows = data?.tables || [];
+  const free = rows.filter((t) => !t.added);
+  return (
+    <Dialog open onOpenChange={(o) => !o && !busy && onClose()}>
+      <DialogContent className="max-h-[92dvh] max-w-xl overflow-y-auto" data-testid="catalog-dialog">
+        <DialogHeader>
+          <DialogTitle>Bring in more of Odoo</DialogTitle>
+          <DialogDescription>Everything else your Odoo has — tick what to copy. Each one gets its own page here to search and download, and keeps itself up to date with the hourly sync.</DialogDescription>
+        </DialogHeader>
+        {!data ? <Loading /> : free.length === 0 ? <p className="py-4 text-sm text-slate-600">Everything this Odoo user can read is already coming in.</p> : (
+          <>
+            <div className="flex items-center gap-3 text-xs">
+              <button type="button" className="font-medium text-emerald-700 hover:underline" onClick={() => setPick(free.slice(0, data.room).map((t) => t.model))}>Tick all</button>
+              <button type="button" className="font-medium text-slate-600 hover:underline" onClick={() => setPick([])}>Clear</button>
+              <span className="ml-auto text-slate-500">{pick.length} ticked · room for {data.room}</span>
+            </div>
+            <ul className="divide-y divide-slate-100 rounded-lg border border-slate-200">
+              {rows.map((t) => (
+                <li key={t.model} className="px-3">
+                  <Check checked={t.added || pick.includes(t.model)} onChange={(v) => !t.added && setPick((p) => (v ? [...p, t.model] : p.filter((x) => x !== t.model)))} testid={`cat-${t.model}`}
+                    hint={`${t.model} · ${t.count.toLocaleString('en-IN')} record${t.count === 1 ? '' : 's'}${t.added ? ' · already coming in' : ''}`}>
+                    <span className={t.added ? 'text-slate-400' : ''}>{t.label}</span>{t.custom && <Chip tone="violet">Custom</Chip>}
+                  </Check>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+        <DialogFooter className="gap-2">
+          <Button variant="ghost" onClick={onClose} disabled={busy}>Cancel</Button>
+          <Button onClick={add} disabled={busy || !pick.length || pick.length > (data?.room || 0)} className="gap-1.5 bg-emerald-600 text-white hover:bg-emerald-700" data-testid="cat-add">
+            {busy && <Loader2 className="h-4 w-4 animate-spin" />}Add {pick.length || ''} and sync
+          </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

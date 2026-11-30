@@ -4,7 +4,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { dashboardAPI, projectsAPI, dailyReportsAPI, attendanceAPI, amcAPI } from '../utils/api';
 import { MonthlyTargetPanel } from '../components/MonthlyTargetPanel';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '../components/ui/tabs';
-import CeoDashboard from './CeoDashboard';
+import CeoReport from './CeoReport';
 import { NAV_SECTIONS, canSee } from '../lib/navigation';
 import { localDate, greeting, inrShort, inr } from '../lib/format';
 import {
@@ -201,10 +201,10 @@ export default function Dashboard() {
         <Tabs value={tab} onValueChange={(v) => setParams(v === 'health' ? { tab: 'health' } : {}, { replace: true })}>
           <TabsList className="mb-5 grid w-full grid-cols-2 sm:inline-flex sm:w-auto">
             <TabsTrigger value="overview" data-testid="home-tab-overview">Today</TabsTrigger>
-            <TabsTrigger value="health" data-testid="home-tab-health">Business health</TabsTrigger>
+            <TabsTrigger value="health" data-testid="home-tab-health">CEO report</TabsTrigger>
           </TabsList>
           <TabsContent value="overview"><Overview user={user} isMgr={isMgr} can={can} allowed={allowed} /></TabsContent>
-          <TabsContent value="health">{tab === 'health' && <CeoDashboard embedded />}</TabsContent>
+          <TabsContent value="health">{tab === 'health' && <CeoReport embedded />}</TabsContent>
         </Tabs>
       ) : (
         <Overview user={user} isMgr={isMgr} can={can} allowed={allowed} />

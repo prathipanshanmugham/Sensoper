@@ -7,9 +7,9 @@ import { Badge } from './ui/badge';
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from './ui/sheet';
 import {
   LogOut, Menu, X, Bell, AlertTriangle, HelpCircle, Search, ChevronDown, Plus, Home, FolderKanban, CalendarCheck,
-  LayoutGrid, Lightbulb, KeyRound, Contact, UserPlus, FileSpreadsheet, FolderPlus, Keyboard,
+  LayoutGrid, Lightbulb, KeyRound, Contact, UserPlus, FileSpreadsheet, FolderPlus, Keyboard, Star,
 } from 'lucide-react';
-import { NAV_SECTIONS, canSee, routeInfo, activeHref } from '../lib/navigation';
+import { NAV_SECTIONS, canSee, routeInfo, activeHref, defaultPins } from '../lib/navigation';
 import { useLiveRefresh } from '../lib/liveSync';
 import { useHotkeys, GO_TO, MOD } from '../lib/hotkeys';
 import CommandPalette from './CommandPalette';
@@ -17,36 +17,58 @@ import ShortcutsHelp from './ShortcutsHelp';
 import NewLeadDialog from './crm/NewLeadDialog';
 
 const LOGO_URL = `${process.env.PUBLIC_URL}/logo.png`;
-const COLLAPSE_KEY = 'sensoper.nav.collapsed';
+const PINS_KEY = 'sensoper.nav.pins';
 const HELP_SEEN_KEY = 'sensoper.help.nudge.seen';
 
 const readStore = (k, fallback) => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : fallback; } catch { return fallback; } };
 const writeStore = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* storage is optional */ } };
 
-function NavLink({ item, active, badge, onNavigate }) {
+function NavLink({ item, active, badge, onNavigate, pinned, onPin }) {
   const Icon = item.icon;
   return (
-    <Link
-      to={item.href}
-      onClick={onNavigate}
-      aria-current={active ? 'page' : undefined}
-      className={`group relative flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors ${active ? 'bg-emerald-50 font-medium text-emerald-900' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'}`}
-      data-testid={`nav-${item.label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`}
-    >
-      {active && <span className="absolute inset-y-1.5 left-0 w-[3px] rounded-r-full bg-emerald-600" aria-hidden="true" />}
-      <Icon className={`h-[18px] w-[18px] shrink-0 ${active ? 'text-emerald-700' : 'text-slate-400 group-hover:text-slate-600'}`} />
-      <span className="flex-1 truncate">{item.label}</span>
-      {badge > 0 && <span className="min-w-[20px] rounded-full bg-red-500 px-1.5 text-center text-[11px] font-semibold leading-5 text-white">{badge > 99 ? '99+' : badge}</span>}
-    </Link>
+    <div className="group/nav relative">
+      <Link
+        to={item.href}
+        onClick={onNavigate}
+        aria-current={active ? 'page' : undefined}
+        title={item.help?.what}
+        className={`relative flex items-center gap-3 rounded-lg py-2 pl-3 pr-9 text-sm transition-colors ${active ? 'bg-emerald-50 font-medium text-emerald-900' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'}`}
+        data-testid={`nav-${item.label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`}
+      >
+        {active && <span className="absolute inset-y-1.5 left-0 w-[3px] rounded-r-full bg-emerald-600" aria-hidden="true" />}
+        <Icon className={`h-[18px] w-[18px] shrink-0 ${active ? 'text-emerald-700' : 'text-slate-400 group-hover/nav:text-slate-600'}`} />
+        <span className="flex-1 truncate">{item.label}</span>
+        {badge > 0 && <span className="min-w-[20px] rounded-full bg-red-500 px-1.5 text-center text-[11px] font-semibold leading-5 text-white">{badge > 99 ? '99+' : badge}</span>}
+      </Link>
+      {onPin && (
+        <button
+          type="button"
+          onClick={() => onPin(item.href)}
+          aria-label={pinned ? `Unpin ${item.label}` : `Pin ${item.label} to the top`}
+          title={pinned ? 'Unpin' : 'Pin to the top'}
+          className={`absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-1 transition-opacity focus:opacity-100 ${pinned ? 'text-amber-500 opacity-0 group-hover/nav:opacity-100' : 'text-slate-300 opacity-0 hover:text-amber-500 group-hover/nav:opacity-100'} [@media(hover:none)]:opacity-60`}
+          data-testid={`pin-${item.href.replace(/[^a-z0-9]+/gi, '-')}`}
+        >
+          <Star className="h-3.5 w-3.5" fill={pinned ? 'currentColor' : 'none'} />
+        </button>
+      )}
+    </div>
   );
 }
 
 function SidebarContent({ sections, active, stats, user, onNavigate, onLogout, onClose }) {
   const [query, setQuery] = useState('');
-  const [collapsed, setCollapsed] = useState(() => readStore(COLLAPSE_KEY, ['settings']));
-  const toggle = (id) => setCollapsed((c) => { const n = c.includes(id) ? c.filter((x) => x !== id) : [...c, id]; writeStore(COLLAPSE_KEY, n); return n; });
+  const pinKey = `${PINS_KEY}.${user?.id || 'me'}`;
+  const [pins, setPins] = useState(() => readStore(pinKey, null) || defaultPins(user?.role));
+  const all = useMemo(() => sections.flatMap((s) => s.items), [sections]);
+  const pinnedItems = pins.map((h) => all.find((i) => i.href === h)).filter(Boolean);
+  const togglePin = (href) => setPins((p) => { const n = p.includes(href) ? p.filter((x) => x !== href) : [...p, href].slice(-8); writeStore(pinKey, n); return n; });
+  const activeSection = sections.find((s) => s.items.some((i) => i.href === active))?.id;
+  const [open, setOpen] = useState(() => (activeSection && activeSection !== 'home' ? activeSection : null));
+  useEffect(() => { if (activeSection && activeSection !== 'home') setOpen(activeSection); }, [activeSection]);
   const q = query.trim().toLowerCase();
-  const results = q ? sections.flatMap((s) => s.items.filter((i) => `${i.label} ${i.keywords || ''} ${s.label}`.toLowerCase().includes(q)).map((i) => ({ ...i, section: s.label }))) : null;
+  const results = q ? sections.flatMap((s) => s.items.filter((i) => `${i.label} ${i.keywords || ''} ${s.label} ${i.help?.what || ''}`.toLowerCase().includes(q)).map((i) => ({ ...i, section: s.label }))) : null;
+  const badgeOf = (i) => (i.badge ? stats?.[i.badge] || 0 : 0);
 
   return (
     <div className="flex h-full flex-col">
@@ -76,40 +98,56 @@ function SidebarContent({ sections, active, stats, user, onNavigate, onLogout, o
             {results.length === 0 && <p className="px-3 py-6 text-center text-sm text-slate-400">No page matches “{query}”.</p>}
             {results.map((i) => (
               <div key={i.href}>
-                <NavLink item={i} active={i.href === active} badge={i.badge ? stats?.[i.badge] : 0} onNavigate={() => { setQuery(''); onNavigate?.(); }} />
+                <NavLink item={i} active={i.href === active} badge={badgeOf(i)} onNavigate={() => { setQuery(''); onNavigate?.(); }} pinned={pins.includes(i.href)} onPin={togglePin} />
                 <p className="-mt-1 pb-1 pl-[42px] text-[11px] text-slate-400">{i.section}</p>
               </div>
             ))}
           </div>
         ) : (
-          <div className="space-y-4">
-            {sections.map((s) => {
-              const isCollapsed = collapsed.includes(s.id) && !s.items.some((i) => i.href === active);
-              if (s.id === 'home') {
-                return <div key={s.id} className="space-y-0.5">{s.items.map((i) => <NavLink key={i.href} item={i} active={i.href === active} onNavigate={onNavigate} />)}</div>;
-              }
-              const sectionBadges = s.items.reduce((n, i) => n + (i.badge ? (stats?.[i.badge] || 0) : 0), 0);
-              return (
-                <div key={s.id}>
-                  <button
-                    type="button"
-                    onClick={() => toggle(s.id)}
-                    className="flex w-full items-center gap-2 rounded-md px-3 py-1 text-xs font-medium text-slate-500 hover:text-slate-800"
-                    aria-expanded={!isCollapsed}
-                    data-testid={`nav-section-${s.id}`}
-                  >
-                    <span className="flex-1 text-left">{s.label}</span>
-                    {isCollapsed && sectionBadges > 0 && <span className="h-2 w-2 rounded-full bg-red-500" />}
-                    <ChevronDown className={`h-3.5 w-3.5 transition-transform ${isCollapsed ? '-rotate-90' : ''}`} />
-                  </button>
-                  {!isCollapsed && (
-                    <div className="mt-1 space-y-0.5">
-                      {s.items.map((i) => <NavLink key={i.href} item={i} active={i.href === active} badge={i.badge ? stats?.[i.badge] : 0} onNavigate={onNavigate} />)}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
+          <div className="space-y-3">
+            {sections.filter((s) => s.id === 'home').map((s) => (
+              <div key={s.id} className="space-y-0.5">{s.items.map((i) => <NavLink key={i.href} item={i} active={i.href === active} onNavigate={onNavigate} />)}</div>
+            ))}
+
+            <div data-testid="nav-pinned">
+              <p className="flex items-center gap-1.5 px-3 pb-1 text-xs font-medium text-slate-500"><Star className="h-3.5 w-3.5 text-amber-500" fill="currentColor" />Pinned</p>
+              {pinnedItems.length === 0
+                ? <p className="px-3 py-1 text-xs text-slate-400">Point at any page below and tap the star to keep it here.</p>
+                : <div className="space-y-0.5">{pinnedItems.map((i) => <NavLink key={`pin-${i.href}`} item={i} active={i.href === active} badge={badgeOf(i)} onNavigate={onNavigate} pinned onPin={togglePin} />)}</div>}
+            </div>
+
+            <div className="space-y-0.5 border-t border-slate-100 pt-3">
+              {sections.filter((s) => s.id !== 'home').map((s) => {
+                const isOpen = open === s.id;
+                const SIcon = s.icon || LayoutGrid;
+                const sectionBadges = s.items.reduce((n, i) => n + badgeOf(i), 0);
+                const here = s.id === activeSection;
+                return (
+                  <div key={s.id}>
+                    <button
+                      type="button"
+                      onClick={() => setOpen(isOpen ? null : s.id)}
+                      className={`flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors ${isOpen ? 'font-medium text-slate-900' : here ? 'font-medium text-emerald-800' : 'text-slate-700 hover:bg-slate-100'}`}
+                      aria-expanded={isOpen}
+                      data-testid={`nav-section-${s.id}`}
+                    >
+                      <SIcon className={`h-[18px] w-[18px] shrink-0 ${isOpen || here ? 'text-emerald-700' : 'text-slate-500'}`} />
+                      <span className="flex-1 text-left">{s.label}</span>
+                      {!isOpen && sectionBadges > 0 && <span className="min-w-[18px] rounded-full bg-red-500 px-1 text-center text-[10px] font-semibold leading-[18px] text-white">{sectionBadges > 99 ? '99+' : sectionBadges}</span>}
+                      <ChevronDown className={`h-4 w-4 text-slate-400 transition-transform ${isOpen ? '' : '-rotate-90'}`} />
+                    </button>
+                    {isOpen && (
+                      <div className="mb-2 ml-[21px] border-l border-slate-200 pl-2" data-testid={`nav-group-${s.id}`}>
+                        {s.blurb && <p className="px-3 pb-1 pt-0.5 text-[11px] text-slate-400">{s.blurb}</p>}
+                        <div className="space-y-0.5">
+                          {s.items.map((i) => <NavLink key={i.href} item={i} active={i.href === active} badge={badgeOf(i)} onNavigate={onNavigate} pinned={pins.includes(i.href)} onPin={togglePin} />)}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
           </div>
         )}
       </nav>

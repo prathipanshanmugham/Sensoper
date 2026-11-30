@@ -19,6 +19,7 @@ import { waLink, firstName, leadsChanged } from '../components/crm/leadBits';
 import { QUOTE_TONE } from './QuotationsPage';
 import { num, r2, priceIt } from '../utils/quoteMath';
 import FromOdoo, { odooLink } from '../components/odoo/FromOdoo';
+import ConfirmBillDialog from '../components/crm/ConfirmBillDialog';
 
 const money = (v) => `₹${(Number(v) || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const blankCustomer = { name: '', phone: '', email: '', company: '', address: '', state: 'Tamil Nadu', gstin: '' };
@@ -166,6 +167,8 @@ export default function QuotationEditor() {
   const [notes, setNotes] = useState('');
   const [internal, setInternal] = useState('');
   const [termsText, setTermsText] = useState('');
+  const [storeSale, setStoreSale] = useState(true);
+  const [billing, setBilling] = useState(null);     // the saved quote being confirmed and billed
   const [leadId, setLeadId] = useState(leadParam);
   const [lead, setLead] = useState(null);
   const [profile, setProfile] = useState(null);
@@ -184,6 +187,7 @@ export default function QuotationEditor() {
     setValidUntil(q.valid_until || '');
     setSubject(q.subject || ''); setNotes(q.notes || ''); setInternal(q.internal_note || '');
     setTermsText((q.terms || []).join('\n'));
+    setStoreSale(q.store_sale !== false);
     setLeadId(q.lead_id || null);
     setDirty(false);
   }, []);
@@ -255,7 +259,7 @@ export default function QuotationEditor() {
   });
 
   const payload = () => ({
-    customer, lead_id: leadId || null, discount_amount: num(billDisc), valid_until: validUntil, subject, notes, internal_note: internal,
+    customer, lead_id: leadId || null, discount_amount: num(billDisc), valid_until: validUntil, subject, notes, internal_note: internal, store_sale: storeSale,
     terms: termsText.split('\n').map((x) => x.trim()).filter(Boolean),
     lines: lines.map((l) => ({ inventory_item_id: l.inventory_item_id || null, name: l.name, description: l.description || '', sku_code: l.sku_code || '', hsn_code: l.hsn_code || '',
       quantity: num(l.quantity), unit: l.unit || 'Nos', unit_price: num(l.unit_price), discount_pct: num(l.discount_pct), gst_percentage: num(l.gst_percentage, 18) })),
@@ -287,8 +291,24 @@ export default function QuotationEditor() {
   const setStatus = async (status, reason = '', known = null) => {
     const q = known || await ensureSaved();
     if (!q) return;
-    try { const r = await quotesAPI.setStatus(q.id, status, reason); fill(r.data); if (q.lead_id) leadsChanged(); toast.success({ sent: 'Marked sent', accepted: 'Marked accepted — make the sale when they pay', rejected: 'Marked not accepted', draft: 'Back to draft' }[status]); }
+    try { const r = await quotesAPI.setStatus(q.id, status, reason, status === 'accepted' ? { bill: false } : {}); fill(r.data); if (q.lead_id) leadsChanged(); toast.success({ sent: 'Marked sent', accepted: 'Confirmed — bill it when they pay', rejected: 'Marked not accepted', draft: 'Back to draft' }[status]); }
     catch (e) { toast.error(errText(e)); }
+  };
+  // "Customer said yes": a store sale is billed there and then (Direct sale); anything else is only marked confirmed
+  const confirmQuote = async () => {
+    const q = await ensureSaved();
+    if (!q) return;
+    if (q.store_sale !== false && can('module_direct_sales', 'create')) setBilling(q);
+    else setStatus('accepted', '', q);
+  };
+  const confirmAndBill = async (extra) => {
+    const r = await quotesAPI.setStatus(billing.id, 'accepted', '', extra);
+    fill(r.data);
+    if (billing.lead_id) leadsChanged();
+    if (r.data.sale) {
+      toast.success(`Billed — invoice ${r.data.sale.invoice_number} for ${inr(r.data.sale.grand_total)} is in Direct sales`,
+        { action: { label: 'Open Direct sales', onClick: () => navigate('/dashboard/sales') } });
+    } else toast.success('Confirmed — bill it when they pay');
   };
   const whatsapp = async () => {
     const q = await ensureSaved();
@@ -356,14 +376,19 @@ export default function QuotationEditor() {
         {!isNew && (<>
           <Button variant="outline" className="h-10 gap-1.5" onClick={() => pdf()} disabled={!!busy} data-testid="q-pdf">{busy === 'pdf' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}PDF</Button>
           <Button className="h-10 gap-1.5 bg-[#12803D] text-white hover:bg-[#0F6E34]" onClick={whatsapp} disabled={!!busy} data-testid="q-whatsapp"><MessageCircle className="h-4 w-4" />WhatsApp</Button>
-          {!locked && can('module_direct_sales', 'create') && ['sent', 'accepted'].includes(st) && (
-            <Button className="h-10 gap-1.5 bg-slate-900 text-white hover:bg-slate-800" onClick={makeSale} data-testid="q-make-sale"><Receipt className="h-4 w-4" />Make the sale</Button>
+          {!locked && can('module_direct_sales', 'create') && st === 'accepted' && storeSale && (
+            <Button className="h-10 gap-1.5 bg-slate-900 text-white hover:bg-slate-800" onClick={async () => { const q = await ensureSaved(); if (q) setBilling(q); }} data-testid="q-bill-now"><Receipt className="h-4 w-4" />Bill it now</Button>
+          )}
+          {!locked && can('module_direct_sales', 'create') && (st === 'sent' || (st === 'accepted' && !storeSale)) && (
+            <Button className="h-10 gap-1.5 bg-slate-900 text-white hover:bg-slate-800" onClick={st === 'sent' ? confirmQuote : makeSale} data-testid="q-make-sale">
+              {st === 'sent' ? <Check className="h-4 w-4" /> : <Receipt className="h-4 w-4" />}{st === 'sent' ? (storeSale ? 'Confirm & bill' : 'Confirm') : 'Make the sale'}
+            </Button>
           )}
           <DropdownMenu>
             <DropdownMenuTrigger asChild><Button variant="outline" className="h-10" data-testid="q-more">More</Button></DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-56">
               {!locked && st !== 'sent' && <DropdownMenuItem onClick={() => setStatus('sent')}><Send className="mr-2 h-4 w-4" />Mark sent</DropdownMenuItem>}
-              {!locked && st !== 'accepted' && <DropdownMenuItem onClick={() => setStatus('accepted')} data-testid="q-accepted"><Check className="mr-2 h-4 w-4" />Customer said yes</DropdownMenuItem>}
+              {!locked && st !== 'accepted' && <DropdownMenuItem onClick={confirmQuote} data-testid="q-accepted"><Check className="mr-2 h-4 w-4" />Customer said yes{storeSale && can('module_direct_sales', 'create') ? ' — bill it' : ''}</DropdownMenuItem>}
               {!locked && st !== 'rejected' && <DropdownMenuItem onClick={() => setStatus('rejected')}><X className="mr-2 h-4 w-4" />Not accepted</DropdownMenuItem>}
               {!locked && can('module_direct_sales', 'create') && !['sent', 'accepted'].includes(st) && <DropdownMenuItem onClick={makeSale}><Receipt className="mr-2 h-4 w-4" />Make the sale</DropdownMenuItem>}
               {!locked && <DropdownMenuSeparator />}
@@ -545,6 +570,13 @@ export default function QuotationEditor() {
           </section>
           <section className="rounded-xl border border-slate-200 bg-white p-4">
             <Field label="Valid till"><input type="date" className={inputCls} value={validUntil} onChange={changed((e) => setValidUntil(e.target.value))} disabled={locked} data-testid="q-valid-until" /></Field>
+            {!fromOdoo && (
+              <label className="mt-3 flex cursor-pointer items-start gap-2.5 text-sm" data-testid="q-store-sale">
+                <input type="checkbox" className="mt-0.5 h-4 w-4 shrink-0 accent-emerald-600" checked={storeSale} disabled={locked} onChange={changed((e) => setStoreSale(e.target.checked))} />
+                <span><b className="font-medium text-slate-900">Store sale</b>
+                  <span className="block text-xs text-slate-500">{storeSale ? 'When the customer confirms, Sensoper makes the bill in Direct sales and takes the items out of stock.' : 'Confirming only marks it confirmed — bill it later (projects, B2B supply).'}</span></span>
+              </label>
+            )}
           </section>
           {fromOdoo && <FromOdoo odoo={quote.odoo} labels={defaults?.odoo?.order_fields} editable={false}
             rows={[['Odoo status', { draft: 'Quotation', sent: 'Quotation sent', sale: 'Sales order', done: 'Locked', cancel: 'Cancelled' }[quote.odoo?.state] || quote.odoo?.state], ['Salesperson', quote.created_by_name]]} />}
@@ -556,6 +588,8 @@ export default function QuotationEditor() {
           )}
         </aside>
       </div>
+
+      {billing && <ConfirmBillDialog quote={billing} total={num(billing.grand_total)} onClose={() => setBilling(null)} onConfirm={confirmAndBill} />}
 
       {/* save bar */}
       {!locked && (
