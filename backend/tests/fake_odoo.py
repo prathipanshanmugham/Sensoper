@@ -341,6 +341,15 @@ class FakeOdoo:
     def _make_app(self) -> FastAPI:
         app = FastAPI()
 
+        @app.post("/_fake/{action}")
+        async def fake_admin(action: str, request: Request):   # walk-throughs only: delete or change a record, like someone would in Odoo
+            b = await request.json()
+            if action == "delete":
+                self.data.get(b["model"], {}).pop(int(b["id"]), None)
+            elif action == "touch":
+                self.touch(b["model"], int(b["id"]), **(b.get("values") or {}))
+            return {"ok": True}
+
         @app.post("/json/2/{model}/{method}")
         async def json2(model: str, method: str, request: Request):
             if self.mode != "json2":

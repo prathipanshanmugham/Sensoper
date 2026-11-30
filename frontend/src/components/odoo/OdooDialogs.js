@@ -275,7 +275,7 @@ export function TableDialog({ table, onClose, onSaved }) {
   );
 }
 
-const ACTION_TONE = { created: 'green', updated: 'blue', unchanged: 'slate' };
+const ACTION_TONE = { created: 'green', updated: 'blue', unchanged: 'slate', removed: 'red', kept: 'amber' };
 const show = (v) => (v === null || v === undefined || v === '' ? '—' : typeof v === 'object' ? JSON.stringify(v) : String(v));
 
 export function PreviewDialog({ title, data, onClose, onRun }) {
