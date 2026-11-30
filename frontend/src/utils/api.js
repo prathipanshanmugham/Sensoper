@@ -558,7 +558,8 @@ export const accountsAPI = {
   create: (data) => api.post('/accounts', data),
   update: (id, data) => api.put(`/accounts/${id}`, data),
   delete: (id) => api.delete(`/accounts/${id}`),
-  summary: () => api.get('/accounts/summary')
+  summary: () => api.get('/accounts/summary'),
+  cashBook: () => api.get('/accounts/cash-book'),
 };
 
 // Readings API (Site reading-phase tracker)

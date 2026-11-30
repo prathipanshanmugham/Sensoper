@@ -135,6 +135,8 @@ def world(app, loop):
         for coll in (db.customers, db.vendors, db.inventory_items, db.website_leads):
             await coll.delete_many({"odoo": {"$exists": True}})
         await db.material_quotes.delete_many({"$or": [{"odoo": {"$exists": True}}, {"copied_from_odoo": {"$exists": True}}]})
+        await db.purchase_orders.delete_many({"odoo": {"$exists": True}})
+        await db.sales.delete_many({"source": "odoo"})
         await db.inventory_categories.delete_many({"source": "odoo"})
         await db.inventory_transactions.delete_many({"user_name": "Odoo sync"})
         for coll in (db.odoo_settings, db.odoo_runs, db.odoo_records, db.odoo_lock):
@@ -169,7 +171,7 @@ def test_connection_is_checked_and_the_key_never_comes_back(app, loop, world):
         stored = await server.db.odoo_settings.find_one({"_id": "main"})
         assert stored["key_enc"] and KEY not in stored["key_enc"]
         t = (await a.post("/api/odoo/test")).json()
-        assert t["counts"] == {"contacts": 3, "products": 3, "leads": 4, "orders": 2}
+        assert t["counts"] == {"contacts": 3, "products": 3, "leads": 4, "orders": 2, "purchases": 2}
     run(loop, go())
 
 
@@ -367,3 +369,84 @@ def test_ai_agents_need_a_person_to_approve_connection_and_runs():
     assert "Odoo connection" in (agent_rules.confirm_reason("/api/odoo/connection", "PUT", {"url": "x"}) or "")
     assert "Odoo" in (agent_rules.confirm_reason("/api/odoo/syncs/all/run", "POST") or "")
     assert agent_rules.confirm_reason("/api/odoo/settings", "GET") is None
+
+
+def test_purchase_orders_and_confirmed_orders_reach_purchases_and_direct_sales(app, loop, world):
+    async def go():
+        a, fake, db = world["admin"], world["fake"], server.db
+        odoo_sync.TRANSPORT = httpx.ASGITransport(app=fake.app)
+        assert (await a.put("/api/odoo/connection", json={"url": URL, "api_key": KEY})).status_code == 200
+        assert (await a.put("/api/odoo/syncs/purchases", json={"enabled": True})).status_code == 200
+        done = await wait_run(a, (await a.post("/api/odoo/syncs/purchases/run")).json()["run_id"])
+        assert done["status"] == "done", done
+        p17 = await db.purchase_orders.find_one({"odoo.model": "purchase.order", "odoo.id": 600})
+        p18 = await db.purchase_orders.find_one({"odoo.model": "purchase.order", "odoo.id": 601})
+        assert p17["po_number"] == "P00017" and p17["supplier_name"] == "Sky Power" and p17["read_only"] and p17["source"] == "odoo"
+        assert p17["status"] == "arrived" and p18["status"] == "pending"          # partly received / still an RFQ
+        assert p17["total_amount"] == 160401.0 and p17["grand_total"] == 168421.05 and len(p17["items"]) == 1   # the note line is left out
+        assert p17["items"][0]["qty"] == 10 and p17["items"][0]["qty_received"] == 4 and p17["items"][0]["gst_pct"] == 5
+        assert p17["vendor_id"]                                                   # matched to the vendor the contacts sync made
+        pid = str(p17["_id"])
+        r = await a.put(f"/api/purchase-orders/{pid}/approve")
+        assert r.status_code == 400 and "Odoo" in r.json()["detail"]
+        assert (await a.put(f"/api/purchase-orders/{pid}/arrival", json={})).status_code == 400
+        assert (await a.delete(f"/api/purchase-orders/{str(p18['_id'])}")).status_code == 400
+        listed = [x for x in (await a.get("/api/purchase-orders")).json() if x.get("source") == "odoo"]
+        assert {x["po_number"] for x in listed} == {"P00017", "P00018"}
+        # fully received in Odoo → Completed here, no stock added by Sensoper
+        panel = await db.inventory_items.find_one({"odoo.model": "product.product", "odoo.id": 100})
+        fake.touch("purchase.order", 600, receipt_status="full")
+        await wait_run(a, (await a.post("/api/odoo/syncs/purchases/run")).json()["run_id"])
+        assert (await db.purchase_orders.find_one({"_id": p17["_id"]}))["status"] == "completed"
+        assert (await db.inventory_items.find_one({"_id": panel["_id"]}))["quantity"] == panel["quantity"]
+        assert (await a.get("/api/odoo/settings")).json()["counts"]["purchases"] == 2
+
+        # an order confirmed in Odoo shows in Direct sales — Odoo's number, no Sensoper invoice, no stock out
+        fake.touch("sale.order", 300, state="sale")
+        done = await wait_run(a, (await a.post("/api/odoo/syncs/orders/run")).json()["run_id"])
+        assert done["status"] == "done", done
+        sale = await db.sales.find_one({"source": "odoo", "odoo.id": 300})
+        assert sale and sale["invoice_number"] == "S00042" and sale["grand_total"] == 279084.80 and sale["payment_status"] == "odoo"
+        assert sale["balance_due"] == 0 and sale["status"] == "confirmed" and sale["customer"]["name"] == "Murugan Textiles"
+        assert (await db.inventory_items.find_one({"_id": panel["_id"]}))["quantity"] == panel["quantity"]
+        assert not await db.customer_credits.find_one({"reference_id": str(sale["_id"])})
+        sid = str(sale["_id"])
+        assert sid in [x["id"] for x in (await a.get("/api/sales")).json()]
+        r = await a.post(f"/api/sales/{sid}/payment", json={"mode": "cash", "amount": 10})
+        assert r.status_code == 400 and "Odoo" in r.json()["detail"]
+        assert (await a.delete(f"/api/sales/{sid}")).status_code == 400
+        # synced twice → still one sale
+        await wait_run(a, (await a.post("/api/odoo/syncs/orders/run", params={"full": "true"})).json()["run_id"])
+        assert await db.sales.count_documents({"source": "odoo", "odoo.id": 300}) == 1
+        # cancelled in Odoo → cancelled here, out of the sales totals
+        fake.touch("sale.order", 300, state="cancel")
+        await wait_run(a, (await a.post("/api/odoo/syncs/orders/run")).json()["run_id"])
+        assert (await db.sales.find_one({"_id": sale["_id"]}))["status"] == "cancelled"
+        fake.touch("sale.order", 300, state="sent")
+    run(loop, go())
+
+
+def test_bring_in_the_rest_of_odoo(app, loop, world):
+    async def go():
+        a, db = world["admin"], server.db
+        cat = (await a.get("/api/odoo/catalog")).json()
+        models = {t["model"]: t for t in cat["tables"]}
+        assert {"hr.employee", "account.move"} <= set(models) and "purchase.order" not in models and "res.partner" not in models
+        assert models["hr.employee"]["count"] == 2 and models["hr.employee"]["label"] == "Employees"
+        assert "helpdesk.ticket" not in models                      # listed in ir.model but this Odoo can't read it
+        assert models["x_site_survey"]["custom"] and models["x_site_survey"]["added"] == any(
+            t["model"] == "x_site_survey" for t in (await a.get("/api/odoo/settings")).json()["tables"])
+        r = await a.post("/api/odoo/tables/bulk", json={"models": ["hr.employee", "account.move", "no.such.model"]})
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert len(body["added"]) == 2 and body["skipped"] == ["no.such.model"]
+        emp = next(t for t in body["tables"] if t["model"] == "hr.employee")
+        assert emp["fields"][0] == "name" and "message_ids" not in emp["fields"] and "image_1920" not in emp["fields"]
+        assert "department_id" in emp["fields"]
+        assert (await world["mgr"].post("/api/odoo/tables/bulk", json={"models": ["hr.employee"]})).status_code == 403
+        done = await wait_run(a, (await a.post(f"/api/odoo/syncs/table:{emp['key']}/run")).json()["run_id"])
+        assert done["status"] == "done", done
+        assert await db.odoo_records.count_documents({"table": emp["key"]}) == 2
+        rows = (await a.get(f"/api/odoo/data/{emp['key']}")).json()
+        assert rows["total"] == 2 and any(x.get("department_id") == "Sales" for x in rows["rows"])
+    run(loop, go())

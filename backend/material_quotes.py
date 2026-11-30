@@ -29,7 +29,7 @@ from website import OPEN_STATUSES, STATUSES, mobile
 from crm import inr
 
 IST = timezone(timedelta(hours=5, minutes=30))
-QUOTE_STATUSES = {"draft": "Draft", "sent": "Sent", "accepted": "Accepted", "rejected": "Not accepted", "converted": "Sold"}
+QUOTE_STATUSES = {"draft": "Draft", "sent": "Sent", "accepted": "Confirmed", "rejected": "Not accepted", "converted": "Sold"}
 DEFAULT_VALID_DAYS = 15
 DEFAULT_TERMS = [
     "Rates are in Indian rupees; GST is charged as shown against each item.",
@@ -125,11 +125,23 @@ class QuoteIn(BaseModel):
     notes: Optional[str] = Field("", max_length=2000)            # printed on the quotation
     internal_note: Optional[str] = Field("", max_length=2000)    # only staff see it
     location_id: Optional[str] = None
+    store_sale: Optional[bool] = True    # confirming it makes the Direct sale (GST invoice + stock out) straight away
+
+
+class PaymentIn(BaseModel):
+    mode: str = Field("cash", max_length=20)     # cash|upi|card|bank|cheque
+    amount: float
+    reference: Optional[str] = Field(None, max_length=120)
 
 
 class StatusIn(BaseModel):
     status: str
     reason: Optional[str] = Field("", max_length=300)
+    # confirming a store-sale quotation: what the customer paid now (nothing = on credit), and how it leaves the store
+    bill: Optional[bool] = None                  # None = follow the quotation's Store sale switch; False = only mark it confirmed
+    payments: Optional[List[PaymentIn]] = None
+    delivery_mode: Optional[str] = Field(None, max_length=20)
+    override_negative_stock: Optional[bool] = False
 
 
 # ───────────────────────── router ─────────────────────────
@@ -300,6 +312,7 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
             "grand_total": t["grand_total"], "discount_amount": _round(body.discount_amount or 0),
             "valid_until": _valid_until(body.valid_until), "subject": _clean(body.subject, 160),
             "notes": _clean(body.notes, 1500), "internal_note": _clean(body.internal_note, 1500),
+            "store_sale": True if body.store_sale is None else bool(body.store_sale),
         }
 
     # ───────────── list & look-ups ─────────────
@@ -484,8 +497,37 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
             raise HTTPException(status_code=400, detail="A quotation becomes Sold only by making the sale from it")
         if q.get("status") == "converted":
             raise HTTPException(status_code=400, detail="This quotation is already a sale")
-        if st == q.get("status"):
+        if st == q.get("status") and not (st == "accepted" and body.bill):
             return _out(q, await _sees_cost(user))
+        bill = body.bill if body.bill is not None else bool(q.get("store_sale", True))
+        if st == "accepted" and bill:
+            # a store sale: confirming it is selling it — the Direct sale (invoice, stock out, credit for any balance) is made now
+            if user.get("role") != "admin" and not await check_module_permission(user, "module_direct_sales", "create"):
+                raise HTTPException(status_code=403, detail="Confirming this store-sale quotation makes the bill, and you can't make Direct sales. "
+                                                            "Ask someone who can, or mark it confirmed without billing.")
+            from sales import SaleCreate, make_sale   # imported here: sales imports this module
+            c = q.get("customer") or {}
+            if not (c.get("name") or "").strip():
+                raise HTTPException(status_code=400, detail="Add the customer's name to the quotation before billing it")
+            payload = SaleCreate(
+                sale_type="b2b" if c.get("gstin") else "counter",
+                customer={"name": c.get("name"), "phone": c.get("phone") or None, "email": c.get("email") or None, "address": c.get("address") or None,
+                          "state": c.get("state") or "Tamil Nadu", "gstin": c.get("gstin") or None, "is_registered": bool(c.get("gstin"))},
+                lines=[{"inventory_item_id": l.get("inventory_item_id"), "name": l.get("name"), "sku_code": l.get("sku_code"), "hsn_code": l.get("hsn_code"),
+                        "category": l.get("category"), "quantity": l.get("quantity"), "unit": l.get("unit") or "Nos", "unit_price": l.get("unit_price"),
+                        "gst_percentage": l.get("gst_percentage", 18), "discount_pct": l.get("discount_pct") or 0} for l in q.get("lines") or []],
+                discount_amount=q.get("discount_amount") or 0, round_off=q.get("round_off") or 0,
+                payments=[{"mode": (p.mode or "cash").lower(), "amount": p.amount, "reference": p.reference} for p in (body.payments or [])],
+                delivery_mode=body.delivery_mode if body.delivery_mode in ("carried", "delivered") else "carried",
+                override_negative_stock=bool(body.override_negative_stock) and user.get("role") == "admin",
+                location_id=q.get("location_id"), material_quote_id=str(q["_id"]),
+                notes=f"From quotation {q.get('number')}",
+            )
+            sale = await make_sale(db, user, payload, company_profile_fn)
+            await db.material_quotes.update_one({"_id": q["_id"]}, {"$set": {"accepted_at": _iso()}})
+            out = _out(await db.material_quotes.find_one({"_id": q["_id"]}), await _sees_cost(user))
+            out["sale"] = sale
+            return out
         now = _iso()
         by = user.get("name") or user.get("email") or "Someone"
         reason = _clean(body.reason, 200)

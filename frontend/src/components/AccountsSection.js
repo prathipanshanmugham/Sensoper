@@ -13,6 +13,8 @@ import { errText } from './kit/PageBits';
 import { toast } from 'sonner';
 import { confirmAction } from './kit/confirm';
 import { localDate } from '../lib/format';
+import CashInHandCard from './CashInHandCard';
+import { PaidByPicker, PAID_BY } from './ExpensesSection';
 const ENTRY_META = {
   cash_on_hand:      { label: 'Cash on Hand',      icon: Wallet,    color: 'emerald', accent: 'border-emerald-200 bg-emerald-50/40' },
   account_balance:   { label: 'Account Balance',   icon: Banknote,  color: 'violet',  accent: 'border-violet-200 bg-violet-50/40' },
@@ -40,6 +42,7 @@ const blank = {
   marketing_channel: 'google_ads',
   campaign_name: '',
   target_district: '',
+  paid_by: 'cash',
 };
 
 export default function AccountsSection() {
@@ -55,6 +58,7 @@ export default function AccountsSection() {
   const [form, setForm] = useState(blank);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [cashKey, setCashKey] = useState(0);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -93,6 +97,7 @@ export default function AccountsSection() {
       marketing_channel: e.marketing_channel || 'google_ads',
       campaign_name: e.campaign_name || '',
       target_district: e.target_district || '',
+      paid_by: e.paid_by || 'bank',
     });
     setError(''); setShowForm(true);
   };
@@ -107,18 +112,20 @@ export default function AccountsSection() {
         delete payload.marketing_channel;
         delete payload.campaign_name;
         delete payload.target_district;
+        delete payload.paid_by;
       }
       if (editingId) await accountsAPI.update(editingId, payload);
       else await accountsAPI.create(payload);
       setShowForm(false);
       await load();
+      setCashKey((k) => k + 1);
     } catch (e) { setError(formatApiErrorDetail(e.response?.data?.detail) || 'Save failed'); }
     finally { setSaving(false); }
   };
 
   const remove = async (id) => {
     if (!await confirmAction('Delete this account entry?')) return;
-    try { await accountsAPI.delete(id); await load(); }
+    try { await accountsAPI.delete(id); await load(); setCashKey((k) => k + 1); }
     catch (e) { toast.error(errText(e, 'Delete failed')); }
   };
 
@@ -127,8 +134,11 @@ export default function AccountsSection() {
   return (
     <div data-testid="accounts-section">
       {/* Snapshot cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-5">
-        {Object.entries(ENTRY_META).map(([key, meta]) => {
+      <div className="mb-4">
+        <CashInHandCard refreshKey={cashKey} onCount={(amt) => { setEditingId(null); setForm({ ...blank, entry_type: 'cash_on_hand', entry_date: localDate(), amount: Math.max(0, Math.round(amt)), description: 'Cash count' }); setError(''); setShowForm(true); }} />
+      </div>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-5">
+        {Object.entries(ENTRY_META).filter(([key]) => key !== 'cash_on_hand').map(([key, meta]) => {
           const s = summary?.[key];
           const Icon = meta.icon;
           return (
@@ -226,6 +236,8 @@ export default function AccountsSection() {
               <div className="space-y-1"><Label className="text-xs">Amount (₹) *</Label><Input type="number" value={form.amount} onChange={(e) => setForm(p => ({ ...p, amount: e.target.value }))} className="h-9" data-testid="accounts-form-amount" /></div>
               <div className="space-y-1"><Label className="text-xs">Description</Label><Input value={form.description} onChange={(e) => setForm(p => ({ ...p, description: e.target.value }))} className="h-9" placeholder={isMarketing ? 'e.g., Diwali festive push' : 'e.g., Branch float'} data-testid="accounts-form-desc" /></div>
             </div>
+            {form.entry_type === 'cash_on_hand' && <p className="text-[11px] text-emerald-800">Count the notes and coins and enter the total. Cash in hand restarts from this amount; later cash expenses and cash received are added to it automatically.</p>}
+            {isMarketing && <PaidByPicker value={form.paid_by} onChange={(v) => setForm((p) => ({ ...p, paid_by: v }))} testid="accounts-paid-by" />}
             {isMarketing && (
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-rose-100" data-testid="accounts-form-marketing-fields">
                 <div className="space-y-1"><Label className="text-xs">Channel *</Label>
@@ -279,7 +291,7 @@ export default function AccountsSection() {
                           <td className="px-4 py-2.5 text-xs text-slate-600">
                             {e.entry_type === 'marketing_expense' ? (
                               <div className="flex flex-col">
-                                <span className="font-medium">{MARKETING_CHANNELS.find(c => c.value === e.marketing_channel)?.label || e.marketing_channel || '—'}</span>
+                                <span className="font-medium">{MARKETING_CHANNELS.find(c => c.value === e.marketing_channel)?.label || e.marketing_channel || '—'}{e.paid_by ? ` · ${(PAID_BY.find(([v]) => v === e.paid_by) || [])[1] || e.paid_by}` : ''}</span>
                                 {e.campaign_name && <span className="text-[10px] text-slate-400">{e.campaign_name}{e.target_district ? ` · ${e.target_district}` : ''}</span>}
                               </div>
                             ) : '—'}
