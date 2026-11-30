@@ -439,6 +439,15 @@ class Odoo:
         kw: Dict[str, Any] = {"context": {"active_test": False}} if archived else {}
         return int(await self._kw(model, "search_count", [domain], kw) or 0)
 
+    async def ids(self, model: str, domain: list) -> List[int]:
+        """Every record id Odoo has for this model and filter — active records only (archived ones are left out)."""
+        out: List[int] = []
+        while True:
+            rows = await self._kw(model, "search_read", [domain], {"fields": ["id"], "limit": 5000, "offset": len(out), "order": "id asc"}) or []
+            out += [r["id"] for r in rows if isinstance(r.get("id"), int)]
+            if len(rows) < 5000:
+                return out
+
     async def read(self, model: str, ids: List[int], fields: List[str]) -> List[Dict[str, Any]]:
         out: List[Dict[str, Any]] = []
         for i in range(0, len(ids), BATCH):
@@ -484,7 +493,7 @@ class SettingsIn(BaseModel):
 DEFAULT_OPTIONS = {
     "contacts": {"who": "both"},                            # customers | vendors | both
     "products": {"skip_services": False, "update_stock": False, "category": "auto"},
-    "leads": {"include_lost": True, "stage_map": {}, "owner_map": {}},
+    "leads": {"stage_map": {}, "owner_map": {}},
     "orders": {"states": ["draft", "sent", "sale", "done", "cancel"]},
     "purchases": {"states": list(PO_STATES)},
 }
@@ -653,7 +662,7 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
                 counts = {}
                 for k, p in PRESETS.items():
                     try:
-                        counts[k] = await o.count(p["model"], await _domain(o, k, s["syncs"][k]["options"]), archived=k in ("leads", "products"))
+                        counts[k] = await o.count(p["model"], await _domain(o, k, s["syncs"][k]["options"]))
                     except OdooError as e:
                         counts[k] = None
                         info.setdefault("missing", []).append(f"{p['label']}: {e}")
@@ -704,8 +713,6 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
                     if k in o:
                         opts[k] = bool(o[k])
             if name == "leads":
-                if "include_lost" in o:
-                    opts["include_lost"] = bool(o["include_lost"])
                 if isinstance(o.get("stage_map"), dict):
                     opts["stage_map"] = {str(k)[:20]: v for k, v in o["stage_map"].items() if v in ("new", "contacted", "site_visit", "quoted", "won", "lost")}
                 if isinstance(o.get("owner_map"), dict):
@@ -1091,12 +1098,126 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
         if name == "products":
             return [("type", "!=", "service")] if opts.get("skip_services") else []
         if name == "leads":
-            return [] if opts.get("include_lost", True) else [("active", "=", True)]
+            return []   # lost leads are archived in Odoo, so they stay out like every archived record
         if name == "orders":
             return [("state", "in", opts.get("states") or list(ORDER_STATES))]
         if name == "purchases":
             return [("state", "in", opts.get("states") or list(PO_STATES))]
         return []
+
+    # ── deleted or archived in Odoo → out of Sensoper (or kept and marked, when Sensoper work depends on it) ──
+    TARGETS = {"contacts": (("customers", "customer"), ("vendors", "vendor")), "products": (("inventory_items", "product"),),
+               "leads": (("website_leads", "lead"),), "orders": (("material_quotes", "quotation"),), "purchases": (("purchase_orders", "purchase order"),)}
+
+    async def _made_by_odoo(coll: str, d: Dict[str, Any]) -> bool:
+        """Did the sync create this record, or was it already in Sensoper and only linked to Odoo (same phone, GSTIN or SKU)?"""
+        if d.get("odoo_created") or coll in ("material_quotes", "purchase_orders", "odoo_records"):
+            return True
+        if coll == "customers":
+            return d.get("source") == "odoo"
+        if coll == "vendors":
+            return d.get("notes") == "Brought in from Odoo"
+        if coll == "inventory_items":
+            return bool(await db.inventory_transactions.find_one({"item_id": str(d["_id"]), "type": "initial_stock", "user_name": "Odoo sync"}, {"_id": 1}))
+        if coll == "website_leads":
+            first = (d.get("activity") or [{}])[0]
+            return first.get("by") == "Odoo sync" and first.get("type") == "created"
+        return False
+
+    async def _in_use(coll: str, d: Dict[str, Any]) -> Optional[str]:
+        """Why this record must stay in Sensoper (it has Sensoper history), or None when it can simply go."""
+        sid = str(d["_id"])
+        if not await _made_by_odoo(coll, d):
+            return "was in Sensoper before it was linked to Odoo"
+        if coll == "customers":
+            if await db.sales.find_one({"customer.unified_customer_id": sid, "source": {"$ne": "odoo"}}, {"_id": 1}):
+                return "has sales in Sensoper"
+            if await db.customer_credits.find_one({"unified_customer_id": sid}, {"_id": 1}):
+                return "has credit in Sensoper"
+        elif coll == "vendors":
+            if await db.purchase_orders.find_one({"vendor_id": sid, "source": {"$ne": "odoo"}}, {"_id": 1}):
+                return "has Sensoper purchase orders"
+            if await db.purchase_requests.find_one({"quotes.vendor_id": sid}, {"_id": 1}):
+                return "has quotes in purchase requests"
+        elif coll == "inventory_items":
+            if float(d.get("quantity") or 0) != 0:
+                return "has stock"
+            for c, q in ((db.sales, {"lines.inventory_item_id": sid, "source": {"$ne": "odoo"}}),
+                         (db.material_quotes, {"lines.inventory_item_id": sid, "source": {"$ne": "odoo"}}),
+                         (db.purchase_orders, {"items.inventory_item_id": sid, "source": {"$ne": "odoo"}}),
+                         (db.inventory_transactions, {"item_id": sid, "user_name": {"$ne": "Odoo sync"}})):
+                if await c.find_one(q, {"_id": 1}):
+                    return "is used in Sensoper"
+        elif coll == "website_leads":
+            if any((a.get("by") or "") != "Odoo sync" for a in d.get("activity") or []):
+                return "has Sensoper notes or calls"
+            if await db.material_quotes.find_one({"lead_id": sid, "source": {"$ne": "odoo"}}, {"_id": 1}):
+                return "has Sensoper quotations"
+        return None   # quotations and purchase orders from Odoo are copies: they always go
+
+    async def _drop(coll: str, d: Dict[str, Any]) -> None:
+        sid = str(d["_id"])
+        await db[coll].delete_one({"_id": d["_id"]})
+        if coll == "inventory_items":
+            await db.inventory_transactions.delete_many({"item_id": sid, "user_name": "Odoo sync"})
+        elif coll == "website_leads":
+            await db.notifications.delete_many({"source_id": sid})
+        elif coll == "material_quotes":
+            await db.sales.delete_many({"source": "odoo", "odoo.model": "sale.order", "odoo.id": (d.get("odoo") or {}).get("id")})
+            if d.get("lead_id") and ObjectId.is_valid(d["lead_id"]):
+                await db.website_leads.update_one({"_id": ObjectId(d["lead_id"]), "quote_count": {"$gt": 0}}, {"$inc": {"quote_count": -1}})
+
+    async def _retire(coll: str, d: Dict[str, Any], why: str) -> None:
+        now = _iso()
+        sets: Dict[str, Any] = {"odoo.removed": True, "odoo.removed_at": now, "odoo.kept_because": why, "updated_at": now}
+        native = why.startswith("was in Sensoper before")   # Sensoper's own record: only unlinked, it stays in use
+        if coll in ("customers", "vendors", "inventory_items") and not native:
+            sets["odoo.was_active"] = d.get("active") is not False
+            sets["active"] = False
+            sets["odoo.values.active"] = False
+        upd: Dict[str, Any] = {"$set": sets}
+        if coll == "website_leads":
+            note = f"Deleted or archived in Odoo — kept here because it {why}"
+            if d.get("status") in ("new", "contacted", "site_visit", "quoted") and not native:
+                sets.update({"status": "lost", "lost_reason": "Removed in Odoo", "closed_at": now, "follow_up_on": None, "follow_up_at": None,
+                             "follow_up_note": "", "odoo.values.status": "lost", "odoo.values.lost_reason": "Removed in Odoo"})
+                note += "; marked Not going ahead"
+                await db.notifications.delete_many({"source_id": str(d["_id"]), "status": "pending"})
+            upd["$push"] = {"activity": {"at": now, "by": "Odoo sync", "type": "odoo", "text": note}}
+        await db[coll].update_one({"_id": d["_id"]}, upd)
+
+    async def _reconcile(o: Odoo, model: str, dom: list, pairs, res: Dict[str, Any], run: Dict[str, Any], name: str, dry: bool, full: bool,
+                         label: str) -> None:
+        """Records Sensoper copied that Odoo no longer has (deleted, archived, or outside this sync's filter)."""
+        present = set(await o.ids(model, dom))
+        for coll, what in pairs:
+            q = {"table": name[6:]} if coll == "odoo_records" else {"odoo.model": model, "odoo.removed": {"$ne": True}}
+            docs = await db[coll].find(q).to_list(100000)
+            gone = [d for d in docs if ((d.get("odoo") or {}).get("id") if coll != "odoo_records" else d.get("odoo_id")) not in present]
+            if not gone:
+                continue
+            if not present:
+                run["errors"].append({"sync": name, "message": f"Odoo sent back no {label} at all, so nothing was removed from Sensoper. "
+                                                               f"Check that the Odoo user can still see them."})
+                res["errors"] = res.get("errors", 0) + 1
+                continue
+            if not full and len(gone) > 20 and len(gone) > len(docs) / 2:
+                run["errors"].append({"sync": name, "message": f"{len(gone)} of {len(docs)} {what}s are no longer in Odoo (deleted or archived). That's more than half, "
+                                                               "so nothing was removed — if it's right, press “Check every record again” to remove them."})
+                res["errors"] = res.get("errors", 0) + 1
+                continue
+            for d in gone:
+                why = None if coll == "odoo_records" else await _in_use(coll, d)
+                title = d.get("name") or d.get("number") or d.get("po_number") or f"{what} #{(d.get('odoo') or {}).get('id') or d.get('odoo_id')}"
+                if dry:
+                    run["changes"].append({"sync": name, "action": "kept" if why else "removed", "title": f"{title}" + (f" — kept: {why}" if why else ""), "changes": []})
+                elif why:
+                    await _retire(coll, d, why)
+                elif coll == "odoo_records":
+                    await db.odoo_records.delete_one({"_id": d["_id"]})
+                else:
+                    await _drop(coll, d)
+                res["retired" if why else "removed"] = res.get("retired" if why else "removed", 0) + 1
 
     async def _sync_one(o: Odoo, s: Dict[str, Any], name: str, run: Dict[str, Any], full: bool = False, dry: bool = False,
                         limit: Optional[int] = None) -> None:
@@ -1112,7 +1233,7 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
         cursor = None if full or dry else cfg.get("cursor")
         if cursor and "write_date" in have:
             dom = dom + [("write_date", ">=", cursor)]
-        archived = name in ("leads", "products", "contacts")
+        archived = False   # archived in Odoo = not synced (and taken out of Sensoper by _reconcile)
         total = await o.count(model, dom, archived=archived)
         res = run["results"].setdefault(name, {"total": total, "done": 0, "created": 0, "updated": 0, "unchanged": 0, "kept_local": 0, "skipped": 0, "errors": 0})
         res["total"] = total
@@ -1154,6 +1275,7 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
             if len(batch) < BATCH:
                 break
             offset += len(batch)
+        await _reconcile(o, model, await _domain(o, name, cfg["options"]), TARGETS[name], res, run, name, dry, full, PRESETS[name]["label"].lower())
         if not dry and name == "orders":
             await backfill_odoo_sales(db)   # orders that came in before Direct sales showed them
         if not dry:
@@ -1220,6 +1342,7 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
             if len(batch) < BATCH:
                 break
             offset += len(batch)
+        await _reconcile(o, t["model"], _filters_domain(t.get("filters"), have), (("odoo_records", "record"),), res, run, name, dry, full, t["label"])
         if not dry:
             await db.odoo_settings.update_one({"_id": "main", "tables.key": key}, {"$set": {"tables.$.cursor": newest, "tables.$.last_run": {**res, "at": _iso()}}})
 
@@ -1328,7 +1451,8 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
         if not doc:
             if dry:
                 return {"action": "created", "title": title, "changes": [{"field": k, "from": None, "to": v} for k, v in new.items() if v not in (None, "")]}
-            full = {**new, **create_extra, "odoo": {**odoo, "values": {**new}, "synced_at": now}, "created_at": create_extra.get("created_at") or now, "updated_at": now}
+            full = {**new, **create_extra, "odoo": {**odoo, "values": {**new}, "synced_at": now}, "odoo_created": True,
+                    "created_at": create_extra.get("created_at") or now, "updated_at": now}
             res = await coll.insert_one(full)
             full["_id"] = res.inserted_id
             if on_create:
@@ -1341,6 +1465,12 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
         if dry:
             return {"action": "updated" if (upd or extra_changed) else "unchanged", "title": title, "changes": changes, "kept": kept}
         sets = {**upd, "odoo": same_odoo}
+        back = (doc.get("odoo") or {}).get("removed")
+        if back:   # it was deleted or archived in Odoo and is back: undo what removing it did
+            same_odoo.pop("was_active", None)
+            if (doc.get("odoo") or {}).get("was_active") and doc.get("active") is False:
+                sets["active"] = True
+            upd = upd or {"odoo_back": True}
         if upd:
             sets["updated_at"] = now
         await coll.update_one({"_id": doc["_id"]}, {"$set": sets})
@@ -1349,7 +1479,7 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
         return {"action": "updated" if (upd or extra_changed) else "unchanged", "title": title, "changes": changes, "kept": kept}
 
     def _odoo_ref(model: str, rec: Dict[str, Any], extra: Dict[str, Any]) -> Dict[str, Any]:
-        return {"model": model, "id": rec["id"], "write_date": rec.get("write_date"), "extra": extra, "archived": rec.get("active") is False}
+        return {"model": model, "id": rec["id"], "write_date": rec.get("write_date"), "extra": extra, "archived": rec.get("active") is False, "removed": False}
 
     # contacts → customers / vendors
     async def apply_contact(rec, extra, ctx, s, dry):

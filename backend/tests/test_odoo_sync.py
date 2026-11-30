@@ -171,7 +171,7 @@ def test_connection_is_checked_and_the_key_never_comes_back(app, loop, world):
         stored = await server.db.odoo_settings.find_one({"_id": "main"})
         assert stored["key_enc"] and KEY not in stored["key_enc"]
         t = (await a.post("/api/odoo/test")).json()
-        assert t["counts"] == {"contacts": 3, "products": 3, "leads": 4, "orders": 2, "purchases": 2}
+        assert t["counts"] == {"contacts": 3, "products": 3, "leads": 3, "orders": 2, "purchases": 2}   # archived lead 202 left out
     run(loop, go())
 
 
@@ -183,7 +183,7 @@ def test_first_sync_brings_everything_in(app, loop, world):
             assert r.status_code == 200, r.text
         # a preview writes nothing
         p = (await a.post("/api/odoo/syncs/leads/preview")).json()
-        assert p["results"]["leads"]["created"] == 4 and await server.db.website_leads.count_documents({"odoo.model": "crm.lead"}) == 0
+        assert p["results"]["leads"]["created"] == 3 and await server.db.website_leads.count_documents({"odoo.model": "crm.lead"}) == 0
         r = await a.post("/api/odoo/syncs/all/run")
         assert r.status_code == 200, r.text
         done = await wait_run(a, r.json()["run_id"])
@@ -212,7 +212,7 @@ def test_first_sync_brings_everything_in(app, loop, world):
         assert "₹40k bill" in big["message"] and big["odoo"]["extra"]["x_studio_roof_type"] == "Metal sheet"
         assert await db.notifications.count_documents({"kind": "lead_follow_up", "source_id": str(big["_id"])}) == 1
         assert leads[201]["status"] == "new" and leads[201]["assigned_to"] is None
-        assert leads[202]["status"] == "lost" and leads[202]["lost_reason"] == "Too expensive"
+        assert 202 not in leads                                     # lost = archived in Odoo: not synced
         assert leads[203]["status"] == "won"
         # orders: Odoo's totals exactly, read-only, linked to the lead
         q = await db.material_quotes.find_one({"odoo.model": "sale.order", "odoo.id": 300})
@@ -229,8 +229,8 @@ def test_first_sync_brings_everything_in(app, loop, world):
         st = await a.get("/api/odoo/settings")
         assert st.status_code == 200, st.text
         st = st.json()
-        assert st["last_run"]["id"] == hist[0]["id"] and "_id" not in st["last_run"] and st["counts"]["leads"] == 4
-        assert st["syncs"]["leads"]["last_run"]["created"] == 4
+        assert st["last_run"]["id"] == hist[0]["id"] and "_id" not in st["last_run"] and st["counts"]["leads"] == 3
+        assert st["syncs"]["leads"]["last_run"]["created"] == 3
         # the lead and the quotation show what Odoo says, never the copy-tracking snapshot
         lead = (await a.get(f"/api/crm/leads/{big['_id']}")).json()
         assert lead["odoo"]["stage"] and lead["odoo"]["extra"]["x_studio_roof_type"] == "Metal sheet" and "values" not in lead["odoo"]
@@ -449,4 +449,75 @@ def test_bring_in_the_rest_of_odoo(app, loop, world):
         assert await db.odoo_records.count_documents({"table": emp["key"]}) == 2
         rows = (await a.get(f"/api/odoo/data/{emp['key']}")).json()
         assert rows["total"] == 2 and any(x.get("department_id") == "Sales" for x in rows["rows"])
+    run(loop, go())
+
+
+def test_deleted_or_archived_in_odoo_leaves_sensoper(app, loop, world):
+    async def go():
+        a, fake, db = world["admin"], world["fake"], server.db
+        odoo_sync.TRANSPORT = httpx.ASGITransport(app=fake.app)
+        assert (await a.put("/api/odoo/connection", json={"url": URL, "api_key": KEY})).status_code == 200
+        await wait_run(a, (await a.post("/api/odoo/syncs/all/run", params={"full": "true"})).json()["run_id"])
+        big = await db.website_leads.find_one({"odoo.model": "crm.lead", "odoo.id": 200})
+        r = await a.post(f"/api/crm/leads/{big['_id']}/activity", json={"type": "note", "text": "Visited the factory roof"})
+        assert r.status_code == 200, r.text
+        kala = await db.customers.find_one({"odoo.model": "res.partner", "odoo.id": 12})
+        labour = await db.inventory_items.find_one({"odoo.model": "product.product", "odoo.id": 102})
+        panel = await db.inventory_items.find_one({"odoo.model": "product.product", "odoo.id": 100})
+        assert kala and labour and panel and float(panel["quantity"]) > 0
+        # a Sensoper customer that existed before the sync and was only linked to an Odoo contact (same phone)
+        own = await db.customers.insert_one({"name": "Walk-in Selvam", "phone": "9000011111", "source": "direct_sale"})
+        fake.data["res.partner"][14] = {**fake.data["res.partner"][12], "name": "Selvam", "display_name": "Selvam", "mobile": "9000011111", "vat": False}
+        fake.touch("res.partner", 14)
+        await wait_run(a, (await a.post("/api/odoo/syncs/contacts/run")).json()["run_id"])
+        assert (await db.customers.find_one({"_id": own.inserted_id}))["odoo"]["id"] == 14
+
+        # in Odoo: a contact archived, others deleted
+        fake.touch("res.partner", 12, active=False)
+        del fake.data["res.partner"][14]
+        for model, rid in (("crm.lead", 201), ("crm.lead", 200), ("product.product", 102), ("product.product", 100), ("sale.order", 301), ("purchase.order", 601)):
+            del fake.data[model][rid]
+        # the preview says what would go, and changes nothing
+        pv = (await a.post("/api/odoo/syncs/contacts/preview")).json()
+        assert any(c["action"] == "removed" and "Kala Devi" in c["title"] for c in pv["changes"]) and await db.customers.find_one({"_id": kala["_id"]})
+        done = await wait_run(a, (await a.post("/api/odoo/syncs/all/run")).json()["run_id"])
+        assert done["status"] == "done", done
+        assert not await db.customers.find_one({"_id": kala["_id"]})                    # archived in Odoo → gone
+        mine = await db.customers.find_one({"_id": own.inserted_id})                     # Sensoper's own: only unlinked
+        assert mine and mine["odoo"]["removed"] and mine.get("active") is not False
+        assert not await db.website_leads.find_one({"odoo.model": "crm.lead", "odoo.id": 201})
+        kept = await db.website_leads.find_one({"_id": big["_id"]})                       # has a Sensoper note → kept, closed, explained
+        assert kept["odoo"]["removed"] and kept["status"] == "lost" and kept["lost_reason"] == "Removed in Odoo"
+        assert "kept here because it has Sensoper notes" in kept["activity"][-1]["text"]
+        assert not await db.inventory_items.find_one({"_id": labour["_id"]})
+        p = await db.inventory_items.find_one({"_id": panel["_id"]})                     # has stock → kept, switched off
+        assert p and p["active"] is False and p["odoo"]["removed"] and p["odoo"]["kept_because"] == "has stock"
+        assert not await db.material_quotes.find_one({"odoo.model": "sale.order", "odoo.id": 301})
+        assert not await db.purchase_orders.find_one({"odoo.model": "purchase.order", "odoo.id": 601})
+        res = done["results"]
+        assert res["contacts"]["removed"] >= 1 and res["leads"]["removed"] == 1 and res["leads"]["retired"] == 1 and res["products"]["retired"] == 1
+        lead = (await a.get(f"/api/crm/leads/{big['_id']}")).json()
+        assert lead["odoo"]["removed"]
+        # running again changes nothing more
+        again = await wait_run(a, (await a.post("/api/odoo/syncs/all/run")).json()["run_id"])
+        assert not any(v.get("removed") or v.get("retired") for v in again["results"].values())
+
+        # back in Odoo (unarchived / restored) → back in use here
+        fake.data["product.product"][100] = {"name": "Waaree 605 W Panel", "display_name": "[WAR-605] Waaree 605 W Panel", "default_code": "WAR-605",
+                                             "list_price": 17644.11, "lst_price": 17644.11, "standard_price": 16500.0, "categ_id": [5, "All / Saleable / Solar Panels"],
+                                             "l10n_in_hsn_code": "85414300", "taxes_id": [1], "qty_available": 3, "type": "consu", "active": True}
+        fake.touch("product.product", 100)
+        await wait_run(a, (await a.post("/api/odoo/syncs/products/run")).json()["run_id"])
+        p = await db.inventory_items.find_one({"_id": panel["_id"]})
+        assert p["active"] is True and not p["odoo"].get("removed")
+
+        # Odoo answering "none at all" never empties Sensoper
+        saved = fake.data["res.partner"]
+        fake.data["res.partner"] = {}
+        try:
+            done = await wait_run(a, (await a.post("/api/odoo/syncs/contacts/run")).json()["run_id"])
+            assert done["status"] == "partial" and any("nothing was removed" in e["message"] for e in done["errors"])
+            assert await db.customers.count_documents({"odoo.model": "res.partner", "odoo.removed": {"$ne": True}}) >= 1
+        finally:
+            fake.data["res.partner"] = saved
     run(loop, go())

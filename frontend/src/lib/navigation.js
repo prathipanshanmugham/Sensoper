@@ -461,7 +461,7 @@ const RAW_SECTIONS = [
         help: {
           what: 'Copies contacts, products, CRM leads and quotations from Odoo into Sensoper — one way, nothing in Odoo changes. It runs every hour and whenever you press Sync.',
           steps: ['An admin pastes the Odoo address and an API key, then presses Connect and test.', 'Switch on what should come in and press Preview to see it first.', 'Press Sync everything now. Use Set up to map stages and salespeople, or add extra Odoo fields.', 'Add any other Odoo table (Studio or custom apps) to see and download it here.'],
-          tip: 'If you change a field in Sensoper, the next sync keeps your change — Odoo only updates fields you haven’t touched.',
+          tip: 'If you change a field in Sensoper, the next sync keeps your change. Archived Odoo records never come in; anything deleted or archived in Odoo later is removed here — or kept and marked when Sensoper work depends on it (stock, sales, notes).',
         },
       },
       {

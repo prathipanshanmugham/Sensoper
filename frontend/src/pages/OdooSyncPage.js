@@ -26,6 +26,8 @@ function summary(r) {
   if (r.created) bits.push(`${r.created} new`);
   if (r.updated) bits.push(`${r.updated} updated`);
   if (r.kept_local) bits.push(`${r.kept_local} of your changes kept`);
+  if (r.removed) bits.push(`${r.removed} removed (gone from Odoo)`);
+  if (r.retired) bits.push(`${r.retired} kept but marked (used here)`);
   if (r.errors) bits.push(`${r.errors} couldn’t come in`);
   return bits.length ? bits.join(' · ') : 'Nothing new';
 }
@@ -186,7 +188,7 @@ export default function OdooSyncPage() {
 
   return (
     <div className="mx-auto max-w-6xl space-y-4 p-4 sm:p-6" data-testid="odoo-page">
-      <PageHeader icon={CloudDownload} title="Odoo sync" sub="Copies your Odoo contacts, products, CRM leads and quotations into Sensoper. Nothing in Odoo is ever changed." />
+      <PageHeader icon={CloudDownload} title="Odoo sync" sub="Copies Odoo into Sensoper — only active records. Deleted or archived in Odoo → removed here (kept and marked if Sensoper work depends on it). Nothing in Odoo is ever changed." />
 
       <ConnectionCard s={s} isAdmin={isAdmin} onSaved={load} />
 

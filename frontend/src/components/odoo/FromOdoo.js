@@ -17,7 +17,7 @@ export default function FromOdoo({ odoo, url, labels = {}, rows = [], className 
   if (!odoo?.id) return null;
   const extra = Object.entries(odoo.extra || {}).map(([k, v]) => [labels[k] || prettyKey(k), shown(v)]).filter(([, v]) => v !== null);
   const all = [...rows.filter(([, v]) => v), ...extra];
-  const href = odooLink(url, odoo.model, odoo.id);
+  const href = odoo.removed ? null : odooLink(url, odoo.model, odoo.id);
   return (
     <div className={`rounded-lg border border-violet-200 bg-violet-50/40 p-3 ${className}`} data-testid="from-odoo">
       <div className="mb-1.5 flex items-center gap-1.5">
@@ -25,6 +25,7 @@ export default function FromOdoo({ odoo, url, labels = {}, rows = [], className 
         <p className="mr-auto text-xs font-semibold text-violet-900">From Odoo</p>
         {href && <a href={href} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-xs font-medium text-violet-800 hover:underline">Open in Odoo<ExternalLink className="h-3 w-3" /></a>}
       </div>
+      {odoo.removed && <p className="mb-1.5 rounded bg-amber-50 px-2 py-1 text-xs text-amber-900" data-testid="from-odoo-removed">Deleted or archived in Odoo{odoo.kept_because ? ` — kept here because it ${odoo.kept_because}` : ''}.</p>}
       {all.length > 0 && (
         <dl className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-sm">
           {all.map(([k, v]) => <div key={k} className="min-w-0"><dt className="text-[11px] text-slate-500">{k}</dt><dd className="break-words text-slate-800">{v}</dd></div>)}

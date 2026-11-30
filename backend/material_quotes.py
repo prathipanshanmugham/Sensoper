@@ -404,7 +404,7 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
         ors: List[Dict[str, Any]] = [{"name": rx}, {"company": rx}]
         if len(digits) >= 4:
             ors.append({"phone": {"$regex": re.escape(digits[-10:])}})
-        rows = await db.customers.find({"$or": ors, "odoo.archived": {"$ne": True}}).sort("name", 1).limit(max(1, min(limit, 20))).to_list(20)
+        rows = await db.customers.find({"$or": ors, "odoo.archived": {"$ne": True}, "active": {"$ne": False}}).sort("name", 1).limit(max(1, min(limit, 20))).to_list(20)
         return {"items": [{"id": str(r["_id"]), "name": r.get("name"), "company": r.get("company") or "", "phone": r.get("phone") or "",
                            "email": r.get("email") or "", "gstin": r.get("gstin") or "", "state": r.get("state") or "",
                            "address": ", ".join(x for x in (r.get("address"), r.get("city"), r.get("pincode")) if x),

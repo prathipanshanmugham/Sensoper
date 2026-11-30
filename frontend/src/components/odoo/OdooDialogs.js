@@ -144,7 +144,7 @@ export function SyncSetupDialog({ preset, cfg, onClose, onSaved }) {
           )}
           {preset.key === 'leads' && (
             <section className="space-y-4">
-              <Check checked={opts.include_lost} onChange={(v) => setOpt('include_lost', v)} hint="Lost and archived Odoo leads come in as “Not going ahead”, with the reason.">Include lost leads</Check>
+              <p className="rounded-md bg-slate-50 px-3 py-2 text-xs text-slate-600">Only active Odoo leads come in. Lost leads are archived in Odoo, so they stay out; a lead archived or deleted later is removed here, or closed as “Removed in Odoo” if it has Sensoper notes, calls or quotations.</p>
               {!look ? <Loading /> : (<>
                 <div>
                   <p className="mb-1.5 text-xs font-medium text-slate-700">Odoo stage → Sensoper stage</p>
@@ -279,21 +279,23 @@ const ACTION_TONE = { created: 'green', updated: 'blue', unchanged: 'slate' };
 const show = (v) => (v === null || v === undefined || v === '' ? '—' : typeof v === 'object' ? JSON.stringify(v) : String(v));
 
 export function PreviewDialog({ title, data, onClose, onRun }) {
-  const totals = Object.values(data?.results || {}).reduce((a, r) => ({ created: a.created + (r.created || 0), updated: a.updated + (r.updated || 0), unchanged: a.unchanged + (r.unchanged || 0), kept: a.kept + (r.kept_local || 0) }), { created: 0, updated: 0, unchanged: 0, kept: 0 });
+  const totals = Object.values(data?.results || {}).reduce((a, r) => ({ created: a.created + (r.created || 0), updated: a.updated + (r.updated || 0), unchanged: a.unchanged + (r.unchanged || 0),
+    kept: a.kept + (r.kept_local || 0), removed: a.removed + (r.removed || 0), retired: a.retired + (r.retired || 0) }), { created: 0, updated: 0, unchanged: 0, kept: 0, removed: 0, retired: 0 });
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="max-h-[92dvh] max-w-2xl overflow-y-auto" data-testid="preview-dialog">
         <DialogHeader>
           <DialogTitle>Preview: {title}</DialogTitle>
-          <DialogDescription>The first 25 Odoo records and what a sync would do with them. Nothing has been changed.</DialogDescription>
+          <DialogDescription>The first 25 Odoo records and what a sync would do with them, plus anything deleted or archived in Odoo that would come out of Sensoper. Nothing has been changed.</DialogDescription>
         </DialogHeader>
-        <p className="text-sm text-slate-700"><b>{totals.created}</b> new · <b>{totals.updated}</b> updated · {totals.unchanged} already the same{totals.kept ? ` · ${totals.kept} of your changes kept` : ''}</p>
+        <p className="text-sm text-slate-700"><b>{totals.created}</b> new · <b>{totals.updated}</b> updated · {totals.unchanged} already the same{totals.kept ? ` · ${totals.kept} of your changes kept` : ''}
+          {totals.removed ? <> · <b>{totals.removed}</b> to remove (deleted or archived in Odoo)</> : ''}{totals.retired ? ` · ${totals.retired} kept but marked (used in Sensoper)` : ''}</p>
         {(data?.errors || []).length > 0 && <div className="rounded-md bg-rose-50 p-3 text-xs text-rose-800">{data.errors.map((e, i) => <p key={i}>{e.record ? `${e.record}: ` : ''}{e.message}</p>)}</div>}
         <ul className="divide-y divide-slate-100 rounded-lg border border-slate-200 text-sm">
           {(data?.changes || []).length === 0 && <li className="px-3 py-6 text-center text-slate-500">Nothing to change — Sensoper already matches Odoo.</li>}
           {(data?.changes || []).map((c, i) => (
             <li key={i} className="px-3 py-2">
-              <p className="flex items-center gap-2"><Chip tone={ACTION_TONE[c.action]}>{c.action === 'created' ? 'New' : c.action === 'updated' ? 'Update' : 'Same'}</Chip><span className="truncate font-medium text-slate-900">{c.title}</span></p>
+              <p className="flex items-center gap-2"><Chip tone={ACTION_TONE[c.action]}>{{ created: 'New', updated: 'Update', removed: 'Remove', kept: 'Keep, mark removed' }[c.action] || 'Same'}</Chip><span className="truncate font-medium text-slate-900">{c.title}</span></p>
               {c.action === 'updated' && (c.changes || []).length > 0 && (
                 <ul className="mt-1 space-y-0.5 pl-1 text-xs text-slate-600">
                   {c.changes.map((ch, j) => <li key={j}><span className="text-slate-500">{ch.field}:</span> {show(ch.from)} <ArrowRight className="inline h-3 w-3" /> <b className="font-medium text-slate-800">{show(ch.to)}</b></li>)}

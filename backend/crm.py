@@ -337,7 +337,8 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
         o = l.get("odoo") or {}
         if o.get("id"):   # brought in from Odoo: what Odoo says, for the "From Odoo" box (not the copy-tracking values)
             out["odoo"] = {"model": o.get("model"), "id": o.get("id"), "stage": o.get("stage"), "salesperson": o.get("salesperson"),
-                           "extra": o.get("extra") or {}, "extra_labels": {}, "synced_at": o.get("synced_at")}
+                           "extra": o.get("extra") or {}, "extra_labels": {}, "synced_at": o.get("synced_at"),
+                           "removed": bool(o.get("removed")), "kept_because": o.get("kept_because")}
         return out
 
     async def _remind(lead: Dict[str, Any]) -> None:
