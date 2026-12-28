@@ -20,7 +20,7 @@ At its first start it corrects older records by itself, once (a few seconds; the
 order was won, the full price on saved quotations, one word for unpaid dues, item categories from Odoo, made-up phone numbers and
 addresses, and the logo, which was still fetched from another company's server. No customer's price changes.
 
-### Do once after deploying (as admin, about 20 minutes)
+### Do once after deploying (as admin)
 1. **Settings → Data check.** Older records that make the figures wrong, each with a button to put it right: receipts typed as a
    balance, payments that don't say how they were paid, the same purchase in Odoo and here, costs typed with GST in them, items
    sold below cost, the company's PAN. Nothing changes until you tap.
