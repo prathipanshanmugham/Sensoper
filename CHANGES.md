@@ -1,5 +1,45 @@
 # Sensoper — change log
 
+## December 2026 · One source for every number, every page rebuilt
+
+What was wrong, and what is so now. How the code is laid out: README.md.
+
+### Projects, quotations and invoices
+- The subsidy was taken off revenue, off the GST invoice and off what the customer owes, though the government pays it to the
+  customer. The price is the full price everywhere now.
+- Opening a quotation re-priced it, autosave made second projects and wiped the GSTIN, and empty fields were saved as made-up
+  values. Saved quotations keep their price; a draft is one draft.
+- The kit quotation worked out GST on cost and hid the gap as "Round off"; it named fixed panels whatever was chosen.
+- The day an order was won is its first approval. Editing or finishing it no longer moves the sale to another month.
+- Package prices are billed as one line at their own GST, so the invoice comes to the quoted price.
+
+### Money
+- Receipts, payments, cash, bank and dues come from one place. Receipts could be typed as a balance and replaced it.
+- A due is one row per unpaid bill; overdue is worked out when read. Salary advances and cash salaries leave the cash.
+- GST month by month comes from the bills and purchases themselves; inside or outside the state follows the GSTIN.
+
+### Stock and buying
+- Every change to stock is one line in its history with the quantity left. Counts are corrected with a reason.
+- Prices typed with GST put GST on GST. A purchase that is in Odoo and here counts once. Some orders could never be received.
+- Deliveries, returns, brand returns and leftover material move the stock and can be undone.
+
+### Service, people and the rest
+- Maintenance contracts end, bill and renew on the right day. Support stops the clock while the customer is awaited and no
+  longer invents ratings.
+- Attendance and payroll count the same working days. Leave has a request. Exits, returns and the last admin are handled.
+- Weekly audits can be finished. Form steps keep their answers when renamed. Reminders of repeating events keep coming.
+- Online orders keep every item; leads follow their quotation; a yearly target is held against the months shown.
+- Reports: one function each on the shared figures. The CEO report, home page, health score and expansion page agree.
+
+### Safety
+- The company's bank account and PAN were readable without signing in. An old password's sessions went on for a week.
+- Anybody could lock a person out by typing their e-mail with five wrong passwords; wrong tries now count per place.
+- The logo of every PDF came from another company's server.
+
+### Code
+- `server.py` (9,149 lines) is split by area; leftovers of the tool the first version was made with are gone.
+- One test run for everything (`cd backend && python -m pytest`), also run on a real MongoDB with the old version's data upgraded.
+
 ## November 2026 · AI connector: easy, crisp and secure
 
 ### In the ERP
