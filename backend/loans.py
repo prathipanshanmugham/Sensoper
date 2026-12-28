@@ -18,10 +18,12 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
 import notify
+from dates import ist_day
+from guard import not_twice
 
 LOAN_TYPES = ("term_loan", "working_capital", "od_cc", "vehicle", "equipment", "business", "property", "other")
 REVOLVING = ("working_capital", "od_cc")
-PAY_KINDS = ("emi", "prepayment", "interest", "charges", "drawdown", "repayment")
+PAY_KINDS = ("emi", "prepayment", "interest", "charges", "drawdown", "repayment", "balance")
 
 
 def _f(v, d: float = 0.0) -> float:
@@ -78,9 +80,10 @@ def apply_payments(loan: Dict[str, Any], payments: List[Dict[str, Any]]) -> Dict
 
     emi        → interest = balance × monthly rate (for each month since the last EMI, at least one), rest is principal
     prepayment → all principal          repayment (OD/CC) → all principal
-    interest   → all interest            charges → neither          drawdown → balance goes up"""
+    interest   → all interest            charges → neither          drawdown → balance goes up
+    balance    → what the bank statement of an OD / CC account says on that day; no money moves"""
     r = _f(loan.get("interest_rate")) / 1200
-    bal = _f(loan.get("disbursed_amount")) or _f(loan.get("principal"))
+    bal = _f(loan["disbursed_amount"]) if loan.get("disbursed_amount") is not None else _f(loan.get("principal"))
     last = notify.to_date(loan.get("disbursal_date"))
     totals = {"interest_paid": 0.0, "principal_paid": 0.0, "charges_paid": 0.0, "drawn": 0.0}
     split = []
@@ -107,6 +110,8 @@ def apply_payments(loan: Dict[str, Any], payments: List[Dict[str, Any]]) -> Dict
         elif kind == "drawdown":
             bal += amt
             totals["drawn"] += amt
+        elif kind == "balance":
+            bal = amt
         if kind == "charges":
             totals["charges_paid"] += amt
         bal = round(max(bal - principal, 0.0), 2)
@@ -116,16 +121,21 @@ def apply_payments(loan: Dict[str, Any], payments: List[Dict[str, Any]]) -> Dict
     return {"balance": round(bal, 2), **{k: round(v, 2) for k, v in totals.items()}, "payments": split}
 
 
-def next_due(loan: Dict[str, Any], today: date) -> Optional[date]:
-    """The next EMI date on or after today (EMI day each month, from the first EMI date). Pure."""
+def next_due(loan: Dict[str, Any], today: date, payments: Any = ()) -> Optional[date]:
+    """The next EMI date on or after today (EMI day each month, from the first EMI date), past any month whose EMI was already
+    paid ahead of its day. Pure."""
     first = notify.to_date(loan.get("first_emi_date"))
     if not first:
         return None
-    if first >= today:
-        return first
     day = int(loan.get("emi_day") or first.day)
-    d = add_months(date(today.year, today.month, 1), 0, day)
-    return d if d >= today else add_months(d, 1, day)
+    d = first
+    if first < today:
+        d = add_months(date(today.year, today.month, 1), 0, day)
+        d = d if d >= today else add_months(d, 1, day)
+    paid = {str(p.get("date"))[:7] for p in payments if p.get("kind") == "emi"}
+    while d.isoformat()[:7] in paid:
+        d = add_months(d, 1, day)
+    return d
 
 
 def fy_start(today: date) -> date:
@@ -155,7 +165,7 @@ class LoanIn(BaseModel):
 
 class PaymentIn(BaseModel):
     date: str
-    amount: float = Field(gt=0)
+    amount: float = Field(ge=0)
     kind: str = "emi"
     reference: Optional[str] = None
     notes: Optional[str] = None
@@ -198,7 +208,11 @@ def create_router(db, get_current_user, require_role, create_audit_log, get_perm
         first = notify.to_date(body.first_emi_date) if body.first_emi_date else None
         if body.first_emi_date and not first:
             raise HTTPException(status_code=400, detail="First EMI date must be a date (YYYY-MM-DD)")
-        disbursed = _f(body.disbursed_amount) or body.principal
+        if body.loan_type in REVOLVING and body.disbursed_amount is None:
+            raise HTTPException(status_code=400, detail="Enter how much of the limit is used now (0 if none)")
+        disbursed = _f(body.disbursed_amount) if body.loan_type in REVOLVING else _f(body.disbursed_amount) or body.principal
+        if not 0 <= disbursed <= 1e12:
+            raise HTTPException(status_code=400, detail="That amount doesn't look right")
         if disbursed > body.principal * 1.0001 and body.loan_type not in REVOLVING:
             raise HTTPException(status_code=400, detail="Disbursed amount can't be more than the sanctioned amount")
         doc = {**body.model_dump(), "lender": body.lender.strip(), "disbursed_amount": round(disbursed, 2)}
@@ -207,7 +221,7 @@ def create_router(db, get_current_user, require_role, create_audit_log, get_perm
                 raise HTTPException(status_code=400, detail="Enter the tenure in months")
             emi = _f(body.emi_amount) or emi_amount(disbursed, body.interest_rate, body.tenure_months)
             if emi <= disbursed * body.interest_rate / 1200:
-                raise HTTPException(status_code=400, detail="That EMI doesn't cover the monthly interest — check the EMI or the rate")
+                raise HTTPException(status_code=400, detail="That EMI doesn't cover the monthly interest. Check the EMI or the rate")
             doc["emi_amount"] = round(emi, 2)
             first = first or add_months(disb, 1, body.emi_day)
             doc["first_emi_date"] = first.isoformat()
@@ -230,7 +244,7 @@ def create_router(db, get_current_user, require_role, create_audit_log, get_perm
                     "principal_paid": st["principal_paid"], "charges_paid": st["charges_paid"], "payments_count": len(pays)})
         fy0 = fy_start(today).isoformat()
         out["interest_paid_fy"] = round(sum(p["interest_part"] for p in st["payments"] if str(p.get("date")) >= fy0), 2)
-        nd = next_due(l, today) if l.get("status", "active") == "active" and l.get("emi_amount") and st["balance"] > 0 else None
+        nd = next_due(l, today, pays) if l.get("status", "active") == "active" and l.get("emi_amount") and st["balance"] > 0 else None
         out["next_due"] = nd.isoformat() if nd else None
         # missed: EMI dates already passed with no EMI paid that month
         missed = []
@@ -252,8 +266,10 @@ def create_router(db, get_current_user, require_role, create_audit_log, get_perm
         else:
             out["emis_left"] = 0
             out["closes_on"] = None
-            out["interest_to_come"] = round(st["balance"] * _f(l.get("interest_rate")) / 100, 2) if l.get("loan_type") in REVOLVING else 0.0
+            out["interest_to_come"] = round(st["balance"] * _f(l.get("interest_rate")) / 100, 2) if l.get("loan_type") in REVOLVING and l.get("status", "active") == "active" else 0.0
             out["interest_next_12m"] = out["interest_to_come"]
+        if l.get("loan_type") in REVOLVING:          # how fresh the figure is: an overdraft moves every day, and only the statement knows
+            out["balance_as_of"] = max([ist_day(p.get("date")) for p in pays if p.get("kind") in ("balance", "drawdown", "repayment")] + [ist_day(l.get("disbursal_date")) or ""])
         out["utilisation_pct"] = round(st["balance"] / _f(l.get("principal")) * 100, 1) if l.get("loan_type") in REVOLVING and _f(l.get("principal")) else None
         return out
 
@@ -264,13 +280,13 @@ def create_router(db, get_current_user, require_role, create_audit_log, get_perm
             return
         people = await notify.users_who_can(db, get_permissions, "module_loans")
         today = notify.today_ist()
-        d = next_due(l, today)
+        d = next_due(l, today, await _payments(lid))
         for _ in range(3):   # the next three EMIs; later ones are planned as payments come in
             if not d:
                 break
             await notify.plan(db, kind="loan_emi", source_type="loan", source_id=lid, user_ids=people, tag=d.isoformat(),
                               title=f"EMI ₹{_f(l['emi_amount']):,.0f} to {l['lender']} on {d.strftime('%d %b')}",
-                              message=f"{l.get('reference') or l['loan_type'].replace('_', ' ')} · keep the balance in the account",
+                              message=f"{l.get('reference') or l['loan_type'].replace('_', ' ')}, keep the balance in the account",
                               link=f"/dashboard/loans?loan={lid}", notify_at=notify.morning_of(max(d - timedelta(days=3), today)))
             d = add_months(d, 1, l.get("emi_day"))
 
@@ -291,7 +307,11 @@ def create_router(db, get_current_user, require_role, create_audit_log, get_perm
             m = add_months(d0, i, 1)
             months.append({"month": m.isoformat()[:7], "emi": 0.0, "interest": 0.0, "principal": 0.0})
         for l in active:
-            if not l.get("emi_amount") or l["outstanding"] <= 0:
+            if l["outstanding"] <= 0:
+                continue
+            if not l.get("emi_amount"):         # an OD / CC limit: a month's interest on what is used today
+                for m in months:
+                    m["interest"] += l["outstanding"] * _f(l.get("interest_rate")) / 1200
                 continue
             for r in schedule(l["outstanding"], _f(l.get("interest_rate")), _f(l.get("emi_amount")), notify.to_date(l["next_due"]) or today, emi_day=l.get("emi_day")):
                 k = r["date"][:7]
@@ -376,15 +396,19 @@ def create_router(db, get_current_user, require_role, create_audit_log, get_perm
         l = await _loan(loan_id)
         if body.kind not in PAY_KINDS:
             raise HTTPException(status_code=400, detail="Unknown payment kind")
+        if body.amount <= 0 and body.kind != "balance":
+            raise HTTPException(status_code=400, detail="The amount must be more than ₹0")
         d = notify.to_date(body.date)
         if not d:
             raise HTTPException(status_code=400, detail="Payment date must be a date (YYYY-MM-DD)")
-        if d > notify.today_ist() + timedelta(days=1):
+        if d > notify.today_ist():
             raise HTTPException(status_code=400, detail="That date is in the future")
         if d < (notify.to_date(l.get("disbursal_date")) or d):
             raise HTTPException(status_code=400, detail="That date is before the loan was disbursed")
-        if body.kind == "drawdown" and l.get("loan_type") not in REVOLVING:
-            raise HTTPException(status_code=400, detail="Drawdowns are for working-capital / OD / CC limits")
+        if body.kind in ("drawdown", "balance") and l.get("loan_type") not in REVOLVING:
+            raise HTTPException(status_code=400, detail="That is for working-capital / OD / CC limits")
+        if l.get("status", "active") != "active":
+            raise HTTPException(status_code=400, detail="This loan is closed")
         pays = await _payments(loan_id)
         st = apply_payments(l, pays)
         if body.kind == "drawdown" and st["balance"] + body.amount > _f(l.get("principal")) * 1.0001:
@@ -393,7 +417,8 @@ def create_router(db, get_current_user, require_role, create_audit_log, get_perm
             raise HTTPException(status_code=400, detail=f"More than the balance of ₹{st['balance']:,.0f}")
         doc = {"loan_id": loan_id, "date": d.isoformat(), "amount": round(body.amount, 2), "kind": body.kind, "reference": body.reference,
                "notes": body.notes, "by": user["name"], "created_at": notify.now_utc().isoformat()}
-        await db.loan_payments.insert_one(doc)
+        async with not_twice(db, f"loan:{loan_id}:{body.kind}:{doc['amount']}:{doc['date']}", "This entry"):
+            await db.loan_payments.insert_one(doc)
         await _plan_notes(l)
         await create_audit_log(user["id"], user["name"], f"loan_{body.kind}", "loan", loan_id, None, {"amount": doc["amount"], "date": doc["date"]})
         return await get_loan(loan_id, request)
@@ -420,7 +445,7 @@ def create_router(db, get_current_user, require_role, create_audit_log, get_perm
             raise HTTPException(status_code=400, detail="Give the closing date (and closed / foreclosed)")
         st = apply_payments(l, await _payments(loan_id))
         if st["balance"] > 1 and body.how == "closed":
-            raise HTTPException(status_code=400, detail=f"₹{st['balance']:,.0f} is still outstanding — record the last payment, or choose foreclosed")
+            raise HTTPException(status_code=400, detail=f"₹{st['balance']:,.0f} is still outstanding. Record the last payment, or choose foreclosed")
         await db.loans.update_one({"_id": l["_id"]}, {"$set": {"status": body.how, "closed_on": d.isoformat(), "close_notes": body.notes}})
         await notify.clear(db, "loan_emi", "loan", loan_id)
         await create_audit_log(user["id"], user["name"], f"loan_{body.how}", "loan", loan_id, None, {"closed_on": d.isoformat(), "balance": st["balance"]})
@@ -447,7 +472,7 @@ def create_router(db, get_current_user, require_role, create_audit_log, get_perm
             d, day = first, int(l.get("emi_day") or first.day)
             while d <= end:
                 if d >= start:
-                    out.append({"date": d.isoformat(), "title": f"EMI ₹{_f(l['emi_amount']):,.0f} · {l['lender']}", "detail": l.get("reference"),
+                    out.append({"date": d.isoformat(), "title": f"EMI ₹{_f(l['emi_amount']):,.0f}, {l['lender']}", "detail": l.get("reference"),
                                 "source": "loans", "link": f"/dashboard/loans?loan={l['_id']}", "id": f"emi-{l['_id']}-{d.isoformat()}"})
                 d = add_months(d, 1, day)
         return out

@@ -1,6 +1,6 @@
 """Iter 54 — fixed Indian state/district reference list for vendor location dropdowns + checkbox filters."""
 from __future__ import annotations
-from typing import Any, Dict, List, Optional
+from typing import Dict, List, Optional
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 

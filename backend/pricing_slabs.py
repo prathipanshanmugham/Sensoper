@@ -7,6 +7,7 @@ Rate for a size = flat rate_per_unit × size for the whole system (not progressi
 LOWER slab (1–3 and 3–5 → 3 kW prices in 1–3). Several versions of the same range may coexist with different
 `effective_from`; the latest one on/before the quote date wins, so old quotes stay reproducible.
 """
+import math
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
@@ -51,11 +52,11 @@ def price_for(doc: Optional[Dict[str, Any]], value: float, on_date: Optional[str
     if not s:
         return None
     rate = float(s.get("rate_per_unit") or 0)
-    total = round(rate * float(value))
+    total = math.floor(rate * float(value) + 0.5)          # half a rupee goes up, as in the browser
     gst = doc.get("gst_pct")
     return {"category": doc.get("category"), "unit": doc.get("unit"), "rate_per_unit": rate, "value": float(value), "total": total,
             "from_value": s.get("from_value"), "to_value": s.get("to_value"), "effective_from": s.get("effective_from"),
-            "gst_pct": gst, "gst_amount": round(total * float(gst) / 100) if gst is not None else None, "gst_missing": gst is None}
+            "gst_pct": gst, "gst_amount": math.floor(total * float(gst) / 100 + 0.5) if gst is not None else None, "gst_missing": gst is None}
 
 
 def validate_slabs(slabs: List[Dict[str, Any]]):
@@ -145,9 +146,9 @@ def create_router(db, get_current_user, require_role, create_audit_log):
         user = await require_role("admin")(request)
         cat = await db.kit_categories.find_one({"slug": body.category})
         if not cat:
-            raise HTTPException(status_code=400, detail=f"Unknown category '{body.category}' — create it under Solution Kits → Categories first")
+            raise HTTPException(status_code=400, detail=f"Unknown category '{body.category}'. Create it under Solution Kits → Categories first")
         if await _get_doc(body.category):
-            raise HTTPException(status_code=409, detail=f"Slab rates for '{cat.get('label')}' already exist — edit them instead")
+            raise HTTPException(status_code=409, detail=f"Slab rates for '{cat.get('label')}' already exist. Edit them instead")
         unit = body.unit or DEFAULT_UNIT.get(body.category, "unit")
         if unit not in UNITS:
             raise HTTPException(status_code=400, detail=f"unit must be one of {list(UNITS)}")

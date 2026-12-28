@@ -16,6 +16,10 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from bson import ObjectId
+from companies import company_of, logo_picture
+from business_numbers import win_rate
+from dates import ist_day, today_ist
+from locations import location_scope_filter
 from project_numbers import project_kw, project_system_type
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
@@ -327,7 +331,7 @@ async def remove_joint_venture(db, delete_file: Optional[Callable[[str], None]] 
     await db.migrations.update_one({"_id": JV_REMOVED}, {"$set": {"at": now, **counts}}, upsert=True)
     await db.audit_logs.insert_one({"user_id": "system", "user_name": "System", "action_type": "joint_venture_removed", "entity_type": "amc",
                                     "entity_id": "joint_venture", "old_value": None, "new_value": counts, "timestamp": now,
-                                    "details": "Joint venture removed — partner companies, logins, projects, contracts and quotes erased"})
+                                    "details": "Joint venture removed. Partner companies, logins, projects, contracts and quotes erased"})
     return counts
 
 
@@ -355,29 +359,14 @@ def create_router(db, get_current_user, require_role, create_audit_log, role_ok)
             raise HTTPException(status_code=403, detail="Only an admin can change this")
         return user
 
-    async def _contract_from_source(src: Dict[str, Any], plan: Optional[Dict[str, Any]], start_date: str,
-                                    duration_months: int, user: Dict[str, Any], extra: Dict[str, Any]) -> Dict[str, Any]:
-        from amc import _end_date, _next_billing
-        now_iso = _now().isoformat()
-        seq = await _seq("amc_contract_number")
-        visits = int((plan or {}).get("visits_per_year") or 2)
-        doc = {
-            "project_id": src.get("project_id"), "customer_id": None, "customer_name": src.get("customer_name") or "Customer", "contact": src.get("phone"),
-            "site_address": src.get("site_address"), "district": src.get("district"), "state": src.get("state"), "location_id": src.get("location_id"),
-            "system_type": src.get("system_type") or "on-grid", "system_type_other": src.get("system_type_other"),
-            "system_capacity_kw": _f(src.get("system_capacity_kw")), "pump_hp": src.get("pump_hp"), "notes": src.get("notes"),
-            "commissioning_date": src.get("commissioning_date"), "contract_type": "comprehensive", "plan_key": (plan or {}).get("key"),
-            "plan_name": (plan or {}).get("name"), "start_date": start_date, "end_date": _end_date(start_date, duration_months),
-            "duration_months": duration_months, "annual_value": _f((plan or {}).get("price")), "billing_frequency": "annual",
-            "next_billing_date": _next_billing(start_date, "annual"), "auto_renew": False, "renewal_notice_days": 30,
-            "visits_per_year": visits, "visits_completed": 0, "visits_remaining": visits, "service_schedule": [],
-            "inclusions": list((plan or {}).get("includes") or ["Panel cleaning", "Inverter health check", "Earthing test"]), "exclusions": [],
-            "response_time_hours": (plan or {}).get("response_hours") or 48, "uptime_guarantee_pct": 95,
-            "contract_number": f"AMC-{seq:04d}", "status": "active", "total_billed": 0, "total_collected": 0, "outstanding": 0,
-            "renewal_status": None, "previous_contract_id": None, "created_at": now_iso, "updated_at": now_iso, "created_by": user["name"], **extra,
-        }
-        res = await db.amc_contracts.insert_one(doc)
-        return {**doc, "_id": res.inserted_id}
+    async def _contract_from_source(src: Dict[str, Any], plan: Dict[str, Any], start_date: str, duration_months: int, user: Dict[str, Any], extra: Dict[str, Any]) -> Dict[str, Any]:
+        from amc_terms import new_contract
+        return await new_contract(db, user, {
+            **{k: src.get(k) for k in ("project_id", "site_address", "district", "state", "location_id", "system_type_other", "pump_hp", "notes", "commissioning_date")},
+            "customer_id": None, "customer_name": src.get("customer_name") or "Customer", "contact": src.get("phone"), "system_type": src.get("system_type") or "on-grid",
+            "system_capacity_kw": _f(src.get("system_capacity_kw")), "plan_key": plan.get("key"), "plan_name": plan.get("name"), "start_date": start_date, "duration_months": duration_months,
+            "annual_value": _f(plan.get("price")), "gst_pct": src.get("gst_pct"), "visits_per_year": int(plan.get("visits_per_year") or 2),
+            "inclusions": list(plan.get("includes") or ["Panel cleaning", "Inverter health check", "Earthing test"]), "response_time_hours": plan.get("response_hours") or 48, "uptime_guarantee_pct": 95, **extra})
 
     # ═══════════════ the company on AMC documents ═══════════════
     async def brand_profile() -> Dict[str, Any]:
@@ -386,7 +375,7 @@ def create_router(db, get_current_user, require_role, create_audit_log, role_ok)
         cp = None
         if s.get("brand_company_id"):
             cp = await db.company_profiles.find_one({"_id": ObjectId(s["brand_company_id"])})
-        cp = cp or await db.company_profiles.find_one({"is_active": True}) or await db.company_profiles.find_one({}, sort=[("created_at", 1)]) or {}
+        cp = cp or await company_of(db)
         keys = ("company_name", "tagline", "logo_url", "address", "phone", "email", "website", "gst_number", "state",
                 "primary_color", "secondary_color", "authorized_signatory", "designation", "sales_contact_phone")
         out = {k: cp.get(k) for k in keys}
@@ -401,19 +390,7 @@ def create_router(db, get_current_user, require_role, create_audit_log, role_ok)
     async def brand(request: Request):
         await get_current_user(request)
         b = await brand_profile()
-        logo = b.get("logo_url") or ""
-        b["logo_base64"] = logo if logo.startswith("data:") else None
-        if logo and not b["logo_base64"] and logo.startswith("https://"):
-            try:
-                import base64
-                import httpx
-                async with httpx.AsyncClient(timeout=6) as c:
-                    r = await c.get(logo)
-                if r.status_code == 200 and r.headers.get("content-type", "").startswith("image/") and len(r.content) < 3 * 1024 * 1024:
-                    b["logo_base64"] = f"data:{r.headers['content-type'].split(';')[0]};base64,{base64.b64encode(r.content).decode()}"
-            except Exception:
-                pass
-        return b
+        return {**b, "logo_base64": await logo_picture(b)}
 
     # ═══════════════ settings ═══════════════
     @router.get("/amc/settings")
@@ -435,8 +412,9 @@ def create_router(db, get_current_user, require_role, create_audit_log, role_ok)
     # ═══════════════ offers: plants old enough for an AMC ═══════════════
     async def offer_rows(include_upcoming: bool = True) -> List[Dict[str, Any]]:
         s = await settings()
-        today = _now().date()
-        covered = {c.get("project_id") async for c in db.amc_contracts.find({"status": "active", "project_id": {"$ne": None}}, {"project_id": 1})}
+        from amc_terms import covered as covering
+        today = today_ist()
+        covered = {c.get("project_id") async for c in db.amc_contracts.find({**covering(today), "project_id": {"$ne": None}}, {"project_id": 1})}
         dismiss = {(d["source_type"], d["source_id"]): d async for d in db.amc_offer_flags.find({})}
         quotes: Dict[Tuple[str, str], Dict[str, Any]] = {}
         async for qd in db.amc_quotes.find({"source_id": {"$ne": None}}).sort("created_at", 1):
@@ -458,7 +436,6 @@ def create_router(db, get_current_user, require_role, create_audit_log, role_ok)
             if not state or (state == "soon" and not include_upcoming):
                 continue
             due = offer_due_date(commissioned, s)
-            ps = ((p.get("custom_fields") or {}).get("proposed_solution") or {})
             cust = p.get("customer") or {}
             q = quotes.get(("project", pid))
             rows.append({"source_type": "project", "source_id": pid, "customer_name": cust.get("name"), "phone": cust.get("phone"),
@@ -490,7 +467,7 @@ def create_router(db, get_current_user, require_role, create_audit_log, role_ok)
             await db.amc_offer_flags.delete_one({"source_type": source_type, "source_id": source_id})
         elif body.action in ("later", "not_interested"):
             s = await settings()
-            until = (_now().date() + timedelta(days=int(s["snooze_days"]))).isoformat() if body.action == "later" else None
+            until = (today_ist() + timedelta(days=int(s["snooze_days"]))).isoformat() if body.action == "later" else None
             await db.amc_offer_flags.update_one({"source_type": source_type, "source_id": source_id},
                                                 {"$set": {"action": body.action, "until": until, "reason": body.reason, "by": user["name"], "at": _now().isoformat()}}, upsert=True)
             await _resolve_offer_notes(source_type, source_id)
@@ -517,7 +494,7 @@ def create_router(db, get_current_user, require_role, create_audit_log, role_ok)
                 await db.notifications.insert_one({**key, "channel": "in_app", "audience": "staff", "status": "pending", "notify_at": now, "created_at": now,
                                                    "created_by": "system", "link": "/dashboard/amc?tab=offers",
                                                    "title": f"Time to offer AMC: {r['customer_name']}",
-                                                   "message": f"{r['system_capacity_kw']} kW · commissioned {r['commissioned_on']} ({r['years']} years ago)"})
+                                                   "message": f"{r['system_capacity_kw']} kW, commissioned {r['commissioned_on']} ({r['years']} years ago)"})
                 made += 1
         return made
 
@@ -584,7 +561,7 @@ def create_router(db, get_current_user, require_role, create_audit_log, role_ok)
         s = await settings()
         calc = quote_plans(kw, s, info.get("tariff"))
         seq = await _seq("amc_quote_number")
-        today = _now().date()
+        today = today_ist()
         doc = {"quote_number": f"AMCQ-{seq:04d}", "source_type": body.source_type, "source_id": body.source_id if body.source_type != "manual" else None,
                "customer_name": info["customer_name"].strip(), "phone": info.get("phone"), "site_address": info.get("site_address"),
                "district": info.get("district"), "state": info.get("state"), "system_type": info.get("system_type") or "on-grid", "system_capacity_kw": kw,
@@ -640,16 +617,26 @@ def create_router(db, get_current_user, require_role, create_audit_log, role_ok)
         plan = next((p for p in (d.get("calc") or {}).get("plans") or [] if p["key"] == body.plan_key), None)
         if not plan:
             raise HTTPException(status_code=400, detail="Choose one of the plans on the quote")
-        start = body.start_date or _now().date().isoformat()
+        from amc_terms import covered
+        start = body.start_date or today_ist().isoformat()
         if not _to_date(start):
             raise HTTPException(status_code=400, detail="Start date must be YYYY-MM-DD")
         if not (1 <= body.duration_months <= 120):
             raise HTTPException(status_code=400, detail="Duration must be 1–120 months")
-        if d.get("project_id") and await db.amc_contracts.find_one({"project_id": d["project_id"], "status": "active"}):
+        if d.get("project_id") and await db.amc_contracts.find_one({**covered(), "project_id": d["project_id"]}):
             raise HTTPException(status_code=400, detail="This customer already has an active AMC contract")
         src = {k: d.get(k) for k in ("project_id", "customer_name", "phone", "site_address", "district", "state", "system_type",
                                       "system_type_other", "system_capacity_kw", "commissioning_date", "location_id", "notes")}
-        contract = await _contract_from_source(src, plan, start[:10], body.duration_months, user, {"quote_id": quote_id})
+        src["gst_pct"] = plan.get("gst_pct")
+        before = d.get("status")
+        claimed = await db.amc_quotes.update_one({"_id": d["_id"], "status": {"$ne": "accepted"}}, {"$set": {"status": "accepted"}})
+        if claimed.matched_count == 0:
+            raise HTTPException(status_code=400, detail="This quote is already accepted")
+        try:
+            contract = await _contract_from_source(src, plan, start[:10], body.duration_months, user, {"quote_id": quote_id})
+        except Exception:
+            await db.amc_quotes.update_one({"_id": d["_id"]}, {"$set": {"status": before}})
+            raise
         await db.amc_quotes.update_one({"_id": d["_id"]}, {"$set": {"status": "accepted", "accepted_plan": plan["key"], "contract_id": str(contract["_id"]),
                                                                     "contract_number": contract["contract_number"], "updated_at": _now().isoformat()},
                                                           "$push": {"history": {"status": "accepted", "at": _now().isoformat(), "by": user["name"], "plan": plan["key"]}}})
@@ -661,29 +648,31 @@ def create_router(db, get_current_user, require_role, create_audit_log, role_ok)
     # ═══════════════ report ═══════════════
     @router.get("/amc/report")
     async def report(request: Request, start: Optional[str] = None, end: Optional[str] = None):
-        await get_current_user(request)
-        today = _now().date()
+        from amc_terms import view
+        from money import pay_day
+        user = await get_current_user(request)
+        today, loc = today_ist(), location_scope_filter(user)
         d_end = _to_date(end) or today
         d_start = _to_date(start) or (d_end.replace(day=1) - timedelta(days=330)).replace(day=1)
         if d_start > d_end:
             raise HTTPException(status_code=400, detail="Start must be before end")
         s0, s1 = d_start.isoformat(), d_end.isoformat()
-        contracts = [c async for c in db.amc_contracts.find({})]
-        active = [c for c in contracts if c.get("status") == "active"]
-        in_period = lambda v: v and s0 <= str(v)[:10] <= s1  # noqa: E731
+        contracts = await view(db, await db.amc_contracts.find(loc).to_list(None), today)
+        active = [c for c in contracts if c["status"] == "active"]
+        in_period = lambda v: v and s0 <= ist_day(v) <= s1  # noqa: E731
         new = [c for c in contracts if in_period(c.get("start_date")) and not c.get("previous_contract_id")]
         renewed = [c for c in contracts if in_period(c.get("start_date")) and c.get("previous_contract_id")]
-        cancelled = [c for c in contracts if c.get("status") == "cancelled" and in_period(c.get("updated_at") or c.get("end_date"))]
-        ids = [str(c["_id"]) for c in contracts]
+        cancelled = [c for c in contracts if c["status"] == "cancelled" and in_period(c.get("cancelled_at") or c.get("updated_at") or c.get("end_date"))]
+        ids = [c["id"] for c in contracts]
         visits = [v async for v in db.amc_service_visits.find({"contract_id": {"$in": ids}})]
         v_done = [v for v in visits if v.get("status") == "completed" and in_period(v.get("actual_date"))]
         v_sched = [v for v in visits if v.get("status") == "scheduled" and in_period(v.get("scheduled_date"))]
         v_overdue = [v for v in visits if v.get("status") == "scheduled" and (v.get("scheduled_date") or "9999") < today.isoformat()]
         soon = (today + timedelta(days=60)).isoformat()
-        renewals_due = sorted([c for c in active if today.isoformat() <= (c.get("end_date") or "0000") <= soon], key=lambda c: c.get("end_date"))
-        quotes = [q async for q in db.amc_quotes.find({}) if in_period(q.get("created_at"))]
+        renewals_due = sorted([c for c in active if not c["renewed"] and today.isoformat() <= (c.get("end_date") or "0000") <= soon], key=lambda c: c.get("end_date"))
+        quotes = [q async for q in db.amc_quotes.find(loc) if in_period(q.get("created_at"))]
         offers_due = await offer_rows(include_upcoming=False)
-        by_id = {str(c["_id"]): c for c in contracts}
+        by_id = {c["id"]: c for c in contracts}
         months = month_keys(d_start, d_end)
         monthly = {m: {"month": m, "new_contracts": 0, "renewals": 0, "new_value": 0.0, "visits_done": 0, "quotes": 0} for m in months}
         for c in new + renewed:
@@ -705,8 +694,8 @@ def create_router(db, get_current_user, require_role, create_audit_log, role_ok)
             "yearly_value": round(sum(_f(c.get("annual_value")) for c in active)), "new_contracts": len(new), "renewals": len(renewed),
             "cancelled": len(cancelled), "visits_done": len(v_done), "visits_scheduled": len(v_sched), "visits_overdue": len(v_overdue),
             "renewals_due_60d": len(renewals_due), "offers_due": len(offers_due), "quotes_made": len(quotes), "quotes_accepted": accepted,
-            "quote_win_pct": round(accepted / len(quotes) * 100, 1) if quotes else 0.0,
-            "outstanding": round(sum(_f(c.get("outstanding")) for c in contracts)),
+            "quote_win_pct": win_rate(accepted, sum(1 for q in quotes if q.get("status") == "declined")),
+            "collected": round(sum([_f(p.get("amount")) async for p in db.payments.find({"amc_contract_id": {"$in": ids}, "voided": {"$ne": True}}) if in_period(pay_day(p))])), "outstanding": round(sum(c["outstanding"] for c in contracts)),
         }
 
         overdue_ids = {str(v["_id"]) for v in v_overdue}
@@ -714,8 +703,8 @@ def create_router(db, get_current_user, require_role, create_audit_log, role_ok)
         def crow(c):
             return {"contract_number": c.get("contract_number"), "customer": c.get("customer_name"), "district": c.get("district"),
                     "kw": _f(c.get("system_capacity_kw")), "plan": c.get("plan_name") or c.get("contract_type"), "start_date": c.get("start_date"),
-                    "end_date": c.get("end_date"), "status": c.get("status"), "visits_done": c.get("visits_completed", 0),
-                    "yearly_value": _f(c.get("annual_value")), "outstanding": _f(c.get("outstanding"))}
+                    "end_date": c.get("end_date"), "status": c["status_label"], "visits_done": c.get("visits_completed", 0),
+                    "yearly_value": _f(c.get("annual_value")), "collected": c["total_collected"], "outstanding": c["outstanding"]}
 
         return {
             "title": "AMC report", "generated_at": _now().isoformat(), "period": {"start": s0, "end": s1}, "months": months,

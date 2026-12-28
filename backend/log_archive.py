@@ -7,7 +7,9 @@ audit-trail guarantee moves from the live table to the archived file — never l
 Defaults: archive automatically at quarter end, keep current + previous quarter live, purge is MANUAL.
 """
 from __future__ import annotations
-import asyncio, io, json, logging
+import io
+import json
+import logging
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 from fastapi import APIRouter, HTTPException, Request, Response
@@ -45,13 +47,20 @@ def previous_quarter(now: Optional[datetime] = None) -> str:
     return f"{idx // 4}-Q{idx % 4 + 1}"
 
 
+def _cell(v: Any) -> str:
+    """Text for one cell; Excel refuses more than 32,767 characters and control characters."""
+    text = "" if v is None else v if isinstance(v, str) else json.dumps(v, default=str)
+    return "".join(c for c in text if c >= " " or c in "\n\t")[:32000]
+
+
 def _rows_to_xlsx(rows) -> bytes:
     from openpyxl import Workbook
     wb = Workbook(); ws = wb.active; ws.title = "audit_logs"
-    cols = ["timestamp", "user_name", "action_type", "entity_type", "entity_id", "details"]
+    # before and after go in too: they are what a deleted record leaves behind once the live log is cleared
+    cols = ["timestamp", "user_name", "action_type", "entity_type", "entity_id", "details", "old_data", "new_data"]
     ws.append(cols)
     for r in rows:
-        ws.append([str(r.get(c) if c != "details" else json.dumps(r.get("details"), default=str)) for c in cols])
+        ws.append([_cell(r.get(c)) for c in cols])
     buf = io.BytesIO(); wb.save(buf); return buf.getvalue()
 
 
@@ -71,7 +80,7 @@ def _rows_to_pdf(rows, label: str) -> bytes:
     t.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#0f172a")), ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
                            ("FONTSIZE", (0, 0), (-1, -1), 6.5), ("GRID", (0, 0), (-1, -1), 0.25, colors.HexColor("#cbd5e1")),
                            ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#f8fafc")])]))
-    doc.build([Paragraph(f"Audit Log Archive — {label} ({len(rows)} entries)", st["Title"]), Spacer(1, 8), t])
+    doc.build([Paragraph(f"Activity log, {label} ({len(rows)} entries)", st["Title"]), Spacer(1, 8), t])
     return buf.getvalue()
 
 
@@ -92,15 +101,13 @@ def create_router(db, get_current_user, require_role, create_audit_log, put_obje
         start, end = quarter_bounds(label)
         return await db.audit_logs.find({"timestamp": {"$gte": start, "$lt": end}}).sort("timestamp", 1).to_list(500000)
 
-    async def run_archive(label: str, user: Optional[Dict[str, Any]] = None, fail_for_test: bool = False) -> Dict[str, Any]:
+    async def run_archive(label: str, user: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         rows = await quarter_live_rows(label)
         deletion_n = sum(1 for r in rows if any(a in str(r.get("action_type", "")).lower() for a in DELETION_ACTIONS))
         now = datetime.now(timezone.utc).isoformat()
         doc = {"quarter": label, "row_count": len(rows), "deletion_snapshot_count": deletion_n, "created_at": now,
-               "created_by": (user or {}).get("name", "scheduler"), "status": "failed", "purged_at": None, "error": None}
+               "created_by": (user or {}).get("name", "automatic"), "status": "failed", "purged_at": None, "error": None}
         try:
-            if fail_for_test:
-                raise RuntimeError("simulated storage failure")
             xlsx = _rows_to_xlsx(rows); pdf = _rows_to_pdf(rows, label)
             base = f"{app_name}/log-archives/{label}/audit_logs_{label}_{now[:10]}"
             doc["xlsx_path"] = put_object(f"{base}.xlsx", xlsx, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")["path"]
@@ -113,7 +120,8 @@ def create_router(db, get_current_user, require_role, create_audit_log, put_obje
             doc["error"] = str(e)
             log.error("Archive %s failed: %s", label, e)
         if doc["status"] == "archived":
-            await db.log_archives.update_one({"quarter": label, "status": "archived"}, {"$setOnInsert": doc}, upsert=True)
+            # archived again before it was cleared: the newer copy holds everything the first one did, and what came after
+            await db.log_archives.update_one({"quarter": label, "status": "archived"}, {"$set": doc}, upsert=True)
             await db.log_archives.delete_many({"quarter": label, "status": "failed"})   # a success clears earlier failed attempts
         else:
             # Iter 53: ONE failed row per quarter (the daily scheduler used to insert a fresh red row on every retry)
@@ -136,7 +144,7 @@ def create_router(db, get_current_user, require_role, create_audit_log, put_obje
     async def write_config(payload: RetentionConfig, request: Request):
         user = await require_role("admin")(request)
         if payload.keep_quarters_live < 1:
-            raise HTTPException(status_code=400, detail="Must keep at least the current quarter live")
+            raise HTTPException(status_code=400, detail="The current quarter always stays in the log")
         await db.log_retention_config.update_one({"_id": "singleton"}, {"$set": payload.model_dump()}, upsert=True)
         await create_audit_log(user["id"], user["name"], "update", "log_retention_config", "singleton", None, payload.model_dump())
         return await get_config()
@@ -148,34 +156,51 @@ def create_router(db, get_current_user, require_role, create_audit_log, put_obje
         return [_clean(d) for d in docs]
 
     @router.post("/audit-logs/archives/run")
-    async def archive_now(request: Request, quarter: Optional[str] = None, fail_for_test: bool = False):
+    async def archive_now(request: Request, quarter: Optional[str] = None):
         user = await require_role("admin")(request)
         label = quarter or previous_quarter()
         try:
             quarter_bounds(label)
         except Exception:
-            raise HTTPException(status_code=400, detail="quarter must look like 2026-Q1")
-        result = await run_archive(label, user, fail_for_test=fail_for_test)
+            raise HTTPException(status_code=400, detail="The quarter must look like 2026-Q1")
+        if await db.log_archives.find_one({"quarter": label, "status": "archived", "purged_at": {"$ne": None}}):
+            raise HTTPException(status_code=409, detail=f"{label} was put away and cleared already. Its files are in the list.")
+        if not await quarter_count(label):
+            raise HTTPException(status_code=400, detail=f"There is nothing in the log for {label}")
+        result = await run_archive(label, user)
         await create_audit_log(user["id"], user["name"], "archive", "audit_logs", label, None, {"status": result["status"], "rows": result["row_count"]})
         return result
+
+    async def quarter_count(label: str) -> int:
+        start, end = quarter_bounds(label)
+        return await db.audit_logs.count_documents({"timestamp": {"$gte": start, "$lt": end}})
+
+    async def clear_quarter(archive: Dict[str, Any], by: str) -> int:
+        """Takes a quarter off the live log, only while its archive holds every line of it."""
+        start, end = quarter_bounds(archive["quarter"])
+        res = await db.audit_logs.delete_many({"timestamp": {"$gte": start, "$lt": end}})
+        await db.log_archives.update_one({"_id": archive["_id"]}, {"$set": {"purged_at": datetime.now(timezone.utc).isoformat(), "purged_rows": res.deleted_count, "purged_by": by}})
+        return res.deleted_count
 
     @router.post("/audit-logs/archives/{quarter}/purge")
     async def purge_quarter(quarter: str, request: Request):
         user = await require_role("admin")(request)
         cfg = await get_config()
-        if not is_purgeable(quarter, cfg["keep_quarters_live"]):
-            raise HTTPException(status_code=409, detail=f"{quarter} is within the live retention window ({cfg['keep_quarters_live']} quarters) — cannot purge")
+        try:
+            allowed = is_purgeable(quarter, cfg["keep_quarters_live"])
+        except ValueError:
+            raise HTTPException(status_code=400, detail="The quarter must look like 2026-Q1")
+        if not allowed:
+            raise HTTPException(status_code=409, detail=f"{quarter} is still kept in the log: the latest {cfg['keep_quarters_live']} quarters stay")
         archive = await db.log_archives.find_one({"quarter": quarter, "status": "archived"})
         if not archive:
-            raise HTTPException(status_code=409, detail=f"No successful archive exists for {quarter} — archive first; purge refused")
-        live = await quarter_live_rows(quarter)
-        if len(live) != archive["row_count"]:
-            raise HTTPException(status_code=409, detail=f"Archive holds {archive['row_count']} rows but the live table now has {len(live)} for {quarter} — re-run the archive before purging")
-        start, end = quarter_bounds(quarter)
-        res = await db.audit_logs.delete_many({"timestamp": {"$gte": start, "$lt": end}})
-        await db.log_archives.update_one({"_id": archive["_id"]}, {"$set": {"purged_at": datetime.now(timezone.utc).isoformat(), "purged_rows": res.deleted_count, "purged_by": user["name"]}})
-        await create_audit_log(user["id"], user["name"], "purge", "audit_logs", quarter, None, {"purged_rows": res.deleted_count, "archive_id": str(archive["_id"])})
-        return {"quarter": quarter, "purged_rows": res.deleted_count, "archive_id": str(archive["_id"])}
+            raise HTTPException(status_code=409, detail=f"{quarter} hasn't been put into a file yet. Do that first.")
+        live = await quarter_count(quarter)
+        if live != archive["row_count"]:
+            raise HTTPException(status_code=409, detail=f"The file of {quarter} holds {archive['row_count']} lines and the log has {live}. Make the file again first.")
+        cleared = await clear_quarter(archive, user["name"])
+        await create_audit_log(user["id"], user["name"], "purge", "audit_logs", quarter, None, {"purged_rows": cleared, "archive_id": str(archive["_id"])})
+        return {"quarter": quarter, "purged_rows": cleared, "archive_id": str(archive["_id"])}
 
     @router.get("/audit-logs/archives/{archive_id}/download")
     async def download_archive(archive_id: str, request: Request, format: str = "xlsx"):
@@ -189,19 +214,21 @@ def create_router(db, get_current_user, require_role, create_audit_log, put_obje
         return Response(content=data, media_type=ct, headers={"Content-Disposition": f'attachment; filename="audit_logs_{doc["quarter"]}.{format}"'})
 
     async def run_due():
-        """Scheduler body — archive the previous quarter if not yet archived; purge only if admin enabled auto_purge."""
+        """Once a day: puts the quarter that ended into a file (again, if lines came after the file was made), and clears old quarters
+        when an admin asked for that."""
         cfg = await get_config()
-        if not cfg["auto_archive"]:
-            return
-        label = previous_quarter()
-        if not await db.log_archives.find_one({"quarter": label, "status": "archived"}):
-            await run_archive(label)
+        if cfg["auto_archive"]:
+            label = previous_quarter()
+            made = await db.log_archives.find_one({"quarter": label, "status": "archived"})
+            lines = await quarter_count(label)
+            if lines and (not made or (not made.get("purged_at") and made["row_count"] != lines)):
+                await run_archive(label)
         if cfg["auto_purge"]:
             async for a in db.log_archives.find({"status": "archived", "purged_at": None}):
-                if is_purgeable(a["quarter"], cfg["keep_quarters_live"]) and len(await quarter_live_rows(a["quarter"])) == a["row_count"]:
-                    s, e = quarter_bounds(a["quarter"])
-                    res = await db.audit_logs.delete_many({"timestamp": {"$gte": s, "$lt": e}})
-                    await db.log_archives.update_one({"_id": a["_id"]}, {"$set": {"purged_at": datetime.now(timezone.utc).isoformat(), "purged_rows": res.deleted_count, "purged_by": "scheduler"}})
+                if is_purgeable(a["quarter"], cfg["keep_quarters_live"]) and await quarter_count(a["quarter"]) == a["row_count"]:
+                    await clear_quarter(a, "automatic")
+
+    router.run_due = run_due
 
     @router.post("/audit-logs/archives/run-due")
     async def run_due_now(request: Request):
@@ -209,13 +236,4 @@ def create_router(db, get_current_user, require_role, create_audit_log, put_obje
         await run_due()
         return {"ok": True, "checked_quarter": previous_quarter()}
 
-    async def scheduler():
-        while True:
-            try:
-                await run_due()
-            except Exception as e:  # noqa: BLE001
-                log.error("log archive scheduler: %s", e)
-            await asyncio.sleep(24 * 3600)
-
-    router.start_scheduler = lambda: asyncio.get_event_loop().create_task(scheduler())
     return router

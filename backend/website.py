@@ -58,6 +58,7 @@ except ImportError:  # pragma: no cover
 import notify
 from brands import shown_on_website
 from customer_portal import TicketIn, company_info, offer_interest_for, project_dashboard, raise_ticket_for
+from guard import client_ip
 
 IST = timezone(timedelta(hours=5, minutes=30))
 CLIENT_COOKIE = "sp_client"
@@ -146,14 +147,6 @@ def _oid(v: str, what: str = "record") -> ObjectId:
 def temp_password() -> str:
     """Easy to read out and type on a phone: 4 letters + 4 digits, no look-alike characters."""
     return "".join(secrets.choice("abcdefghjkmnpqrstuvwxyz") for _ in range(4)) + "".join(secrets.choice("23456789") for _ in range(4))
-
-
-def _client_ip(request: Request) -> str:
-    """The visitor's address as our nginx saw it — the LAST X-Forwarded-For entry (nginx appends the real one;
-    anything before it was sent by the visitor and can be made up)."""
-    fwd = request.headers.get("x-forwarded-for", "")
-    last = fwd.split(",")[-1].strip() if fwd else ""
-    return last or (request.client.host if request.client else "")
 
 
 def clean_calc(calc: Optional[Dict[str, Any]]) -> Dict[str, Any]:
@@ -249,11 +242,11 @@ def coordinates(text: Any) -> Optional[Tuple[float, float]]:
         re.search(r"(?:[?&](?:q|query|destination|ll)=)(-?\d{1,3}(?:\.\d+)?)(?:,|%2C)\s*(-?\d{1,3}(?:\.\d+)?)", s, re.I) or \
         re.fullmatch(r"\s*\(?\s*(-?\d{1,3}(?:\.\d+)?)\s*°?\s*N?\s*[,;\s]\s*(-?\d{1,3}(?:\.\d+)?)\s*°?\s*E?\s*\)?\s*", s, re.I)
     if not m:
-        raise ValueError("Coordinates should be two numbers like 11.2712, 77.5845 — latitude first, then longitude.")
+        raise ValueError("Coordinates should be two numbers like 11.2712, 77.5845. Latitude first, then longitude.")
     lat, lng = float(m.group(1)), float(m.group(2))
     if not (6 <= lat <= 37 and 68 <= lng <= 98):
         if 6 <= lng <= 37 and 68 <= lat <= 98:
-            raise ValueError("Those numbers look swapped — put latitude first (for example 11.2712, 77.5845).")
+            raise ValueError("Those numbers look swapped. Put latitude first (for example 11.2712, 77.5845).")
         raise ValueError("Those coordinates aren't in India. Copy them again from Google Maps (for example 11.2712, 77.5845).")
     return round(lat, 6), round(lng, 6)
 
@@ -319,7 +312,7 @@ def lead_summary(lead: Dict[str, Any]) -> str:
     if extra:
         bits.append(", ".join(extra))
     place = lead.get("area") or lead.get("pincode")
-    return " — ".join(bits) + (f" · {place}" if place else "")
+    return ": ".join(bits) + (f", {place}" if place else "")
 
 
 # ───────────────────────── request bodies ─────────────────────────
@@ -627,7 +620,7 @@ def create_router(db, get_current_user, require_role, create_audit_log, jwt_secr
         return out
 
     async def _price_table() -> Dict[str, Any]:
-        """₹ per kW for the calculator's 'about ₹…' line — only Price list → Package slabs (the rates quoted to customers);
+        """₹ per kW for the calculator's 'about ₹…' line — only Price list → Packages (the rates quoted to customers);
         the calculator's internal per-kW benchmark is never published."""
         slabs: Dict[str, List[Dict[str, Any]]] = {}
         async for d in db.pricing_slabs.find({"active": {"$ne": False}, "unit": "kw"}):
@@ -638,11 +631,11 @@ def create_router(db, get_current_user, require_role, create_audit_log, jwt_secr
         return {"per_kw": {}, "slabs": slabs}
 
     async def _rate_limit(request: Request, bucket: str):
-        ip = _client_ip(request)
+        ip = client_ip(request)
         since = _now() - timedelta(minutes=LEAD_WINDOW_MIN)
         n = await db.website_lead_hits.count_documents({"ip": ip, "bucket": bucket, "at": {"$gte": since}})
         if n >= LEAD_HITS:
-            raise HTTPException(status_code=429, detail="We've got your details already — we'll call you soon. For anything urgent, call or WhatsApp us.")
+            raise HTTPException(status_code=429, detail="We've got your details already. We'll call you soon. For anything urgent, call or WhatsApp us.")
         await db.website_lead_hits.insert_one({"ip": ip, "bucket": bucket, "at": _now()})
         return ip
 
@@ -926,7 +919,7 @@ def create_router(db, get_current_user, require_role, create_audit_log, jwt_secr
         doc = {**fields, "number": await _next_number(), "status": "new", "needs_attention": True, "submissions": 1, "ip": ip,
                "created_at": now, "updated_at": now, "last_submitted_at": now,
                "activity": [{"at": now, "by": "Website", "type": "submitted",
-                             "text": f"Order request — {len(lines)} item(s), {inr(total)}" + (f" — pick up at {store['name']}" if store else "")}]}
+                             "text": f"Order request: {len(lines)} item(s), {inr(total)}" + (f". Pick up at {store['name']}" if store else "")}]}
         res = await db.website_leads.insert_one(doc)
         doc["_id"] = res.inserted_id
         await _tell_staff(doc)
@@ -984,7 +977,7 @@ def create_router(db, get_current_user, require_role, create_audit_log, jwt_secr
     @router.post("/client/auth/login")
     async def client_login(body: ClientLogin, request: Request, response: Response):
         phone = mobile(body.phone) or _digits(body.phone)[-10:]
-        ip = _client_ip(request)
+        ip = client_ip(request)
         since = _now() - timedelta(minutes=LOGIN_WINDOW_MIN)
         # one person guessing (this number from this address) is stopped quickly; a stranger can't lock a customer out,
         # because the per-number limit is much looser; one address can't try many numbers either
@@ -1259,7 +1252,7 @@ def create_router(db, get_current_user, require_role, create_audit_log, jwt_secr
             raise HTTPException(status_code=400, detail="Enter the customer's name.")
         quote = _clean(body.quote, 4000)
         if len(quote) > QUOTE_MAX:
-            raise HTTPException(status_code=400, detail=f"Keep the quote to {QUOTE_MAX} characters or fewer — it's {len(quote)} now.")
+            raise HTTPException(status_code=400, detail=f"Keep the quote to {QUOTE_MAX} characters or fewer. It's {len(quote)} now.")
         yt_text, path = (body.youtube_url or "").strip(), (body.video_path or "").strip()
         if not yt_text and not path:
             raise HTTPException(status_code=400, detail="Add a YouTube link or upload a video.")
@@ -1289,7 +1282,7 @@ def create_router(db, get_current_user, require_role, create_audit_log, jwt_secr
         try:
             order = int(float(body.order or 0))
         except (TypeError, ValueError, OverflowError):
-            raise HTTPException(status_code=400, detail="Order should be a whole number — smaller numbers show first.")
+            raise HTTPException(status_code=400, detail="Order should be a whole number. Smaller numbers show first.")
         doc["order"] = max(0, min(order, 9999))
         return doc
 
@@ -1468,7 +1461,7 @@ def create_router(db, get_current_user, require_role, create_audit_log, jwt_secr
             raise HTTPException(status_code=404, detail="That location doesn't exist. Add it in Settings → Locations first.")
         address = _clean(body.address, 300)
         if body.enabled and len(address) < 5:
-            raise HTTPException(status_code=400, detail="Add the store's address — customers see it when they choose to pick up there.")
+            raise HTTPException(status_code=400, detail="Add the store's address. Customers see it when they choose to pick up there.")
         phone = store_phone(body.phone)
         if phone is None:
             raise HTTPException(status_code=400, detail="Enter the store's phone as a 10-digit mobile number, or a landline with its "
@@ -1664,7 +1657,7 @@ def create_router(db, get_current_user, require_role, create_audit_log, jwt_secr
         user = await get_current_user(request)
         phone = mobile(body.phone)
         if not phone:
-            raise HTTPException(status_code=400, detail="Enter the customer's 10-digit mobile number — they sign in with it.")
+            raise HTTPException(status_code=400, detail="Enter the customer's 10-digit mobile number. They sign in with it.")
         name = _clean(body.name, 80)
         if len(name) < 2:
             raise HTTPException(status_code=400, detail="Enter the customer's name")
@@ -1699,7 +1692,7 @@ def create_router(db, get_current_user, require_role, create_audit_log, jwt_secr
             ids = await _valid_projects([i for i in body.project_ids if i not in (acc.get("project_ids") or [])], user)
             upd["project_ids"] = [i for i in body.project_ids if i in (acc.get("project_ids") or [])] + ids
             if not upd["project_ids"]:
-                raise HTTPException(status_code=400, detail="Keep at least one project — or turn the login off instead")
+                raise HTTPException(status_code=400, detail="Keep at least one project, or turn the login off instead")
         if body.active is not None:
             if user["role"] == "staff" and (acc.get("created_by") != user["id"] or (body.active and acc.get("turned_off_by_role") in ("admin", "manager"))):
                 raise HTTPException(status_code=403, detail="Ask a manager to turn this login on or off")
@@ -1756,7 +1749,7 @@ def create_router(db, get_current_user, require_role, create_audit_log, jwt_secr
         p = await _project_for_staff(project_id, user)
         phone = mobile((p.get("customer") or {}).get("phone"))
         if not phone:
-            raise HTTPException(status_code=400, detail="Add the customer's 10-digit mobile number to the project first — it's their login.")
+            raise HTTPException(status_code=400, detail="Add the customer's 10-digit mobile number to the project first. It's their login.")
         acc = await db.client_accounts.find_one({"phone": phone})
         if acc:
             if project_id not in (acc.get("project_ids") or []):

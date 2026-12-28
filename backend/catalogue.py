@@ -18,13 +18,14 @@ All routes are auth-guarded and admin-only for writes.
 """
 from __future__ import annotations
 from datetime import datetime, timezone, date
-from typing import Optional, List, Dict, Any, Literal
+from typing import Dict, Optional
 from fastapi import APIRouter, HTTPException, Request, UploadFile, File
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ValidationError
 from bson import ObjectId
+
+from dates import today_ist
 import io
 import csv
-import uuid
 
 router = APIRouter(prefix="/catalogue", tags=["catalogue"])
 
@@ -115,6 +116,7 @@ def _pricing_config_defaults() -> dict:
         "rounding_step": 1,                 # 1 | 10 | 100
         "rounding_mode": "nearest",         # nearest | up | down
         "string_low_temp_default_c": -10.0,  # Change 5 — admin-configurable per DISCOM/pincode
+        "credit_days": 30,                   # a customer's bill is due this many days after its date, unless another day was agreed
         "credit_interest_monthly_pct": 1.5,  # Iter 54 — implied carrying cost of overdue customer credit (reporting only)
     }
 
@@ -127,10 +129,36 @@ async def list_products(cat: str, request: Request, active_only: bool = False):
     await _current_user(request)
     if cat not in COLLECTIONS or cat == "history":
         raise HTTPException(400, "Unknown category")
-    coll_name = COLLECTIONS[cat]
-    q = {"active": True} if active_only else {}
-    docs = await _db[coll_name].find(q).sort("make", 1).to_list(2000)
+    # a removed one is kept for old quotations, but it is off the list (it stayed there, marked "inactive")
+    q = {"deleted_at": {"$exists": False}, **({"active": True} if active_only else {})}
+    docs = await _db[COLLECTIONS[cat]].find(q).sort("name", 1).to_list(2000)
     return [_clean_doc(d) for d in docs]
+
+
+SERVICE_UNITS = {"per_kw", "per_unit", "per_km", "flat"}
+SERVICE_SCOPES = {"any", "on-grid", "off-grid", "hybrid", "solar-pump"}
+
+
+def _checked(cat: str, payload: dict) -> dict:
+    """The whole record, valid, or a 400 that says what is wrong. (A change was saved as it came: a rate could become a word.)"""
+    try:
+        doc = MODEL_MAP[cat](**{k: v for k, v in payload.items() if k in MODEL_MAP[cat].model_fields}).model_dump()
+    except ValidationError as e:
+        raise HTTPException(400, f"{str(e.errors()[0]['loc'][0]).replace('_', ' ')}: that isn't filled in properly")
+    if not str(doc.get("name") or "").strip():
+        raise HTTPException(400, "Enter a name")
+    doc["name"] = doc["name"].strip()
+    if cat == "service":
+        margin, gst = doc.get("margin_pct"), doc.get("gst_pct")
+        if doc["rate"] < 0:
+            raise HTTPException(400, "The rate can't be below 0")
+        if margin is not None and not -100 < margin <= 300:
+            raise HTTPException(400, "The margin must be a % up to 300")
+        if gst is not None and not 0 <= gst <= 40:
+            raise HTTPException(400, "GST must be a % from 0 to 40")
+        if doc["unit"] not in SERVICE_UNITS or doc["system_type_scope"] not in SERVICE_SCOPES:
+            raise HTTPException(400, "Choose what the rate is for")
+    return doc
 
 
 MODEL_MAP: Dict[str, type[BaseModel]] = {
@@ -159,11 +187,10 @@ async def create_product(cat: str, payload: dict, request: Request):
     await _require_admin(request)
     if cat not in MODEL_MAP:
         raise HTTPException(400, "Unknown category")
-    model = MODEL_MAP[cat](**payload)          # validate
-    doc = model.model_dump()
+    doc = _checked(cat, payload)
     doc["created_at"] = datetime.now(timezone.utc).isoformat()
-    if not doc.get("effective_from"):
-        doc["effective_from"] = date.today().isoformat()
+    if cat == "service" and not doc.get("effective_from"):
+        doc["effective_from"] = today_ist().isoformat()
 
     # Fuel: auto-derive effective_kwh_per_unit + units_per_kwh
     if cat == "fuel":
@@ -192,7 +219,8 @@ async def update_product(cat: str, pid: str, payload: dict, request: Request):
     if not before:
         raise HTTPException(404, "Not found")
     # partial update — validate only supplied fields
-    update = {k: v for k, v in payload.items() if k in MODEL_MAP[cat].model_fields}
+    whole = _checked(cat, {**before, **payload})
+    update = {k: whole[k] for k in payload if k in whole}
     update["updated_at"] = datetime.now(timezone.utc).isoformat()
 
     if cat == "fuel":
@@ -310,6 +338,16 @@ async def update_config(payload: dict, request: Request):
             raise HTTPException(400, "rounding_step must be 1, 10 or 100")
     if "rounding_mode" in payload and payload["rounding_mode"] not in ("nearest", "up", "down"):
         raise HTTPException(400, "rounding_mode must be nearest, up or down")
+    for k, label, lo, hi in (("credit_days", "Days customers get to pay", 0, 365), ("credit_interest_monthly_pct", "Overdue interest", 0, 20), ("string_low_temp_default_c", "Coldest temperature", -40, 40)):
+        if payload.get(k) is not None:
+            try:
+                payload[k] = float(payload[k])
+            except (TypeError, ValueError):
+                raise HTTPException(400, f"{label}: enter a number")
+            if not lo <= payload[k] <= hi:
+                raise HTTPException(400, f"{label}: enter a number from {lo} to {hi}")
+    if payload.get("credit_days") is not None:
+        payload["credit_days"] = int(payload["credit_days"])
     await _db.pricing_config.update_one({"key": "defaults"}, {"$set": payload, "$unset": {k: "" for k in RETIRED_CONFIG_KEYS}}, upsert=True)
     doc = await _db.pricing_config.find_one({"key": "defaults"}) or {}
     return {**_pricing_config_defaults(), **{k: v for k, v in doc.items() if k not in ("_id", "key", *RETIRED_CONFIG_KEYS)}}

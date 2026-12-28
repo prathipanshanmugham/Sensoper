@@ -19,6 +19,13 @@ import csv
 import io
 import math
 
+import stock
+from business_numbers import sell_price
+from dates import ist_day, to_day, today_ist
+from guard import not_twice, oid
+
+ORDER_STATUSES = ("placed", "shipped", "delivered", "returned", "cancelled", "refunded")
+
 
 # ═══════════ Models ═══════════
 
@@ -148,80 +155,69 @@ def _check_order_lines(lines) -> None:
             raise HTTPException(status_code=400, detail="Each item needs a quantity above 0 and a price that isn't negative")
 
 
-async def _decrement_stock(db, lines, order_id, override):
+async def _decrement_stock(db, lines, order_id, override, user=None):
     """All-or-nothing: every line is checked (one item on two lines counts once, in total) before any stock moves,
-    so a refused order never leaves earlier lines' stock taken."""
-    movements = []
-    now = _now()
-    need: Dict[str, float] = {}
-    for line in lines:
-        if line.get("inventory_item_id"):
-            need[str(line["inventory_item_id"])] = need.get(str(line["inventory_item_id"]), 0.0) + float(line.get("quantity") or 0)
-    items: Dict[str, Dict[str, Any]] = {}
-    for item_id, needed in need.items():
-        item = await db.inventory_items.find_one({"_id": ObjectId(item_id)}) if ObjectId.is_valid(item_id) else None
-        if not item:
-            raise HTTPException(status_code=400, detail=f"Inventory item {item_id} not found")
-        available = item.get("quantity", 0)
-        if available < needed and not override:
-            raise HTTPException(status_code=400, detail=f"Insufficient stock for {item.get('name')}: available {available}, needed {needed:g}")
-        items[item_id] = item
-    done = []
-    for item_id, needed in need.items():
-        filt: Dict[str, Any] = {"_id": ObjectId(item_id)} if override else {"_id": ObjectId(item_id), "quantity": {"$gte": needed}}
-        r = await db.inventory_items.update_one(filt, {"$inc": {"quantity": -needed}})
-        if r.matched_count == 0:
-            for did, dq in done:
-                await db.inventory_items.update_one({"_id": ObjectId(did)}, {"$inc": {"quantity": dq}})
-            raise HTTPException(status_code=400, detail=f"Insufficient stock for {items[item_id].get('name')} — it was just used elsewhere. Check the stock and try again.")
-        done.append((item_id, needed))
-    for line in lines:
-        item_id = line.get("inventory_item_id")
-        if not item_id:
-            continue
-        item = items[str(item_id)]
-        needed = float(line.get("quantity") or 0)
-        movements.append({
-            "inventory_item_id": item_id, "movement_type": "ecommerce_sale_out", "quantity": -needed,
-            "reference_type": "ecommerce_order", "reference_id": order_id,
-            "note": f"Ecommerce order line: {item.get('name')}", "created_at": now,
-        })
-    if movements:
-        await db.inventory_movements.insert_many(movements)
+    so a refused order never leaves earlier lines' stock taken. Each line keeps the item's cost and GST of the day."""
+    need, items = await stock.needed(db, lines, bool(override))
+    await stock.take(db, need, bool(override), items)
+    for ln in lines:
+        it = items.get(str(ln.get("inventory_item_id"))) or {}
+        ln["cost_price"], ln["gst_percentage"], ln["name"] = it.get("unit_price") or 0, it.get("gst_percentage"), it.get("name")
+    await stock.log(db, [{"item": ln.get("inventory_item_id"), "qty": -float(ln.get("quantity") or 0), "kind": "ecommerce_sale_out", "ref_type": "ecommerce_order", "ref_id": order_id,
+                          "note": f"Online order: {ln.get('name')}"} for ln in lines], user)
 
 
-async def _restore_stock(db, lines, order_id):
-    movements = []
-    now = _now()
-    for line in lines:
-        item_id = line.get("inventory_item_id")
-        if not item_id:
-            continue
-        qty = float(line.get("quantity") or 0)
-        await db.inventory_items.update_one({"_id": ObjectId(item_id)}, {"$inc": {"quantity": qty}})
-        movements.append({
-            "inventory_item_id": item_id, "movement_type": "ecommerce_return_in", "quantity": qty,
-            "reference_type": "ecommerce_order_return", "reference_id": order_id,
-            "note": "Ecommerce order returned/cancelled", "created_at": now,
-        })
-    if movements:
-        await db.inventory_movements.insert_many(movements)
+async def _restore_stock(db, lines, order_id, user=None):
+    back: Dict[str, float] = {}
+    for ln in lines:
+        if ln.get("inventory_item_id"):
+            back[str(ln["inventory_item_id"])] = back.get(str(ln["inventory_item_id"]), 0.0) + float(ln.get("quantity") or 0)
+    await stock.put(db, back)
+    await stock.log(db, [{"item": k, "qty": q, "kind": "ecommerce_return_in", "ref_type": "ecommerce_order", "ref_id": order_id, "note": "Online order returned or cancelled"} for k, q in back.items()], user)
 
 
 # Common Amazon / Flipkart order-report column name variants we try to map.
 COLUMN_ALIASES = {
     "platform_order_id": ["order id", "order-id", "amazon-order-id", "order_id", "orderid"],
-    "order_date": ["order date", "purchase-date", "order_date", "date"],
+    "order_date": ["order date", "purchase-date", "order_date", "ordered on", "date"],
     "sku": ["sku", "seller-sku", "sku code"],
     "quantity": ["quantity", "qty", "quantity-purchased", "units"],
-    "sold_price": ["item price", "unit price", "item-price", "selling price", "price"],
+    "sold_price": ["unit price", "unit-price", "selling price", "selling price per item", "price"],
+    "line_total": ["item-price", "item price", "total price", "invoice amount"],       # for the whole quantity on the row
+    "status": ["order-status", "order status", "item-status", "status", "order state"],
     "shipping_cost": ["shipping price", "shipping-price", "shipping cost"],
     "customer": ["buyer name", "customer name", "ship-to-name"],
 }
 
 
+def _number(v: Any) -> Optional[float]:
+    """1,250.00 or ₹1,250 as a number; None when the cell is empty or isn't one."""
+    t = re.sub(r"[₹,\s]|rs\.?|inr", "", str(v if v is not None else "").lower())
+    try:
+        n = float(t)
+    except ValueError:
+        return None
+    return n if math.isfinite(n) else None
+
+
+def _order_day(v: Any) -> str:
+    """The day in the reports of the usual marketplaces: 2026-12-05T10:11:12+00:00, 05-12-2026, 05/12/2026, 5 Dec 2026, Dec 5, 2026."""
+    t = str(v or "").strip()
+    if not t:
+        return ""
+    if to_day(t) and re.match(r"^\d{4}-\d{2}-\d{2}", t):
+        return ist_day(t)
+    for part in (t, t.split("T")[0], " ".join(t.split()[:3]), t.split()[0]):
+        for f in ("%d-%m-%Y", "%d/%m/%Y", "%d-%m-%y", "%d/%m/%y", "%d %b %Y", "%d %B %Y", "%b %d, %Y", "%B %d, %Y", "%d-%b-%Y", "%d-%b-%y", "%Y/%m/%d"):
+            try:
+                return datetime.strptime(part, f).date().isoformat()
+            except ValueError:
+                pass
+    return ""
+
+
 def _map_csv_row(row: Dict[str, str]) -> Dict[str, Any]:
-    lower = {k.strip().lower(): v for k, v in row.items()}
+    lower = {str(k or "").strip().lower(): v for k, v in row.items()}
     out = {}
     for field, aliases in COLUMN_ALIASES.items():
         for a in aliases:
@@ -252,7 +248,7 @@ class ProductCreate(BaseModel):
 
 
 _STATUS_RANK = {"live": 5, "paused": 4, "out_of_stock": 3, "draft": 2, "delisted": 1}
-COMMISSION_REQUIRED_MSG = "A commission % must be set on this listing before it can go live — platform's rate is a reference only."
+COMMISSION_REQUIRED_MSG = "A commission % must be set on this listing before it can go live. Platform's rate is a reference only."
 
 
 async def migrate_ecommerce_v2(db) -> Dict[str, Any]:
@@ -298,6 +294,12 @@ async def migrate_ecommerce_v2(db) -> Dict[str, Any]:
 def create_router(db, get_current_user, require_role, create_audit_log):
     router = APIRouter()
 
+    def _keep(cell: Dict[str, Any], item: Dict[str, Any], platform_fee: Optional[float]) -> Optional[float]:
+        """What is left of one sale: the price (GST is in it) less GST, the platform's fee and the item's cost. None without a cost."""
+        price, cost, gst = float(cell.get("listed_price") or 0), float(item.get("unit_price") or 0), item.get("gst_percentage")
+        fee = cell.get("platform_commission_pct") if cell.get("platform_commission_pct") is not None else platform_fee
+        return round(price / (1 + float(gst) / 100) - price * float(fee or 0) / 100 - cost, 2) if price and cost and gst is not None else None
+
     # ── Products view (Iter 49) — one row per inventory item, platform listings inline ──
     def _listing_cell(l: Dict[str, Any]) -> Dict[str, Any]:
         return {
@@ -319,6 +321,7 @@ def create_router(db, get_current_user, require_role, create_audit_log):
             by_item.setdefault(l.get("inventory_item_id"), {})[l.get("platform_id")] = _listing_cell(l)
         if not by_item:
             return {"platforms": platforms, "rows": []}
+        fees = {p["id"]: p.get("commission_pct") for p in platforms}
         oids = [ObjectId(i) for i in by_item if ObjectId.is_valid(i)]
         items = {str(i["_id"]): i for i in await db.inventory_items.find({"_id": {"$in": oids}}).to_list(20000)}
         rows = []
@@ -335,8 +338,9 @@ def create_router(db, get_current_user, require_role, create_audit_log):
             rows.append({
                 "inventory_item_id": item_id, "item_name": item.get("name"), "sku_code": item.get("sku_code"),
                 "category": item.get("category"), "stock_available": item.get("quantity", 0),
-                "cost_price": item.get("cost_price") or item.get("purchase_price"),
-                "listings": cells,
+                # the stock item's own cost (two fields that no item has were read here, so the cost was always blank)
+                "cost_price": item.get("unit_price") or None, "gst_percentage": item.get("gst_percentage"), "sell_price": sell_price(item),
+                "listings": {k: {**c, "keep": _keep(c, item, fees.get(k))} for k, c in cells.items()},
             })
         rows.sort(key=lambda r: (r["item_name"] or "").lower())
         return {"platforms": platforms, "rows": rows}
@@ -414,10 +418,21 @@ def create_router(db, get_current_user, require_role, create_audit_log):
         docs = await db.ecommerce_platforms.find({"active": {"$ne": False}}).sort("name", 1).to_list(200)
         return [_clean(d) for d in docs]
 
+    async def _check_platform(doc: Dict[str, Any], own_id: Optional[str] = None) -> None:
+        name = str(doc.get("name") or "").strip()
+        if not name:
+            raise HTTPException(status_code=400, detail="Enter the platform's name")
+        if not 0 <= float(doc.get("commission_pct") or 0) <= 100:
+            raise HTTPException(status_code=400, detail="The fee must be a % from 0 to 100")
+        same = await db.ecommerce_platforms.find_one({"name": {"$regex": f"^{re.escape(name)}$", "$options": "i"}, "active": {"$ne": False}, **({"_id": {"$ne": ObjectId(own_id)}} if own_id else {})}, {"_id": 1})
+        if same and doc.get("active") is not False:
+            raise HTTPException(status_code=400, detail=f"{name} is on the list already")
+
     @router.post("/ecommerce/platforms")
     async def create_platform(payload: PlatformCreate, request: Request):
         user = await require_role("admin", "manager")(request)
         doc = payload.dict()
+        await _check_platform(doc)
         doc["active"] = True
         doc["onboarded_date"] = doc.get("onboarded_date") or _now()[:10]
         doc["created_at"] = _now()
@@ -428,27 +443,22 @@ def create_router(db, get_current_user, require_role, create_audit_log):
     @router.put("/ecommerce/platforms/{platform_id}")
     async def update_platform(platform_id: str, payload: PlatformUpdate, request: Request):
         user = await require_role("admin", "manager")(request)
-        try:
-            oid = ObjectId(platform_id)
-        except Exception:
-            raise HTTPException(status_code=400, detail="Invalid platform id")
-        existing = await db.ecommerce_platforms.find_one({"_id": oid})
+        key = oid(platform_id, "Platform")
+        existing = await db.ecommerce_platforms.find_one({"_id": key})
         if not existing:
             raise HTTPException(status_code=404, detail="Platform not found")
         update = {k: v for k, v in payload.dict(exclude_unset=True).items() if v is not None}
+        await _check_platform({**existing, **update}, platform_id)
         update["updated_at"] = _now()
-        await db.ecommerce_platforms.update_one({"_id": oid}, {"$set": update})
+        await db.ecommerce_platforms.update_one({"_id": key}, {"$set": update})
         await create_audit_log(user["id"], user["name"], "update", "ecommerce_platform", platform_id, _clean(existing), update)
-        return _clean(await db.ecommerce_platforms.find_one({"_id": oid}))
+        return _clean(await db.ecommerce_platforms.find_one({"_id": key}))
 
     @router.delete("/ecommerce/platforms/{platform_id}")
     async def delete_platform(platform_id: str, request: Request):
         user = await require_role("admin")(request)
-        try:
-            oid = ObjectId(platform_id)
-        except Exception:
-            raise HTTPException(status_code=400, detail="Invalid platform id")
-        await db.ecommerce_platforms.update_one({"_id": oid}, {"$set": {"active": False}})
+        key = oid(platform_id, "Platform")
+        await db.ecommerce_platforms.update_one({"_id": key}, {"$set": {"active": False}})
         await create_audit_log(user["id"], user["name"], "delete", "ecommerce_platform", platform_id)
         return {"message": "Platform archived"}
 
@@ -477,7 +487,7 @@ def create_router(db, get_current_user, require_role, create_audit_log):
     @router.post("/ecommerce/listings")
     async def create_listing(payload: ListingCreate, request: Request):
         user = await require_role("admin", "manager")(request)
-        item = await db.inventory_items.find_one({"_id": ObjectId(payload.inventory_item_id)})
+        item = await db.inventory_items.find_one({"_id": oid(payload.inventory_item_id, "Item")})
         if not item:
             raise HTTPException(status_code=400, detail="Inventory item not found")
         # Iter 47 — every listing must carry its OWN commission rate before it can go live.
@@ -485,7 +495,7 @@ def create_router(db, get_current_user, require_role, create_audit_log):
         if payload.status == "live" and payload.platform_commission_pct is None:
             raise HTTPException(
                 status_code=400,
-                detail="A commission % must be set on this listing before it can go live — platform's rate is a reference only.",
+                detail="A commission % must be set on this listing before it can go live. Platform's rate is a reference only.",
             )
         doc = payload.dict()
         now = _now()
@@ -504,11 +514,8 @@ def create_router(db, get_current_user, require_role, create_audit_log):
     @router.put("/ecommerce/listings/{listing_id}")
     async def update_listing(listing_id: str, payload: ListingUpdate, request: Request):
         user = await require_role("admin", "manager")(request)
-        try:
-            oid = ObjectId(listing_id)
-        except Exception:
-            raise HTTPException(status_code=400, detail="Invalid listing id")
-        existing = await db.ecommerce_listings.find_one({"_id": oid})
+        key = oid(listing_id, "Listing")
+        existing = await db.ecommerce_listings.find_one({"_id": key})
         if not existing:
             raise HTTPException(status_code=404, detail="Listing not found")
         update = {k: v for k, v in payload.dict(exclude_unset=True).items() if v is not None}
@@ -518,12 +525,12 @@ def create_router(db, get_current_user, require_role, create_audit_log):
         if target_status == "live" and effective_commission is None:
             raise HTTPException(
                 status_code=400,
-                detail="A commission % must be set on this listing before it can go live — platform's rate is a reference only.",
+                detail="A commission % must be set on this listing before it can go live. Platform's rate is a reference only.",
             )
         update["updated_at"] = _now()
-        await db.ecommerce_listings.update_one({"_id": oid}, {"$set": update})
+        await db.ecommerce_listings.update_one({"_id": key}, {"$set": update})
         await create_audit_log(user["id"], user["name"], "update", "ecommerce_listing", listing_id, _clean(existing), update)
-        return _clean(await db.ecommerce_listings.find_one({"_id": oid}))
+        return _clean(await db.ecommerce_listings.find_one({"_id": key}))
 
     @router.post("/ecommerce/listings/bulk-status")
     async def bulk_update_status(payload: BulkStatusUpdate, request: Request):
@@ -548,7 +555,7 @@ def create_router(db, get_current_user, require_role, create_audit_log):
     @router.delete("/ecommerce/listings/{listing_id}")
     async def delete_listing(listing_id: str, request: Request):
         user = await require_role("admin", "manager")(request)
-        await db.ecommerce_listings.update_one({"_id": ObjectId(listing_id)}, {"$set": {"status": "delisted", "updated_at": _now()}})
+        await db.ecommerce_listings.update_one({"_id": oid(listing_id, "Listing")}, {"$set": {"status": "delisted", "updated_at": _now()}})
         await create_audit_log(user["id"], user["name"], "delete", "ecommerce_listing", listing_id)
         return {"message": "Listing delisted"}
 
@@ -581,53 +588,55 @@ def create_router(db, get_current_user, require_role, create_audit_log):
     @router.post("/ecommerce/orders")
     async def create_order(payload: OrderCreate, request: Request):
         user = await require_role("admin", "manager")(request)
-        platform = await db.ecommerce_platforms.find_one({"_id": ObjectId(payload.platform_id)})
+        platform = await db.ecommerce_platforms.find_one({"_id": oid(payload.platform_id, "Platform")})
         if not platform:
             raise HTTPException(status_code=400, detail="Platform not found")
-        existing = await db.ecommerce_orders.find_one({"platform_id": payload.platform_id, "platform_order_id": payload.platform_order_id})
-        if existing:
-            raise HTTPException(status_code=400, detail="This platform order id has already been recorded")
-
         _check_order_lines([l.dict() for l in payload.lines])
         if not math.isfinite(payload.shipping_cost or 0) or (payload.shipping_cost or 0) < 0:
             raise HTTPException(status_code=400, detail="Shipping cost can't be negative")
         lines = []
         for l in payload.lines:
-            listing = await db.ecommerce_listings.find_one({"_id": ObjectId(l.listing_id)}) if l.listing_id and ObjectId.is_valid(l.listing_id) else None
+            # the listing's own fee counts even when the form didn't name the listing (the platform's usual fee was used then)
+            q_listing = {"_id": ObjectId(l.listing_id)} if l.listing_id and ObjectId.is_valid(l.listing_id) else {"platform_id": payload.platform_id, "inventory_item_id": l.inventory_item_id, "superseded_by": {"$exists": False}}
+            listing = await db.ecommerce_listings.find_one(q_listing)
             pct = await _effective_commission_pct(platform, listing)
             line = _price_line(l.dict(), pct)
             lines.append(line)
 
-        order_id = ObjectId()
-        await _decrement_stock(db, lines, str(order_id), payload.override_negative_stock)
-
-        order_total = round(sum(l["quantity"] * l["sold_price"] for l in lines), 2)
-        commission_total = round(sum(l["commission_amount"] for l in lines), 2)
-        net_payout = round(order_total - commission_total - (payload.shipping_cost or 0), 2)
-
-        doc = {
-            "_id": order_id,
-            "platform_id": payload.platform_id, "platform_order_id": payload.platform_order_id,
-            "order_date": payload.order_date, "customer_name_masked": payload.customer_name_masked or "",
-            "lines": lines, "order_total": order_total, "commission_total": commission_total,
-            "shipping_cost": payload.shipping_cost or 0, "net_payout": net_payout,
-            "payment_status": payload.payment_status or "pending", "settlement_date": None, "settlement_reference": None,
-            "order_status": payload.order_status or "placed", "return_reason": None,
-            "created_at": _now(),
-        }
-        await db.ecommerce_orders.insert_one(doc)
-        await create_audit_log(user["id"], user["name"], "create", "ecommerce_order", str(order_id), None,
-                                {"platform_order_id": doc["platform_order_id"], "order_total": order_total})
+        doc = await _save_order(user, payload.platform_id, payload.platform_order_id, payload.order_date, payload.customer_name_masked, lines, payload.shipping_cost, payload.payment_status, payload.order_status,
+                                payload.override_negative_stock)
+        await create_audit_log(user["id"], user["name"], "create", "ecommerce_order", str(doc["_id"]), None,
+                                {"platform_order_id": doc["platform_order_id"], "order_total": doc["order_total"]})
         return _clean(doc)
+
+    async def _save_order(user, platform_id, number, day, customer, lines, shipping=0, paid=None, status=None, allow_short=False) -> Dict[str, Any]:
+        """One marketplace order: its stock goes out and it is saved, or nothing happens."""
+        number, day = str(number or "").strip(), ist_day(day)
+        if not number:
+            raise HTTPException(status_code=400, detail="Enter the platform's order number")
+        if to_day(day) is None or day > today_ist().isoformat():
+            raise HTTPException(status_code=400, detail="The order date must be a real day, not in the future")
+        if status and status not in ORDER_STATUSES:
+            raise HTTPException(status_code=400, detail="Unknown order status")
+        async with not_twice(db, f"online:{platform_id}:{number}", "This order"):
+            if await db.ecommerce_orders.find_one({"platform_id": platform_id, "platform_order_id": number}, {"_id": 1}):
+                raise HTTPException(status_code=400, detail="This platform order id has already been recorded")
+            order_id, live = ObjectId(), (status or "placed") not in ("returned", "cancelled", "refunded")
+            if live:            # one entered as already returned never took anything off the shelf
+                await _decrement_stock(db, lines, str(order_id), allow_short, user)
+            total = round(sum(float(x["quantity"]) * float(x["sold_price"]) for x in lines), 2)
+            fee = round(sum(x["commission_amount"] for x in lines), 2)
+            doc = {"_id": order_id, "platform_id": platform_id, "platform_order_id": number, "order_date": day, "customer_name_masked": customer or "", "lines": lines, "order_total": total, "commission_total": fee,
+                   "shipping_cost": shipping or 0, "net_payout": round(total - fee - (shipping or 0), 2), "payment_status": paid or "pending", "settlement_date": day if paid == "settled" else None, "settlement_reference": None,
+                   "order_status": status or "placed", "return_reason": None, "created_by_name": user.get("name"), "created_at": _now()}
+            await db.ecommerce_orders.insert_one(doc)
+        return doc
 
     @router.put("/ecommerce/orders/{order_id}")
     async def update_order(order_id: str, payload: OrderUpdate, request: Request):
         user = await require_role("admin", "manager")(request)
-        try:
-            oid = ObjectId(order_id)
-        except Exception:
-            raise HTTPException(status_code=400, detail="Invalid order id")
-        existing = await db.ecommerce_orders.find_one({"_id": oid})
+        key = oid(order_id, "Order")
+        existing = await db.ecommerce_orders.find_one({"_id": key})
         if not existing:
             raise HTTPException(status_code=404, detail="Order not found")
         update = {k: v for k, v in payload.dict(exclude_unset=True).items() if v is not None}
@@ -635,29 +644,34 @@ def create_router(db, get_current_user, require_role, create_audit_log):
         now_inactive = update.get("order_status") in ("returned", "cancelled", "refunded")
         if not was_active and "order_status" in update and not now_inactive:
             # reopening would leave the stock that came back on the shelf; returning it again would add it twice
-            raise HTTPException(status_code=400, detail=f"This order is {existing.get('order_status')} — its stock is back on the shelf. Record a new order instead of reopening it.")
-        if was_active and now_inactive:
-            await _restore_stock(db, existing.get("lines", []), order_id)
-        if update.get("payment_status") == "settled" and not update.get("settlement_date"):
-            update["settlement_date"] = _now()[:10]
+            raise HTTPException(status_code=400, detail=f"This order is {existing.get('order_status')}, its stock is back on the shelf. Record a new order instead of reopening it.")
+        if update.get("order_status") and update["order_status"] not in ORDER_STATUSES:
+            raise HTTPException(status_code=400, detail="Unknown order status")
+        if update.get("settlement_date") and (to_day(update["settlement_date"]) is None or update["settlement_date"] > today_ist().isoformat()):
+            raise HTTPException(status_code=400, detail="Enter the day the money came, not a later one")
+        if update.get("net_payout") is not None and not math.isfinite(update["net_payout"]):
+            raise HTTPException(status_code=400, detail="Enter the amount that came")
+        if update.get("payment_status") == "settled" and not update.get("settlement_date") and not existing.get("settlement_date"):
+            update["settlement_date"] = today_ist().isoformat()
         update["updated_at"] = _now()
-        await db.ecommerce_orders.update_one({"_id": oid}, {"$set": update})
+        r = await db.ecommerce_orders.update_one({"_id": key, "order_status": existing.get("order_status")}, {"$set": update})
+        if r.matched_count == 0:
+            raise HTTPException(status_code=409, detail="Someone else just changed this order. Reload it")
+        if was_active and now_inactive:         # after the status is ours, so two clicks put the goods back once
+            await _restore_stock(db, existing.get("lines", []), order_id, user)
         await create_audit_log(user["id"], user["name"], "update", "ecommerce_order", order_id, _clean(existing), update)
-        return _clean(await db.ecommerce_orders.find_one({"_id": oid}))
+        return _clean(await db.ecommerce_orders.find_one({"_id": key}))
 
     @router.delete("/ecommerce/orders/{order_id}")
     async def delete_order(order_id: str, request: Request):
         user = await require_role("admin")(request)
-        try:
-            oid = ObjectId(order_id)
-        except Exception:
-            raise HTTPException(status_code=400, detail="Invalid order id")
-        existing = await db.ecommerce_orders.find_one({"_id": oid})
+        key = oid(order_id, "Order")
+        existing = await db.ecommerce_orders.find_one({"_id": key})
         if not existing:
             raise HTTPException(status_code=404, detail="Order not found")
-        if existing.get("order_status") not in ("returned", "cancelled", "refunded"):
-            await _restore_stock(db, existing.get("lines", []), order_id)
-        await db.ecommerce_orders.delete_one({"_id": oid})
+        gone = await db.ecommerce_orders.delete_one({"_id": key})
+        if gone.deleted_count and existing.get("order_status") not in ("returned", "cancelled", "refunded"):
+            await _restore_stock(db, existing.get("lines", []), order_id, user)
         await create_audit_log(user["id"], user["name"], "delete", "ecommerce_order", order_id, _clean(existing), None)
         return {"message": "Order deleted and stock restored if it was still active"}
 
@@ -671,6 +685,8 @@ def create_router(db, get_current_user, require_role, create_audit_log):
         platforms = {str(p["_id"]): p["name"] for p in await db.ecommerce_platforms.find({}).to_list(200)}
         rows = []
         for d in docs:
+            if d.get("order_status") in ("cancelled", "returned", "refunded") and d.get("payment_status") != "settled":
+                continue          # nothing will be paid for it (it stood among the money to come)
             expected = round((d.get("order_total", 0) or 0) - (d.get("commission_total", 0) or 0) - (d.get("shipping_cost", 0) or 0), 2)
             actual = d.get("net_payout")
             mismatch = d.get("payment_status") == "settled" and actual is not None and abs(actual - expected) > 1
@@ -680,74 +696,67 @@ def create_router(db, get_current_user, require_role, create_audit_log):
                 "expected_payout": expected, "actual_payout": actual, "payment_status": d.get("payment_status"),
                 "mismatch": mismatch, "difference": round((actual or 0) - expected, 2) if actual is not None else None,
             })
-        return {"rows": rows, "mismatch_count": sum(1 for r in rows if r["mismatch"])}
+        return {"rows": rows, "mismatch_count": sum(1 for r in rows if r["mismatch"]), "to_come": round(sum(r["expected_payout"] for r in rows if r["payment_status"] != "settled"), 2)}
 
     # ── CSV import (preview-before-commit, matches the inventory import pattern) ──
     @router.post("/ecommerce/orders/import-preview")
     async def import_preview(request: Request, platform_id: str, file: UploadFile = File(...)):
+        """Reads an order report. Rows with the same order number are one order with several items; `problem` says why a row can't come in."""
         await require_role("admin", "manager")(request)
-        content = (await file.read()).decode("utf-8-sig", errors="ignore")
-        reader = csv.DictReader(io.StringIO(content))
-        items = await db.inventory_items.find({}).to_list(5000)
-        sku_map = {i.get("sku_code", "").upper(): i for i in items if i.get("sku_code")}
-        listings = await db.ecommerce_listings.find({"platform_id": platform_id}).to_list(5000)
-        listing_sku_map = {l.get("platform_sku", "").upper(): l for l in listings if l.get("platform_sku")}
-        preview = []
+        text = (await file.read()).decode("utf-8-sig", errors="ignore")
+        first = text.split("\n", 1)[0]
+        reader = csv.DictReader(io.StringIO(text), delimiter=max(",\t;", key=first.count))          # Amazon's report is tab-separated
+        items = await db.inventory_items.find({}, {"name": 1, "sku_code": 1, "quantity": 1}).to_list(None)
+        by_id, by_sku = {str(i["_id"]): i for i in items}, {str(i["sku_code"]).strip().upper(): i for i in items if i.get("sku_code")}
+        listed = {str(l["platform_sku"]).strip().upper(): l async for l in db.ecommerce_listings.find({"platform_id": platform_id}) if l.get("platform_sku")}
+        known = {o["platform_order_id"] async for o in db.ecommerce_orders.find({"platform_id": platform_id}, {"platform_order_id": 1})}
+        rows = []
         for raw in reader:
-            mapped = _map_csv_row(raw)
-            sku = (mapped.get("sku") or "").upper()
-            listing = listing_sku_map.get(sku)
-            inv_item = sku_map.get(sku) or (next((i for i in items if str(i["_id"]) == listing.get("inventory_item_id")), None) if listing else None)
-            row = {
-                "platform_order_id": mapped.get("platform_order_id", ""),
-                "order_date": mapped.get("order_date", "")[:10] if mapped.get("order_date") else "",
-                "customer_name_masked": mapped.get("customer", ""),
-                "sku": sku,
-                "inventory_item_id": str(inv_item["_id"]) if inv_item else None,
-                "item_name": inv_item.get("name") if inv_item else None,
-                "quantity": float(mapped.get("quantity") or 1),
-                "sold_price": float(str(mapped.get("sold_price") or 0).replace(",", "")),
-                "shipping_cost": float(str(mapped.get("shipping_cost") or 0).replace(",", "")),
-                "matched": bool(inv_item),
-                "raw": raw,
-            }
-            preview.append(row)
-        return {"platform_id": platform_id, "rows": preview, "matched_count": sum(1 for r in preview if r["matched"]), "total_count": len(preview)}
+            m = _map_csv_row(raw)
+            if not any(str(v or "").strip() for v in raw.values() if not isinstance(v, list)):
+                continue
+            number, sku, day = str(m.get("platform_order_id") or "").strip(), str(m.get("sku") or "").strip().upper(), _order_day(m.get("order_date"))
+            item = by_id.get(str((listed.get(sku) or {}).get("inventory_item_id"))) or by_sku.get(sku)
+            qty = _number(m.get("quantity")) if str(m.get("quantity") or "").strip() else 1.0
+            each, whole = _number(m.get("sold_price")), _number(m.get("line_total"))
+            price = each if each is not None else round(whole / qty, 2) if whole is not None and qty else None
+            dead = "cancel" in str(m.get("status") or "").lower()
+            problem = ("Already recorded" if number in known else "Cancelled on the platform" if dead or qty == 0 else "No order number" if not number else "The date can't be read" if not day else
+                       "The quantity can't be read" if not qty or qty < 0 else "No price" if price is None or price < 0 else "No item with this SKU" if not item else None)
+            rows.append({"platform_order_id": number, "order_date": day, "customer_name_masked": m.get("customer") or "", "sku": sku, "inventory_item_id": str(item["_id"]) if item else None, "item_name": item.get("name") if item else None,
+                         "quantity": qty or 0, "sold_price": price or 0, "shipping_cost": _number(m.get("shipping_cost")) or 0, "matched": problem is None, "problem": problem})
+        orders = {r["platform_order_id"] for r in rows if r["matched"]}
+        return {"platform_id": platform_id, "rows": rows, "matched_count": sum(1 for r in rows if r["matched"]), "total_count": len(rows), "order_count": len(orders)}
 
     @router.post("/ecommerce/orders/import-commit")
     async def import_commit(payload: ImportCommitRequest, request: Request):
+        """Saves the matched rows, one order per order number with all its items. An order that can't be saved is reported with its
+        reason and the others still come in."""
         user = await require_role("admin", "manager")(request)
-        platform = await db.ecommerce_platforms.find_one({"_id": ObjectId(payload.platform_id)})
+        platform = await db.ecommerce_platforms.find_one({"_id": ObjectId(payload.platform_id)}) if ObjectId.is_valid(payload.platform_id) else None
         if not platform:
             raise HTTPException(status_code=400, detail="Platform not found")
         _check_order_lines([{"quantity": r.quantity, "sold_price": r.sold_price} for r in payload.rows] or [{"quantity": 1, "sold_price": 0}])
-        created, skipped = [], []
+        orders: Dict[str, List[ImportCommitRow]] = {}
         for row in payload.rows:
-            existing = await db.ecommerce_orders.find_one({"platform_id": payload.platform_id, "platform_order_id": row.platform_order_id})
-            if existing:
-                skipped.append(row.platform_order_id)
+            orders.setdefault(row.platform_order_id.strip(), []).append(row)
+        known = {o["platform_order_id"] async for o in db.ecommerce_orders.find({"platform_id": payload.platform_id, "platform_order_id": {"$in": list(orders)}}, {"platform_order_id": 1})}
+        created, skipped, failed = [], [n for n in orders if n in known], []
+        for number, rows in orders.items():
+            if number in known:
                 continue
-            listing = await db.ecommerce_listings.find_one({"platform_id": payload.platform_id, "inventory_item_id": row.inventory_item_id})
-            pct = await _effective_commission_pct(platform, listing)
-            line = _price_line({"listing_id": str(listing["_id"]) if listing else None, "inventory_item_id": row.inventory_item_id,
-                                 "quantity": row.quantity, "sold_price": row.sold_price}, pct)
-            order_id = ObjectId()
-            await _decrement_stock(db, [line], str(order_id), False)
-            order_total = round(line["quantity"] * line["sold_price"], 2)
-            doc = {
-                "_id": order_id,
-                "platform_id": payload.platform_id, "platform_order_id": row.platform_order_id,
-                "order_date": row.order_date, "customer_name_masked": row.customer_name_masked or "",
-                "lines": [line], "order_total": order_total, "commission_total": line["commission_amount"],
-                "shipping_cost": row.shipping_cost or 0,
-                "net_payout": round(order_total - line["commission_amount"] - (row.shipping_cost or 0), 2),
-                "payment_status": "pending", "settlement_date": None, "settlement_reference": None,
-                "order_status": "placed", "return_reason": None, "created_at": _now(),
-            }
-            await db.ecommerce_orders.insert_one(doc)
-            created.append(str(order_id))
+            lines = []
+            for r in rows:
+                listing = await db.ecommerce_listings.find_one({"platform_id": payload.platform_id, "inventory_item_id": r.inventory_item_id, "superseded_by": {"$exists": False}})
+                lines.append(_price_line({"listing_id": str(listing["_id"]) if listing else None, "inventory_item_id": r.inventory_item_id, "quantity": r.quantity, "sold_price": r.sold_price},
+                                         await _effective_commission_pct(platform, listing)))
+            try:
+                doc = await _save_order(user, payload.platform_id, number, rows[0].order_date, rows[0].customer_name_masked, lines, sum(r.shipping_cost or 0 for r in rows))
+                created.append(str(doc["_id"]))
+            except HTTPException as e:
+                failed.append({"platform_order_id": number, "reason": e.detail})
         await create_audit_log(user["id"], user["name"], "create", "ecommerce_order_import", payload.platform_id, None,
-                                {"created": len(created), "skipped": len(skipped)})
-        return {"created": len(created), "skipped_duplicates": skipped}
+                                {"created": len(created), "skipped": len(skipped), "failed": len(failed)})
+        return {"created": len(created), "skipped_duplicates": skipped, "failed": failed}
 
     return router

@@ -7,6 +7,8 @@ import re
 from io import BytesIO
 from typing import Any, Dict, List, Optional, Tuple
 
+from categories import canonical as usual_category
+
 REQUIRED_CANONICAL = ["name", "sku_code", "category", "quantity", "unit_price"]
 
 # canonical field -> accepted header spellings (already lowercased/underscored on our side)
@@ -174,23 +176,26 @@ def validate_rows(df, mapping: Dict[str, Optional[str]]) -> Tuple[List[Dict[str,
 
         sku_key = sku.strip().lower()
         if sku_key in seen_skus:
-            error_rows.append({"row": int(excel_row), "error": f"Duplicate SKU '{sku}' — first seen on row {seen_skus[sku_key]}", "column": "sku_code", "value": sku})
+            error_rows.append({"row": int(excel_row), "error": f"Duplicate SKU '{sku}'. First seen on row {seen_skus[sku_key]}", "column": "sku_code", "value": sku})
             continue
         seen_skus[sku_key] = excel_row
 
         active_raw = _get(row, "active", "true")
+        gst = clean_number(_get(row, "gst_percentage"))
         clean_rows.append({
             "row": int(excel_row),
+            # the cells that hold something: an existing item keeps the rest as it is (a blank cell isn't "no supplier")
+            "given": [c for c in mapping if _get(row, c) is not None],
             "name": name,
             "sku_code": sku,
-            "category": category,
-            "quantity": int(quantity),
+            "category": usual_category(category),
+            "quantity": round(float(quantity), 3),
             "unit_price": float(unit_price),
-            "reorder_level": int(clean_number(_get(row, "reorder_level")) or 10),
+            "reorder_level": max(clean_number(_get(row, "reorder_level")) or 0, 0),
             "supplier": _get(row, "supplier", "") or "",
-            "gst_percentage": float(clean_number(_get(row, "gst_percentage")) if _get(row, "gst_percentage") is not None else 18.0) or 18.0,
+            "gst_percentage": gst,           # 0% is a rate; blank stays "not set" and the Price list asks for it
             "hsn_code": _get(row, "hsn_code"),
-            "margin_pct": float(clean_number(_get(row, "margin_pct")) or 0.0),
+            "margin_pct": clean_number(_get(row, "margin_pct")),
             "zone": _get(row, "zone", "") or "",
             "aisle": _get(row, "aisle", "") or "",
             "shelf": _get(row, "shelf", "") or "",

@@ -1,94 +1,72 @@
-"""Brand Returns report (Iteration 49 §1) — returns to suppliers: by supplier / item / reason / month,
-value of goods returned, resolution time, open vs resolved, and a supplier ranking by return rate
-(returned qty ÷ qty purchased from that supplier). Plugged into GET /api/reports/brand_returns."""
+"""Brand Returns report (Iteration 49 §1) — goods sent back to suppliers: by supplier, item, reason and month, their value, how long
+the brand took, and a supplier ranking by return rate (returned quantity ÷ quantity bought from them). GET /api/reports/brand_returns."""
 from __future__ import annotations
-import re
+
 from collections import defaultdict
 from datetime import datetime
-from typing import Any, Dict, Optional
+from typing import Any, Dict
+
+from buying import is_placed, pair_duplicates
+from dates import ist_day
+from project_numbers import _f
 
 
-def _parse(ts: Optional[str]):
-    if not ts:
-        return None
+def _hours(a: Any, b: Any):
     try:
-        return datetime.fromisoformat(ts.replace("Z", "+00:00"))
-    except ValueError:
+        return round((datetime.fromisoformat(str(b).replace("Z", "+00:00")) - datetime.fromisoformat(str(a).replace("Z", "+00:00"))).total_seconds() / 3600, 1)
+    except (TypeError, ValueError):
         return None
 
 
-async def brand_returns_report(db, date_from: Optional[str], date_to: Optional[str], supplier: Optional[str],
-                               category: Optional[str], loc_filter: Dict[str, Any]) -> Dict[str, Any]:
-    q: Dict[str, Any] = {}
-    if date_from or date_to:
-        q["created_at"] = {}
-        if date_from: q["created_at"]["$gte"] = date_from
-        if date_to: q["created_at"]["$lte"] = date_to + "T23:59:59"
-    if supplier:
-        q["supplier_name"] = {"$regex": f"^{re.escape(supplier)}$", "$options": "i"}
-    if loc_filter.get("location_id"):
-        q["location_id"] = loc_filter["location_id"]
-    returns = await db.brand_returns.find(q).to_list(20000)
+async def brand_returns_report(a) -> Dict[str, Any]:
+    key = lambda v: " ".join(str(v or "").lower().split())  # noqa: E731
+    items = await a.db.inventory_items.find({}, {"name": 1, "unit_price": 1, "category": 1}).to_list(None)
+    by_id, by_name = {str(i["_id"]): i for i in items}, {key(i.get("name")): i for i in items}
+    of = lambda r: by_id.get(str(r.get("inventory_item_id"))) or by_name.get(key(r.get("item_name"))) or {}  # noqa: E731
+    who = lambda r: str(r.get("supplier_name") or r.get("brand") or r.get("supplier") or "Unknown").strip()  # noqa: E731
+    want = key(a.category).replace(" ", "_")
+    returns = [r for r in await a.db.brand_returns.find(a.loc).to_list(None) if a.has(r.get("created_at")) and r.get("status") != "cancelled" and (not a.supplier or key(a.supplier) in key(who(r)))
+               and (not want or key(of(r).get("category")).replace(" ", "_") == want)]
 
-    inv = await db.inventory_items.find({}, {"name": 1, "unit_price": 1, "category": 1}).to_list(5000)
-    by_name = {(i.get("name") or "").strip().lower(): i for i in inv}
-    if category:
-        returns = [r for r in returns if (by_name.get((r.get("item_name") or "").strip().lower(), {}).get("category") or "").lower() == category.lower()]
-
-    pos = await db.purchase_orders.find({}, {"supplier_name": 1, "items": 1, "total_amount": 1}).to_list(20000)
-    po_qty: Dict[str, float] = defaultdict(float)
-    po_count: Dict[str, int] = defaultdict(int)
+    # what was bought from each supplier: real orders, each once (not price enquiries, not the Odoo copy as well)
+    pos = await a.db.purchase_orders.find({}, None).to_list(None)
+    twins = pair_duplicates(pos)
+    bought_qty: Dict[str, float] = defaultdict(float)
+    orders: Dict[str, int] = defaultdict(int)
     for po in pos:
-        key = (po.get("supplier_name") or "").strip().lower()
-        po_count[key] += 1
-        po_qty[key] += sum(float(it.get("quantity") or it.get("qty") or 0) for it in (po.get("items") or []))
+        if is_placed(po) and str(po["_id"]) not in twins:
+            orders[key(po.get("supplier_name"))] += 1
+            bought_qty[key(po.get("supplier_name"))] += sum(_f(i.get("qty") or i.get("quantity")) for i in po.get("items") or [])
 
-    rows, sup, items, reasons, monthly = [], defaultdict(lambda: {"count": 0, "qty": 0.0, "value": 0.0, "open": 0, "resolved": 0, "res_hours": []}), \
-        defaultdict(lambda: {"count": 0, "qty": 0.0, "value": 0.0}), defaultdict(lambda: {"count": 0, "qty": 0.0, "value": 0.0}), \
-        defaultdict(lambda: {"count": 0, "qty": 0.0, "value": 0.0})
-    total_value, open_n, resolved_n, res_hours = 0.0, 0, 0, []
+    blank = lambda: {"count": 0, "qty": 0.0, "value": 0.0}  # noqa: E731
+    sup = defaultdict(lambda: {**blank(), "open": 0, "resolved": 0, "hours": []})
+    per_item, reasons, monthly = defaultdict(blank), defaultdict(blank), defaultdict(blank)
+    rows = []
     for r in returns:
-        item = by_name.get((r.get("item_name") or "").strip().lower(), {})
-        qty = float(r.get("quantity") or 0)
-        value = qty * float(item.get("unit_price") or 0)
-        resolved = r.get("status") == "completed"
-        hrs = None
-        if resolved:
-            a, b = _parse(r.get("created_at")), _parse(r.get("completed_at"))
-            if a and b: hrs = round((b - a).total_seconds() / 3600, 1)
-        s_key = r.get("supplier_name") or r.get("brand") or r.get("supplier") or "Unknown"
-        rows.append({"id": str(r["_id"]), "date": (r.get("created_at") or "")[:10], "supplier": s_key, "item": r.get("item_name"),
-                     "category": item.get("category") or "—", "quantity": qty, "value": round(value), "reason": r.get("reason") or "—",
-                     "status": "resolved" if resolved else "open", "resolution_hours": hrs, "raised_by": r.get("created_by_name")})
-        total_value += value
-        if resolved: resolved_n += 1
-        else: open_n += 1
-        if hrs is not None: res_hours.append(hrs)
-        s = sup[s_key]; s["count"] += 1; s["qty"] += qty; s["value"] += value; s["resolved" if resolved else "open"] += 1
-        if hrs is not None: s["res_hours"].append(hrs)
-        for bucket, key in ((items, r.get("item_name") or "—"), (reasons, r.get("reason") or "—"), (monthly, (r.get("created_at") or "")[:7] or "—")):
-            b = bucket[key]; b["count"] += 1; b["qty"] += qty; b["value"] += value
+        item, qty = of(r), _f(r.get("quantity"))
+        value, done = qty * (_f(r.get("unit_cost")) or _f(item.get("unit_price"))), r.get("status") == "completed"
+        hrs = _hours(r.get("created_at"), r.get("completed_at")) if done else None
+        rows.append({"id": str(r["_id"]), "date": ist_day(r.get("created_at")), "supplier": who(r), "item": r.get("item_name"), "category": str(item.get("category") or "—").replace("_", " "), "quantity": qty, "value": round(value),
+                     "reason": r.get("reason") or "—", "status": "resolved" if done else "open", "outcome": str(r.get("outcome") or "").replace("_", " "), "resolution_hours": hrs, "raised_by": r.get("created_by_name")})
+        s = sup[who(r)]
+        s["resolved" if done else "open"] += 1
+        if hrs is not None:
+            s["hours"].append(hrs)
+        for b in (s, per_item[r.get("item_name") or "—"], reasons[r.get("reason") or "—"], monthly[ist_day(r.get("created_at"))[:7] or "—"]):
+            b["count"], b["qty"], b["value"] = b["count"] + 1, b["qty"] + qty, b["value"] + value
+    rows.sort(key=lambda r: r["date"], reverse=True)
 
-    supplier_rows = []
-    for name, s in sup.items():
-        purchased = po_qty.get(name.strip().lower(), 0.0)
-        supplier_rows.append({"supplier": name, "returns": s["count"], "qty_returned": s["qty"], "qty_purchased": purchased,
-                              "purchase_orders": po_count.get(name.strip().lower(), 0),
-                              "return_rate_pct": round(s["qty"] / purchased * 100, 1) if purchased > 0 else None,
-                              "value": round(s["value"]), "open": s["open"], "resolved": s["resolved"],
-                              "avg_resolution_hours": round(sum(s["res_hours"]) / len(s["res_hours"]), 1) if s["res_hours"] else None})
-    supplier_rows.sort(key=lambda r: (r["return_rate_pct"] if r["return_rate_pct"] is not None else -1, r["returns"]), reverse=True)
-    for i, r in enumerate(supplier_rows, 1): r["rank"] = i
-    fmt = lambda d: [{"name": k, **{kk: (round(vv) if kk == "value" else vv) for kk, vv in v.items()}} for k, v in sorted(d.items(), key=lambda kv: kv[1]["count"], reverse=True)]  # noqa: E731
-    avg_res = round(sum(res_hours) / len(res_hours), 1) if res_hours else None
-    worst = supplier_rows[0]["supplier"] if supplier_rows and supplier_rows[0]["return_rate_pct"] is not None else None
+    avg = lambda v: round(sum(v) / len(v), 1) if v else None  # noqa: E731
+    ranking = [{"supplier": n, "returns": s["count"], "qty_returned": s["qty"], "qty_purchased": bought_qty[key(n)], "purchase_orders": orders[key(n)], "return_rate_pct": round(s["qty"] / bought_qty[key(n)] * 100, 1) if bought_qty[key(n)] else None,
+                "value": round(s["value"]), "open": s["open"], "resolved": s["resolved"], "avg_resolution_hours": avg(s["hours"])} for n, s in sup.items()]
+    ranking.sort(key=lambda r: (r["return_rate_pct"] if r["return_rate_pct"] is not None else -1, r["returns"]), reverse=True)
+    for n, r in enumerate(ranking, 1):
+        r["rank"] = n
+    fmt = lambda d: [{"name": k, "count": v["count"], "qty": v["qty"], "value": round(v["value"])} for k, v in sorted(d.items(), key=lambda x: -x[1]["count"])]  # noqa: E731
+    took = avg([r["resolution_hours"] for r in rows if r["resolution_hours"] is not None])
     return {
-        "summary": {"total_returns": len(returns), "open_count": open_n, "resolved_count": resolved_n,
-                    "value_returned": round(total_value), "avg_resolution_hours": avg_res,
-                    "avg_resolution_days": round(avg_res / 24, 1) if avg_res is not None else None,
-                    "suppliers_count": len(supplier_rows), "highest_return_rate_supplier": worst or "n/a"},
-        "rows": sorted(rows, key=lambda r: r["date"], reverse=True),
-        "supplier_rows": supplier_rows, "item_rows": fmt(items), "reason_rows": fmt(reasons),
-        "monthly_rows": sorted(fmt(monthly), key=lambda r: r["name"]),
-        "chart_data": [{"name": r["supplier"][:15], "value": r["returns"]} for r in supplier_rows[:8]],
+        "summary": {"returns_count": len(rows), "open_count": sum(1 for r in rows if r["status"] == "open"), "resolved_count": sum(1 for r in rows if r["status"] == "resolved"), "returned_value": sum(r["value"] for r in rows),
+                    "average_days_count": round(took / 24, 1) if took is not None else 0, "suppliers_count": len(ranking), "highest_return_supplier": next((r["supplier"] for r in ranking if r["return_rate_pct"]), "—")},
+        "rows": rows, "supplier_rows": ranking, "item_rows": fmt(per_item), "reason_rows": fmt(reasons), "monthly_rows": sorted(fmt(monthly), key=lambda r: r["name"]),
+        "chart_data": [{"name": r["supplier"][:15], "value": r["returns"]} for r in ranking[:8]],
     }

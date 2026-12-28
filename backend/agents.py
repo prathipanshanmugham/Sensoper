@@ -41,6 +41,7 @@ import notify
 from agent_rules import (CALL_METHODS, CONFIRM_HEADER, READ_METHODS, canonical_path, confirm_reason,  # noqa: F401
                          method_allowed, passwords_allowed, rank_endpoints, refusal, scrub, scrub_csv, scrub_json_bytes,
                          scrub_text, secret_key, summarize)
+from guard import client_ip
 # READ_METHODS, method_allowed and refusal stay importable from here (agents.refusal, …) for older callers and tests.
 
 logger = logging.getLogger("agents")
@@ -357,13 +358,6 @@ def clean_public_url(value: Optional[str]) -> str:
         if path.endswith(tail):
             path = path[: -len(tail)]
     return f"{scheme}://{u.netloc.lower()}{path}"
-
-
-def client_ip_of(forwarded_for: str, peer: str) -> str:
-    """The caller's address: the last X-Forwarded-For entry (the one nginx added; earlier ones are whatever the
-    caller sent, so they can't be trusted for limits), else the connection's own address."""
-    parts = [p.strip() for p in (forwarded_for or "").split(",") if p.strip()]
-    return (parts[-1] if parts else (peer or ""))[:64]
 
 
 def origin_ok(origin: str, base: str, extra_hosts: Tuple[str, ...] = ()) -> bool:
@@ -821,9 +815,6 @@ def create_router(db, get_current_user, require_role, create_audit_log, user_out
 
     async def base_url(request: Request) -> str:
         return (await base_url_and_source(request))[0]
-
-    def client_ip(request: Request) -> str:
-        return client_ip_of(request.headers.get("x-forwarded-for", ""), request.client.host if request.client else "")
 
     def rate_ok(agent_id: str) -> bool:
         dq = _hits.setdefault(agent_id, deque())

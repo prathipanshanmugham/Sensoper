@@ -22,13 +22,16 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
 import notify
+from business_numbers import DEAD_ORDER, DEAD_SALE, line_profit, online_line, sale_day
+from buying import line_amounts, orders, po_day
+from dates import between, ist_day
+from project_numbers import WON, project_kw, won_day
 
 KINDS = ("own", "dealership", "distribution")
 KIND_LABEL = {"own": "Our brand", "dealership": "Dealership", "distribution": "Distribution"}
 TM_STATUSES = ("planned", "filed", "formalities_check", "examined", "objected", "accepted", "advertised", "opposed",
                "registered", "refused", "abandoned", "withdrawn")
 TM_LIVE = {"filed", "formalities_check", "examined", "objected", "accepted", "advertised", "opposed", "registered"}
-WON = ("approved", "completed")
 PHOTO_RX = re.compile(r"[\w\-]+/(images|documents)/[\w\-]+\.(png|jpe?g|webp|gif|pdf)", re.I)
 
 
@@ -168,7 +171,7 @@ def create_router(db, get_current_user, require_role, create_audit_log, get_perm
         bid = str(b["_id"])
         await notify.clear(db, "brand_agreement", "brand", bid)
         end = notify.to_date((b.get("agreement") or {}).get("end_date"))
-        if b.get("kind") != "own" and end and b.get("active", True):
+        if b.get("kind") != "own" and end and end >= notify.today_ist() and b.get("active", True):          # one that ended long ago rang the bell at every save
             people = await notify.users_who_can(db, get_permissions, "module_brands")
             for days in (60, 15):
                 when = end - timedelta(days=days)
@@ -181,12 +184,12 @@ def create_router(db, get_current_user, require_role, create_audit_log, get_perm
         tid = str(tm["_id"])
         await notify.clear(db, "trademark", "trademark", tid)
         people = await notify.users_who_can(db, get_permissions, "module_brands")
-        due = renewal_date(tm)
-        if due and tm.get("status") in TM_LIVE:
+        due, late = renewal_date(tm), notify.today_ist() - timedelta(days=180)
+        if due and due >= late and tm.get("status") in TM_LIVE:          # it can still be renewed up to six months after the date, with a fee
             for days in (180, 60, 15):
                 when = due - timedelta(days=days)
-                if when < notify.today_ist() - timedelta(days=days):
-                    continue
+                if when < notify.today_ist() and days != 15 and due - timedelta(days=15) >= notify.today_ist():
+                    continue          # the later reminder is still to come
                 await notify.plan(db, kind="trademark", source_type="trademark", source_id=tid, user_ids=people, tag=f"renew{days}",
                                   title=f"Renew trademark {tm['mark']} ({brand_name})", message=f"Valid until {due.strftime('%d %b %Y')}",
                                   link=f"/dashboard/brands?brand={tm['brand_id']}", notify_at=notify.morning_of(max(when, notify.today_ist())))
@@ -194,7 +197,7 @@ def create_router(db, get_current_user, require_role, create_audit_log, get_perm
         if nxt and tm.get("next_action"):
             when = nxt - timedelta(days=7)
             await notify.plan(db, kind="trademark", source_type="trademark", source_id=tid, user_ids=people, tag="next",
-                              title=f"Trademark {tm['mark']}: {tm['next_action']}", message=f"Due {nxt.strftime('%d %b %Y')} · {brand_name}",
+                              title=f"Trademark {tm['mark']}: {tm['next_action']}", message=f"Due {nxt.strftime('%d %b %Y')}, {brand_name}",
                               link=f"/dashboard/brands?brand={tm['brand_id']}", notify_at=notify.morning_of(max(when, notify.today_ist())))
 
     def _tm_out(t: Dict[str, Any]) -> Dict[str, Any]:
@@ -219,7 +222,7 @@ def create_router(db, get_current_user, require_role, create_audit_log, get_perm
             r = items[it["brand_id"]]
             r["items"] += 1
             r["stock_qty"] += _f(it.get("quantity"))
-            r["stock_value"] += _f(it.get("quantity")) * _f(it.get("unit_price"))
+            r["stock_value"] += max(0.0, _f(it.get("quantity"))) * _f(it.get("unit_price"))
         tms: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
         async for t in db.trademarks.find({}):
             tms[t.get("brand_id")].append(t)
@@ -255,7 +258,7 @@ def create_router(db, get_current_user, require_role, create_audit_log, get_perm
         if d_start > d_end:
             raise HTTPException(status_code=400, detail="Start must be before end")
         s0, s1 = d_start.isoformat(), d_end.isoformat()
-        in_period = lambda v: bool(v) and s0 <= str(v)[:10] <= s1  # noqa: E731
+        in_period = lambda v: between(ist_day(v), s0, s1)  # noqa: E731
         months = month_keys(d_start, d_end)
         brands = {str(b["_id"]): b async for b in db.brands.find({})}
         item_brand: Dict[str, str] = {}
@@ -280,7 +283,7 @@ def create_router(db, get_current_user, require_role, create_audit_log, get_perm
             r = row(bid)   # unbranded stock counts under "No brand set", like its sales do
             r["items"] += 1
             r["stock_qty"] += _f(it.get("quantity"))
-            r["stock_value"] += _f(it.get("quantity")) * _f(it.get("unit_price"))
+            r["stock_value"] += max(0.0, _f(it.get("quantity"))) * _f(it.get("unit_price"))
             if bid:
                 names_by_brand[bid].add(str(it.get("name") or "").strip().lower())
 
@@ -294,33 +297,32 @@ def create_router(db, get_current_user, require_role, create_audit_log, get_perm
             if m in r["monthly"]:
                 r["monthly"][m][{"counter_sales": "counter", "online_sales": "online", "project_sales": "projects"}[channel]] += value
 
-        async for po in db.purchase_orders.find({"status": {"$ne": "rejected"}}, {"items": 1, "created_at": 1}):
-            if not in_period(po.get("created_at")):
+        # every figure is before GST, so purchases, counter, online and project sales can be compared
+        for po in await orders(db):
+            if not in_period(po_day(po)):
                 continue
             for ln in po.get("items") or []:
                 bid = item_brand.get(str(ln.get("inventory_item_id") or ""), "")
                 if bid:
                     r = row(bid)
-                    r["purchased_qty"] += _f(ln.get("qty"))
-                    r["purchased_value"] += _f(ln.get("qty")) * _f(ln.get("unit_price"))
-        async for s in db.sales.find({"status": {"$nin": ["cancelled", "returned"]}}, {"lines": 1, "sale_date": 1, "created_at": 1}):
-            when = s.get("sale_date") or s.get("created_at")
+                    r["purchased_qty"] += _f(ln.get("qty") or ln.get("quantity"))
+                    r["purchased_value"] += line_amounts(ln)["net"]
+        async for s in db.sales.find({"status": {"$nin": list(DEAD_SALE)}}, {"lines": 1, "sale_date": 1, "created_at": 1}):
+            when = sale_day(s)
             if not in_period(when):
                 continue
             for ln in s.get("lines") or []:
-                qty = _f(ln.get("quantity"))
-                value = _f(ln.get("line_total")) or qty * _f(ln.get("unit_price"))
-                add_sale(ln.get("inventory_item_id"), qty, value, when, "counter_sales", _f(ln.get("margin_amount")))
-        async for o in db.ecommerce_orders.find({"order_status": {"$nin": ["cancelled", "returned"]}}, {"lines": 1, "order_date": 1}):
+                add_sale(ln.get("inventory_item_id"), _f(ln.get("quantity")), _f(ln.get("line_total")) - _f(ln.get("gst_amount")), when, "counter_sales", line_profit(ln)["profit"])
+        async for o in db.ecommerce_orders.find({"order_status": {"$nin": list(DEAD_ORDER)}}, {"lines": 1, "order_date": 1}):
             if not in_period(o.get("order_date")):
                 continue
             for ln in o.get("lines") or []:
-                qty = _f(ln.get("quantity"))
-                add_sale(ln.get("inventory_item_id"), qty, qty * _f(ln.get("sold_price")), o.get("order_date"), "online_sales")
+                x = online_line(ln)
+                add_sale(ln.get("inventory_item_id"), _f(ln.get("quantity")), x["net"], ist_day(o.get("order_date")), "online_sales", x["profit"])
         async for p in db.projects.find({"status": {"$in": list(WON)}, "deleted_at": {"$exists": False}},
-                                        {"custom_fields.proposed_solution": 1, "cost_estimation.items_breakdown": 1, "cost_estimation.system_lines": 1,
-                                         "approved_at": 1, "completed_at": 1, "created_at": 1}):
-            when = p.get("approved_at") or p.get("completed_at") or p.get("created_at")
+                                        {"status": 1, "won_at": 1, "approved_at": 1, "completed_at": 1, "submitted_at": 1, "created_at": 1, "custom_fields.proposed_solution": 1, "cost_estimation": 1, "solar_system": 1,
+                                         "solar_report.sizing": 1}):
+            when = won_day(p)
             if not in_period(when):
                 continue
             ps = ((p.get("custom_fields") or {}).get("proposed_solution") or {})
@@ -331,25 +333,27 @@ def create_router(db, get_current_user, require_role, create_audit_log, get_perm
                 iid = ps.get(key)
                 if not iid or not item_brand.get(str(iid)):
                     continue
-                value = _f(((lines or {}).get(line_key) or {}).get("amount"))
-                add_sale(iid, qty, value, when, "project_sales")
+                value, cost = _f(((lines or {}).get(line_key) or {}).get("amount")), _f(((lines or {}).get(line_key) or {}).get("base_cost"))
+                add_sale(iid, qty, value, when, "project_sales", value - cost if cost else 0.0)
                 bid = item_brand[str(iid)]
                 if key == "panel_item_id":
-                    row(bid)["project_kw"] += _f(ps.get("system_size_kw"))
+                    row(bid)["project_kw"] += project_kw(p)
                 seen.add(bid)
             for ln in ((p.get("cost_estimation") or {}).get("items_breakdown") or []):
                 iid = ln.get("inventory_item_id")
                 if iid and item_brand.get(str(iid)):
-                    add_sale(iid, _f(ln.get("quantity")), _f(ln.get("quantity")) * _f(ln.get("unit_price")), when, "project_sales")
+                    add_sale(iid, _f(ln.get("quantity")), _f(ln.get("amount")) or _f(ln.get("quantity")) * _f(ln.get("unit_price")), when, "project_sales", _f(ln.get("margin_amount")))
                     seen.add(item_brand[str(iid)])
             for bid in seen:
                 row(bid)["projects"] += 1
-        async for rt in db.brand_returns.find({}, {"item_name": 1, "quantity": 1, "created_at": 1}):
+        async for rt in db.brand_returns.find({}, {"item_name": 1, "quantity": 1, "created_at": 1, "inventory_item_id": 1}):
             if not in_period(rt.get("created_at")):
                 continue
-            nm = str(rt.get("item_name") or "").strip().lower()
+            nm, own = str(rt.get("item_name") or "").strip().lower(), item_brand.get(str(rt.get("inventory_item_id") or ""))
             for bid, b in brands.items():
-                if nm and (nm in names_by_brand.get(bid, set()) or str(b.get("name") or "").lower() in nm):
+                if own and bid != own:          # the stock item says which brand it is; only an unknown one is guessed from its name
+                    continue
+                if own == bid or nm and (nm in names_by_brand.get(bid, set()) or str(b.get("name") or "").lower() in nm):
                     r = row(bid)
                     r["returns"] += 1
                     r["returned_qty"] += _f(rt.get("quantity"))
@@ -363,7 +367,9 @@ def create_router(db, get_current_user, require_role, create_audit_log, get_perm
             r = {k: (round(v, 2) if isinstance(v, float) else v) for k, v in r.items()}
             r["sales"] = round(sales, 2)
             r["monthly"] = [{"month": m, **{k: round(x, 2) for k, x in v.items()}, "sales": round(sum(v.values()), 2)} for m, v in r["monthly"].items()]
-            r["target_pct"] = round(sales / r["target_amount"] * 100, 1) if r["target_amount"] else None
+            # the target is for a year; a shorter period is held against its months of it (one month's sales stood against the whole year)
+            r["target_for_period"] = round(r["target_amount"] * len(months) / 12, 2) if r["target_amount"] else 0
+            r["target_pct"] = round(sales / r["target_for_period"] * 100, 1) if r["target_for_period"] else None
             out.append(r)
         out.sort(key=lambda r: (r["brand_id"] is None, -r["sales"], r["name"].lower()))
         total_sales = sum(r["sales"] for r in out)
@@ -427,7 +433,7 @@ def create_router(db, get_current_user, require_role, create_audit_log, get_perm
         if not b:
             raise HTTPException(status_code=404, detail="Brand not found")
         if await db.trademarks.count_documents({"brand_id": brand_id}):
-            raise HTTPException(status_code=400, detail="This brand has trademarks — delete them first, or switch the brand off instead")
+            raise HTTPException(status_code=400, detail="This brand has trademarks. Delete them first, or switch the brand off instead.")
         unlinked = (await db.inventory_items.update_many({"brand_id": brand_id}, {"$unset": {"brand_id": ""}})).modified_count
         await db.brands.delete_one({"_id": b["_id"]})
         await notify.clear(db, "brand_agreement", "brand", brand_id)
@@ -540,7 +546,7 @@ def create_router(db, get_current_user, require_role, create_audit_log, get_perm
                             "link": f"/dashboard/brands?brand={t.get('brand_id')}", "id": f"tm-{t['_id']}"})
             nxt = notify.to_date(t.get("next_action_date"))
             if nxt and start <= nxt <= end and t.get("next_action"):
-                out.append({"date": nxt.isoformat(), "title": f"Trademark: {t['next_action']}", "detail": f"{t['mark']} · {b.get('name', '')}", "source": "brands",
+                out.append({"date": nxt.isoformat(), "title": f"Trademark: {t['next_action']}", "detail": f"{t['mark']}, {b.get('name', '')}", "source": "brands",
                             "link": f"/dashboard/brands?brand={t.get('brand_id')}", "id": f"tmn-{t['_id']}"})
         for bid, b in names.items():
             e = notify.to_date((b.get("agreement") or {}).get("end_date"))

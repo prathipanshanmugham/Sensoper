@@ -24,7 +24,7 @@ import math
 import re
 import uuid
 from collections import defaultdict
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timedelta
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
 from bson import ObjectId
@@ -33,7 +33,12 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 import notify
-from calendar_events import occurrences
+import workdays
+from companies import company_of
+from dates import between, ist_day, utc_floor
+from guard import not_twice
+from money import clean_mode, pay_day
+from project_numbers import FIELDS, project_kw, project_price, project_taxable
 
 MONTH_RX = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
 IFSC_RX = re.compile(r"^[A-Z]{4}0[A-Z0-9]{6}$")
@@ -350,7 +355,7 @@ def compute_line(*, month: str, profile: Dict[str, Any], structure: Dict[str, An
                                  {"code": "edli", "label": "EDLI insurance", "amount": sp["edli"]},
                                  {"code": "pf_admin", "label": "EPF admin charges", "amount": sp["admin"]}) if r["amount"]]
         if not profile.get("uan"):
-            warnings.append("No UAN yet — add it before filing the PF return")
+            warnings.append("No UAN yet. Add it before filing the PF return")
     esi = s["esi"]
     if esi.get("enabled") and esi_covered(profile, days.get("esi_period_gross"), structure_total(structure), esi) and esi_base > 0:
         ee, er = up(esi_base * float(esi["employee_rate"]) / 100), up(esi_base * float(esi["employer_rate"]) / 100)
@@ -358,7 +363,7 @@ def compute_line(*, month: str, profile: Dict[str, Any], structure: Dict[str, An
         deductions.append({"code": "esi", "label": "ESI", "amount": ee})
         employer.append({"code": "esi_er", "label": "Employer ESI", "amount": er})
         if not profile.get("esi_number"):
-            warnings.append("No ESI number yet — add it before filing the ESI return")
+            warnings.append("No ESI number yet. Add it before filing the ESI return")
     pt = s["pt"]
     if pt.get("enabled") and profile.get("pt_applicable", True) and gross > 0:
         if pt.get("mode") == "monthly":
@@ -397,11 +402,11 @@ def compute_line(*, month: str, profile: Dict[str, Any], structure: Dict[str, An
                 deductions.append({"code": "advance", "label": "Salary advance recovery", "amount": amt, "advance_id": a["id"]})
                 room -= amt
             elif r0(a["balance"]) > 0:
-                warnings.append("Advance recovery skipped — not enough pay this month")
+                warnings.append("Advance recovery skipped. Not enough pay this month")
     total_ded = sum(d["amount"] for d in deductions)
     net = gross - total_ded
     if net < 0:
-        warnings.append("Deductions are more than the pay — check this person")
+        warnings.append("Deductions are more than the pay. Check this person")
     if paid_days < basis and lop:
         warnings.append(f"{lop:g} unpaid day{'s' if lop != 1 else ''} cut")
     emp_total = sum(e["amount"] for e in employer)
@@ -484,6 +489,7 @@ class AdvanceIn(BaseModel):
     monthly: float = Field(gt=0, le=10_000_000)
     start_month: str
     reason: str = Field(default="", max_length=200)
+    paid_by: Optional[str] = None          # cash, bank, upi …: it then counts as money paid out. Empty = entered in Accounts already
 
 
 class RuleIn(BaseModel):
@@ -523,6 +529,11 @@ class PaidIn(BaseModel):
     paid_on: str
     mode: str = "bank"
     reference: str = Field(default="", max_length=100)
+
+
+class DepositIn(PaidIn):
+    what: str                              # pf | esi | pt | tds
+    amount: Optional[float] = Field(default=None, gt=0, le=1e9)
 
 
 class PolicyIn(BaseModel):
@@ -580,7 +591,7 @@ def create_router(db, get_current_user, create_audit_log, get_permissions,
             if k in DEFAULT_SETTINGS and v is not None:
                 out[k] = {**DEFAULT_SETTINGS[k], **v} if isinstance(DEFAULT_SETTINGS[k], dict) and isinstance(v, dict) else v
         if not out.get("employer_name"):
-            co = await db.company_profiles.find_one({"is_active": True}) or await db.company_profiles.find_one({}, sort=[("created_at", 1)]) or {}
+            co = await company_of(db)
             out["employer_name_default"] = co.get("company_name") or "Sensoper Controls & Renewables"
         return out
 
@@ -900,7 +911,7 @@ def create_router(db, get_current_user, create_audit_log, get_permissions,
 
     @router.post("/payroll/preview")
     async def preview(body: PreviewIn, request: Request):
-        user = await _pay(request)
+        await _pay(request)
         s = await settings()
         doc = {**{k: num(getattr(body.structure, k)) for k, _ in COMPONENTS},
                "others": [o.model_dump() for o in body.structure.others], "deductions": [o.model_dump() for o in body.structure.deductions]}
@@ -947,7 +958,7 @@ def create_router(db, get_current_user, create_audit_log, get_permissions,
         u = await _user(body.user_id)
         now = notify.now_utc().isoformat()
         doc = {"user_id": body.user_id, "user_name": u.get("name"), "month": month, "kind": body.kind, "amount": num(body.amount),
-               "reason": _clean_text(body.reason, 200) or "", "label": f"{EXTRA_KINDS[body.kind]}" + (f" — {_clean_text(body.reason, 40)}" if body.reason.strip() else ""),
+               "reason": _clean_text(body.reason, 200) or "", "label": f"{EXTRA_KINDS[body.kind]}" + (f": {_clean_text(body.reason, 40)}" if body.reason.strip() else ""),
                "status": "pending", "source": "manual", "created_by": user["name"], "created_by_id": user["id"], "created_at": now}
         res = await db.pay_extras.insert_one(doc)
         await create_audit_log(user["id"], user["name"], "pay_extra_added", "pay_extra", str(res.inserted_id), None, {k: doc[k] for k in ("user_name", "month", "kind", "amount")})
@@ -984,7 +995,7 @@ def create_router(db, get_current_user, create_audit_log, get_permissions,
                 continue
             reason = _clean_text(body.reason, 200) or EXTRA_KINDS[body.kind]
             made.append({"user_id": uid, "user_name": pm[uid].get("name"), "month": month, "kind": body.kind, "amount": amt, "reason": reason,
-                         "label": f"{EXTRA_KINDS[body.kind]} — {reason[:40]}", "status": "pending", "source": "bulk", "created_by": user["name"],
+                         "label": f"{EXTRA_KINDS[body.kind]}: {reason[:40]}", "status": "pending", "source": "bulk", "created_by": user["name"],
                          "created_by_id": user["id"], "created_at": now})
         if made:
             await db.pay_extras.insert_many(made)
@@ -1006,7 +1017,7 @@ def create_router(db, get_current_user, create_audit_log, get_permissions,
         month = month_ok(body.month)
         await _check_month_open(month)
         upd = {"month": month, "amount": num(body.amount), "reason": _clean_text(body.reason, 200) or "", "status": "pending",
-               "label": f"{EXTRA_KINDS.get(x['kind'])}" + (f" — {_clean_text(body.reason, 40)}" if body.reason.strip() else "")}
+               "label": f"{EXTRA_KINDS.get(x['kind'])}" + (f": {_clean_text(body.reason, 40)}" if body.reason.strip() else "")}
         await db.pay_extras.update_one({"_id": x["_id"]}, {"$set": upd})
         await create_audit_log(user["id"], user["name"], "pay_extra_updated", "pay_extra", extra_id, {k: x.get(k) for k in upd}, upd)
         return {"ok": True}
@@ -1050,7 +1061,7 @@ def create_router(db, get_current_user, create_audit_log, get_permissions,
         user = await _pay(request, "delete")
         x = await _extra(extra_id)
         if x["status"] not in ("pending", "rejected"):
-            raise HTTPException(status_code=400, detail="Approved entries can't be deleted — reject them instead")
+            raise HTTPException(status_code=400, detail="Approved entries can't be deleted. Reject them instead")
         await db.pay_extras.delete_one({"_id": x["_id"]})
         await db.commission_links.delete_many({"extra_id": extra_id})
         await create_audit_log(user["id"], user["name"], "pay_extra_deleted", "pay_extra", extra_id, {"amount": x["amount"], "kind": x["kind"]}, None)
@@ -1058,7 +1069,7 @@ def create_router(db, get_current_user, create_audit_log, get_permissions,
 
     # ═══════════════ salary advances ═══════════════
     def _adv_out(a: Dict[str, Any]) -> Dict[str, Any]:
-        out = {k: a.get(k) for k in ("user_id", "user_name", "amount", "given_on", "monthly", "start_month", "reason", "status", "recovered", "recoveries", "created_by")}
+        out = {k: a.get(k) for k in ("user_id", "user_name", "amount", "given_on", "monthly", "start_month", "reason", "status", "recovered", "recoveries", "created_by", "paid_by")}
         out["id"] = str(a["_id"])
         out["balance"] = round(float(a["amount"]) - float(a.get("recovered") or 0), 2)
         return out
@@ -1074,11 +1085,14 @@ def create_router(db, get_current_user, create_audit_log, get_permissions,
         user = await _pay(request, "create")
         u = await _user(body.user_id)
         given = _date(body.given_on, "Date given", True)
-        doc = {"user_id": body.user_id, "user_name": u.get("name"), "amount": num(body.amount), "given_on": given.isoformat(),
+        if given > notify.today_ist():
+            raise HTTPException(status_code=400, detail="The day it was given can't be later than today")
+        doc = {"user_id": body.user_id, "paid_by": clean_mode(body.paid_by) if body.paid_by else None, "user_name": u.get("name"), "amount": num(body.amount), "given_on": given.isoformat(),
                "monthly": min(num(body.monthly), num(body.amount)), "start_month": month_ok(body.start_month, "First recovery month"),
                "reason": _clean_text(body.reason, 200) or "", "status": "active", "recovered": 0, "recoveries": [],
                "created_by": user["name"], "created_at": notify.now_utc().isoformat()}
-        res = await db.pay_advances.insert_one(doc)
+        async with not_twice(db, f"advance:{body.user_id}:{doc['amount']}:{doc['given_on']}", "This advance", 30):
+            res = await db.pay_advances.insert_one(doc)
         await create_audit_log(user["id"], user["name"], "salary_advance_added", "pay_advance", str(res.inserted_id), None, {k: doc[k] for k in ("user_name", "amount", "monthly", "start_month")})
         return _adv_out({**doc, "_id": res.inserted_id})
 
@@ -1156,12 +1170,6 @@ def create_router(db, get_current_user, create_audit_log, get_permissions,
         await create_audit_log(user["id"], user["name"], "commission_rule_deleted", "commission_rule", rule_id, None, None)
         return {"ok": True}
 
-    def _ist_range(month: str) -> Tuple[str, str]:
-        first, last = month_bounds(month)
-        start = datetime(first.year, first.month, 1, tzinfo=notify.IST).astimezone(timezone.utc)
-        end = datetime(last.year, last.month, last.day, tzinfo=notify.IST).astimezone(timezone.utc) + timedelta(days=1)
-        return start.isoformat(), end.isoformat()
-
     def _f(v: Any) -> float:
         try:
             return float(v or 0)
@@ -1169,15 +1177,16 @@ def create_router(db, get_current_user, create_audit_log, get_permissions,
             return 0.0
 
     async def commission_for(month: str) -> Dict[str, Any]:
-        """Payments received in the month on projects, grouped by the salesperson they're credited to."""
-        s0, s1 = _ist_range(month)
-        pays = [p async for p in db.payments.find({"created_at": {"$gte": s0, "$lt": s1}}).sort("created_at", 1)]
+        """Payments customers made in the month on projects, grouped by the salesperson they're credited to. One typed in this
+        month for an earlier day is here too, so it isn't missed when that month was already paid; each payment counts once."""
+        first, last = (d.isoformat() for d in month_bounds(month))
+        typed = lambda p: ist_day(p.get("created_at"))  # noqa: E731
+        q = {"project_id": {"$nin": [None, ""]}, "voided": {"$ne": True}, "$or": [{"paid_on": {"$gte": first, "$lte": last}}, {"created_at": {"$gte": utc_floor(first)}}]}
+        pays = [p async for p in db.payments.find(q) if between(pay_day(p), first, last) or (pay_day(p) < first and between(typed(p), first, last))]
+        pays.sort(key=lambda p: (pay_day(p), str(p.get("created_at"))))
         done = {l["payment_id"]: l async for l in db.commission_links.find({"payment_id": {"$in": [str(p["_id"]) for p in pays]}})}
         pids = list({p.get("project_id") for p in pays if ObjectId.is_valid(str(p.get("project_id") or ""))})
-        projects = {str(p["_id"]): p async for p in db.projects.find({"_id": {"$in": [ObjectId(x) for x in pids]}},
-                                                                      {"customer": 1, "reference_number": 1, "created_by": 1, "created_by_name": 1, "sales_owner_id": 1,
-                                                                       "cost_estimation.total_cost": 1, "cost_estimation.taxable_total": 1, "cost_estimation.system_size_kw": 1,
-                                                                       "custom_fields.proposed_solution.system_size_kw": 1, "status": 1})}
+        projects = {str(p["_id"]): p async for p in db.projects.find({"_id": {"$in": [ObjectId(x) for x in pids]}}, FIELDS)}
         pm = await _people(include_left=True)
         rules_ = [r async for r in db.commission_rules.find({"active": True})]
 
@@ -1192,11 +1201,10 @@ def create_router(db, get_current_user, create_audit_log, get_permissions,
             if not pr:
                 continue
             owner = pr.get("sales_owner_id") or pr.get("created_by")
-            ce = pr.get("cost_estimation") or {}
-            kw = _f(ce.get("system_size_kw")) or _f(((pr.get("custom_fields") or {}).get("proposed_solution") or {}).get("system_size_kw"))
+            kw = project_kw(pr)
             row = {"payment_id": str(p["_id"]), "project_id": str(pr["_id"]), "customer": ((pr.get("customer") or {}).get("name")) or "Customer",
-                   "reference": pr.get("reference_number"), "paid_on": str(p.get("created_at"))[:10], "amount": round(_f(p.get("amount")), 2),
-                   "project_total": round(_f(ce.get("total_cost")), 2), "kw_total": kw, "credited_to": owner,
+                   "reference": pr.get("reference_number"), "paid_on": pay_day(p), "amount": round(_f(p.get("amount")), 2),
+                   "project_total": round(project_price(pr), 2), "kw_total": kw, "credited_to": owner,
                    "credited_name": (pm.get(owner) or {}).get("name") or pr.get("created_by_name"), "manual_credit": bool(pr.get("sales_owner_id"))}
             if row["payment_id"] in done:
                 counted.append({**row, "extra_id": done[row["payment_id"]].get("extra_id")})
@@ -1212,7 +1220,7 @@ def create_router(db, get_current_user, create_audit_log, get_permissions,
             lines = person["lines"]
             if rule:
                 for l in lines:
-                    l.update(commission_line(rule, l["amount"], l["project_total"], _f((projects[l["project_id"]].get("cost_estimation") or {}).get("taxable_total")), l["kw_total"]))
+                    l.update(commission_line(rule, l["amount"], l["project_total"], project_taxable(projects[l["project_id"]]), l["kw_total"]))
                 amount, rate = commission_total(rule, lines)
                 for l in lines:   # show each payment's part of the total
                     l["commission"] = round(l["kw"] * rate if rule["mode"] == "per_kw" else l["base"] * rate / 100, 2)
@@ -1223,7 +1231,21 @@ def create_router(db, get_current_user, create_audit_log, get_permissions,
                         "rate": rate, "amount": r0(amount)})
         out.sort(key=lambda x: -x["amount"])
         return {"month": month, "people": out, "unassigned": unassigned, "counted": counted, "rules": len(rules_),
-                "total": sum(x["amount"] for x in out)}
+                "total": sum(x["amount"] for x in out), "to_take_back": await _to_take_back()}
+
+    async def _to_take_back() -> List[Dict[str, Any]]:
+        """Commission given for a payment that was cancelled afterwards (a cheque that came back). It stayed with the salesperson."""
+        links = [l async for l in db.commission_links.find({"taken_back": {"$ne": True}})]
+        dead = {str(p["_id"]): p async for p in db.payments.find({"voided": True, "_id": {"$in": [ObjectId(l["payment_id"]) for l in links if ObjectId.is_valid(l["payment_id"])]}})} if links else {}
+        rows = []
+        for l in links:
+            if l["payment_id"] not in dead:
+                continue
+            x = await db.pay_extras.find_one({"_id": ObjectId(l["extra_id"])}) if ObjectId.is_valid(str(l.get("extra_id") or "")) else None
+            part = next((p for p in ((x or {}).get("details") or {}).get("payments") or [] if p.get("payment_id") == l["payment_id"]), None)
+            if x and part and x.get("status") != "rejected" and _f(part.get("commission")) > 0:
+                rows.append({"payment_id": l["payment_id"], "user_id": x["user_id"], "name": x.get("user_name"), "customer": part.get("customer"), "paid_on": part.get("paid_on"), "amount": r0(part["commission"]), "month": l.get("month")})
+        return rows
 
     @router.get("/payroll/commission")
     async def commission(request: Request, month: str):
@@ -1236,26 +1258,33 @@ def create_router(db, get_current_user, create_audit_log, get_permissions,
         month = month_ok(body.month)
         pay_month = month_ok(body.pay_month or month, "Pay with")
         await _check_month_open(pay_month)
-        data = await commission_for(month)
-        now = notify.now_utc().isoformat()
-        made, total = 0, 0
-        for person in data["people"]:
-            if (body.user_ids and person["user_id"] not in body.user_ids) or not person["rule"] or person["amount"] <= 0:
-                continue
-            rule = person["rule"]
-            how = {"percent": f"{rule['percent']:g}%", "slab": f"{person['rate']:g}% (slab)", "per_kw": f"₹{rule['per_kw']:g}/kW"}[rule["mode"]]
-            doc = {"user_id": person["user_id"], "user_name": person["name"], "month": pay_month, "kind": "commission", "amount": person["amount"],
-                   "reason": f"{month_label(month)} collections · {how}", "label": f"Sales commission — {month_label(month)}", "status": "approved",
-                   "source": "commission", "commission_month": month, "approved_by": user["name"], "approved_at": now, "created_by": user["name"],
-                   "created_by_id": user["id"], "created_at": now,
-                   "details": {"rule": rule["name"], "collected": person["collected"], "base": person["base"], "kw": person["kw"], "rate": person["rate"],
-                               "payments": [{k: l.get(k) for k in ("payment_id", "customer", "reference", "paid_on", "amount", "base", "kw", "commission")} for l in person["lines"]]}}
-            res = await db.pay_extras.insert_one(doc)
-            for l in person["lines"]:
-                await db.commission_links.update_one({"payment_id": l["payment_id"]}, {"$setOnInsert": {"payment_id": l["payment_id"], "extra_id": str(res.inserted_id),
-                                                                                                         "user_id": person["user_id"], "month": month}}, upsert=True)
-            made += 1
-            total += person["amount"]
+        async with not_twice(db, f"commission:{month}:{','.join(sorted(body.user_ids or []))}", "This commission", 20):
+            data = await commission_for(month)
+            now = notify.now_utc().isoformat()
+            made, total = 0, 0
+            for person in data["people"]:
+                if (body.user_ids and person["user_id"] not in body.user_ids) or not person["rule"] or person["amount"] <= 0:
+                    continue
+                rule = person["rule"]
+                how = f"₹{person['rate']:g}/kW" if rule["mode"] == "per_kw" else f"{person['rate']:g}%" + (" (slab)" if rule["mode"] == "slab" else "")
+                doc = {"user_id": person["user_id"], "user_name": person["name"], "month": pay_month, "kind": "commission", "amount": person["amount"],
+                       "reason": f"{month_label(month)} collections, {how}", "label": f"Sales commission: {month_label(month)}", "status": "approved",
+                       "source": "commission", "commission_month": month, "approved_by": user["name"], "approved_at": now, "created_by": user["name"],
+                       "created_by_id": user["id"], "created_at": now,
+                       "details": {"rule": rule["name"], "collected": person["collected"], "base": person["base"], "kw": person["kw"], "rate": person["rate"],
+                                   "payments": [{k: l.get(k) for k in ("payment_id", "customer", "reference", "paid_on", "amount", "base", "kw", "commission")} for l in person["lines"]]}}
+                res = await db.pay_extras.insert_one(doc)
+                for l in person["lines"]:
+                    await db.commission_links.update_one({"payment_id": l["payment_id"]}, {"$setOnInsert": {"payment_id": l["payment_id"], "extra_id": str(res.inserted_id),
+                                                                                                             "user_id": person["user_id"], "month": month}}, upsert=True)
+                made += 1
+                total += person["amount"]
+            for t in data["to_take_back"]:
+                if (body.user_ids and t["user_id"] not in body.user_ids) or not (await db.commission_links.update_one({"payment_id": t["payment_id"], "taken_back": {"$ne": True}}, {"$set": {"taken_back": True}})).modified_count:
+                    continue
+                await db.pay_extras.insert_one({"user_id": t["user_id"], "user_name": t["name"], "month": pay_month, "kind": "deduction", "amount": t["amount"], "reason": f"The payment of {t['customer']} was cancelled", "status": "approved", "source": "commission_back",
+                                                "label": f"Commission taken back, {t['customer']}"[:60], "approved_by": user["name"], "approved_at": now, "created_by": user["name"], "created_by_id": user["id"], "created_at": now})
+                total -= t["amount"]
         await create_audit_log(user["id"], user["name"], "commission_approved", "pay_extra", month, None, {"people": made, "total": total, "pay_month": pay_month})
         return {"approved": made, "total": total}
 
@@ -1272,21 +1301,6 @@ def create_router(db, get_current_user, create_audit_log, get_permissions,
         return {"ok": True}
 
     # ═══════════════ the monthly run ═══════════════
-    async def _holidays(first: date, last: date) -> set:
-        out = set()
-        async for ev in db.calendar_events.find({"type": "holiday"}):
-            fd = notify.to_date(ev.get("date"))
-            ld = notify.to_date(ev.get("end_date")) or fd
-            if not fd:
-                continue
-            span = (ld - fd).days
-            for d0 in occurrences(ev, first, last):
-                for i in range(span + 1):
-                    d = d0 + timedelta(days=i)
-                    if first <= d <= last:
-                        out.add(d.isoformat())
-        return out
-
     async def build_lines(month: str, edits_all: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
         s = await settings()
         first, last = month_bounds(month)
@@ -1295,8 +1309,8 @@ def create_router(db, get_current_user, create_audit_log, get_permissions,
         pm = await _people(include_left=True)
         exits = await _exits()
         profs = await _profiles(list(pm))
-        holidays = await _holidays(first, last)
-        ids = list(pm)
+        ids, today = list(pm), notify.today_ist()
+        work = await workdays.load(db, first, last, ids)
         att = defaultdict(float)
         async for a in db.attendance.find({"date": {"$gte": first.isoformat(), "$lte": last.isoformat()}, "user_id": {"$in": ids}}):
             ci, co = ((a.get("check_in") or {}).get("at")), ((a.get("check_out") or {}).get("at"))
@@ -1309,9 +1323,6 @@ def create_router(db, get_current_user, create_audit_log, get_permissions,
             except ValueError:
                 pass
             att[(a["user_id"], a["date"])] = 0.5 if short else 1.0
-        roster = {(r["user_id"], r["date"]): r.get("shift_id") async for r in db.hr_roster.find({"date": {"$gte": first.isoformat(), "$lte": last.isoformat()}, "user_id": {"$in": ids}})}
-        working_covers = [c async for c in db.hr_covers.find({"status": {"$ne": "cancelled"}, "reason": {"$in": ["training", "field_work"]},
-                                                              "start_date": {"$lte": last.isoformat()}, "end_date": {"$gte": first.isoformat()}})]
         extras = defaultdict(list)
         pending = defaultdict(int)
         async for x in db.pay_extras.find({"month": month, "status": {"$in": ["approved", "in_payroll", "pending"]}}):
@@ -1338,7 +1349,6 @@ def create_router(db, get_current_user, create_audit_log, get_permissions,
                     pr["half_gross"] += float(l.get("gross") or 0)
                     pr["half_pt"] += float(l.get("pt") or 0)
         lines, missing = [], []
-        weekly = set(s.get("weekly_off") or [])
         for uid, u in pm.items():
             p = profs.get(uid) or {}
             if p.get("on_payroll", True) is False:
@@ -1361,14 +1371,10 @@ def create_router(db, get_current_user, create_audit_log, get_permissions,
             d = emp_from
             while d <= emp_to:
                 iso = d.isoformat()
-                sid = roster.get((uid, iso))
-                off = (sid == "off") or (d.weekday() in weekly and not sid) or iso in holidays
-                if not off:
+                if not work.off(uid, d):
                     working += 1
-                    pres = att.get((uid, iso), 0.0)
-                    if pres < 1 and any(c["absent_user_id"] == uid and c["start_date"] <= iso <= c["end_date"] for c in working_covers):
-                        pres = 1.0
-                    present += pres
+                    # training and field work are work; a day that hasn't come yet isn't an absence (a run prepared on the 28th cut the 29th, 30th and 31st)
+                    present += 1.0 if d > today or (d == today and (uid, iso) not in att) or work.away(uid, iso) == "duty" else att.get((uid, iso), 0.0)
                 d += timedelta(days=1)
             absent = max(0.0, working - present)
             auto_lop = max(0.0, absent - float(s.get("paid_leaves_per_month") or 0)) if s.get("lop_from_attendance") else 0.0
@@ -1401,9 +1407,9 @@ def create_router(db, get_current_user, create_audit_log, get_permissions,
             if pending.get(uid):
                 line["warnings"].append(f"{pending[uid]} incentive/bonus entr{'ies' if pending[uid] > 1 else 'y'} still waiting for approval")
             if (p.get("pay_mode") or "bank") == "bank" and not (p.get("account_number") and p.get("ifsc")):
-                line["warnings"].append("No bank account — add it, or set the pay mode to cash")
+                line["warnings"].append("No bank account. Add it, or set the pay mode to cash")
             if days["leaving_this_month"]:
-                line["warnings"].append(f"Leaving on {left.strftime('%d %b')} — check the final settlement")
+                line["warnings"].append(f"Leaving on {left.strftime('%d %b')}. Check the final settlement")
             if joined and first < joined <= last:
                 line["warnings"].append(f"Joined on {joined.strftime('%d %b')}")
             lines.append({"user_id": uid, "name": u.get("name"), "employee_code": u.get("employee_code"), "designation": u.get("designation"),
@@ -1413,7 +1419,7 @@ def create_router(db, get_current_user, create_audit_log, get_permissions,
                           "attendance": {k: days[k] for k in ("working_days", "present_days", "absent_days", "employed_from", "employed_to")},
                           "auto_lop": days["auto_lop"], "edits": ed, "hold": bool(ed.get("hold")), "note": ed.get("note"), **line})
         lines.sort(key=lambda l: ((l.get("department") or "zzz").lower(), (l.get("name") or "").lower()))
-        return {"lines": lines, "missing": missing, "basis": basis, "holidays": sorted(holidays)}
+        return {"lines": lines, "missing": missing, "basis": basis, "holidays": sorted(work.holiday)}
 
     def _totals(lines: List[Dict[str, Any]]) -> Dict[str, Any]:
         t = defaultdict(float)
@@ -1429,12 +1435,18 @@ def create_router(db, get_current_user, create_audit_log, get_permissions,
 
     def _run_out(r: Dict[str, Any], full: bool = True) -> Dict[str, Any]:
         out = {k: r.get(k) for k in ("month", "status", "totals", "missing", "basis", "holidays", "created_by", "created_at", "updated_at",
-                                     "approved_by", "approved_at", "paid_on", "paid_mode", "paid_reference", "paid_by")}
+                                     "approved_by", "approved_at", "paid_on", "paid_mode", "paid_reference", "paid_by", "deposits", "released")}
         out["id"] = str(r["_id"])
         out["label"] = month_label(r["month"])
+        out["to_deposit"] = _to_deposit(r.get("totals") or {})
         if full:
             out["lines"] = r.get("lines") or []
         return out
+
+    def _to_deposit(t: Dict[str, Any]) -> Dict[str, float]:
+        """What goes to EPFO, ESIC and the tax offices from one month's pay: the staff's share and the company's."""
+        g = lambda *k: round(sum(float(t.get(x) or 0) for x in k))  # noqa: E731
+        return {"pf": g("pf_ee", "pf_er_epf", "eps"), "esi": g("esi_ee", "esi_er"), "pt": g("pt"), "tds": g("tds")}
 
     async def _run(month: str) -> Dict[str, Any]:
         r = await db.payroll_runs.find_one({"month": month_ok(month)})
@@ -1523,7 +1535,7 @@ def create_router(db, get_current_user, create_audit_log, get_permissions,
         user = await _approver(request)
         r = await _run(month)
         if r["status"] != "draft":
-            raise HTTPException(status_code=400, detail="Only a draft can be deleted — reopen it first")
+            raise HTTPException(status_code=400, detail="Only a draft can be deleted. Reopen it first")
         await db.payroll_runs.delete_one({"_id": r["_id"]})
         await create_audit_log(user["id"], user["name"], "payroll_deleted", "payroll_run", month, r.get("totals"), None)
         return {"ok": True}
@@ -1536,10 +1548,10 @@ def create_router(db, get_current_user, create_audit_log, get_permissions,
             raise HTTPException(status_code=400, detail="Already approved")
         earlier = await db.payroll_runs.find_one({"month": {"$lt": month}, "status": "draft"}, {"month": 1})
         if earlier:
-            raise HTTPException(status_code=400, detail=f"Approve {month_label(earlier['month'])} first — tax and PT carry over month to month")
+            raise HTTPException(status_code=400, detail=f"Approve {month_label(earlier['month'])} first. Tax and PT carry over month to month")
         r = await _recompute(r, user)
         if not r["lines"]:
-            raise HTTPException(status_code=400, detail="Nobody to pay — set salaries first")
+            raise HTTPException(status_code=400, detail="Nobody to pay. Set salaries first")
         now = notify.now_utc().isoformat()
         ids = [ObjectId(i) for l in r["lines"] for i in l.get("extra_ids") or []]
         if ids:
@@ -1556,11 +1568,64 @@ def create_router(db, get_current_user, create_audit_log, get_permissions,
             raise HTTPException(status_code=400, detail="Only an approved (not yet paid) payroll can be reopened")
         later = await db.payroll_runs.find_one({"month": {"$gt": month}, "status": {"$in": ["approved", "paid"]}}, {"month": 1})
         if later:
-            raise HTTPException(status_code=400, detail=f"{month_label(later['month'])} is approved after this one — reopen that first")
+            raise HTTPException(status_code=400, detail=f"{month_label(later['month'])} is approved after this one. Reopen that first")
         await db.pay_extras.update_many({"run_month": month, "status": "in_payroll"}, {"$set": {"status": "approved"}, "$unset": {"run_month": ""}})
         await db.payroll_runs.update_one({"_id": r["_id"]}, {"$set": {"status": "draft"}, "$unset": {"approved_by": "", "approved_at": ""}})
         await create_audit_log(user["id"], user["name"], "payroll_reopened", "payroll_run", month, None, None)
         return _run_out(await _recompute({**r, "status": "draft"}, user))
+
+    def _past(day: Optional[str]) -> str:
+        d = _date(day, "Paid on", True)
+        if d > notify.today_ist():
+            raise HTTPException(status_code=400, detail="The day it was paid can't be later than today")
+        return d.isoformat()
+
+    async def _recover(line: Dict[str, Any], month: str) -> None:
+        for rec in line.get("advance_recoveries") or []:
+            a = await db.pay_advances.find_one({"_id": ObjectId(rec["advance_id"])})
+            if not a or any(x.get("month") == month for x in a.get("recoveries") or []):
+                continue
+            recovered = round(float(a.get("recovered") or 0) + rec["amount"], 2)
+            await db.pay_advances.update_one({"_id": a["_id"]}, {"$set": {"recovered": recovered, "status": "closed" if recovered >= float(a["amount"]) - 0.5 else "active"},
+                                                                  "$push": {"recoveries": {"month": month, "amount": rec["amount"]}}})
+
+    @router.post("/payroll/runs/{month}/release/{user_id}")
+    async def release(month: str, user_id: str, body: PaidIn, request: Request):
+        """Pay a salary that was held back when the others were paid. (There was no way to: a held salary stayed held for good.)"""
+        user = await _approver(request)
+        r = await _run(month)
+        line = next((l for l in r.get("lines") or [] if l["user_id"] == user_id), None)
+        if r["status"] != "paid" or not line or not line.get("hold"):
+            raise HTTPException(status_code=400, detail="This salary isn't on hold")
+        one = {"user_id": user_id, "name": line["name"], "amount": line["net"], "paid_on": _past(body.paid_on), "mode": body.mode if body.mode in PAY_MODES else "bank", "reference": _clean_text(body.reference, 100), "by": user["name"], "at": notify.now_utc().isoformat()}
+        done = await db.payroll_runs.update_one({"_id": r["_id"], "lines": {"$elemMatch": {"user_id": user_id, "hold": True}}}, {"$set": {"lines.$.hold": False, "lines.$.released_on": one["paid_on"]}, "$push": {"released": one}})
+        if not done.modified_count:
+            raise HTTPException(status_code=409, detail="Someone just paid it")
+        await _recover(line, month)
+        await notify.plan(db, kind="payslip", source_type="payroll_run", source_id=month, user_ids=[user_id], tag="released", title=f"Your payslip for {month_label(month)} is ready", message="Open My pay to see or download it.", link="/dashboard/my-pay")
+        await create_audit_log(user["id"], user["name"], "payroll_hold_paid", "payroll_run", month, None, {"person": line["name"], "amount": line["net"], "paid_on": one["paid_on"]})
+        return _run_out(await _run(month))
+
+    @router.post("/payroll/runs/{month}/deposit")
+    async def deposit(month: str, body: DepositIn, request: Request):
+        """PF, ESI, professional tax or TDS was deposited: it is entered as an expense once, with the amount from the payroll."""
+        user = await _approver(request)
+        r = await _run(month)
+        names = {"pf": "PF deposit (EPFO)", "esi": "ESI deposit (ESIC)", "pt": "Professional tax", "tds": "Income tax on salaries (TDS)"}
+        if body.what not in names or r["status"] == "draft":
+            raise HTTPException(status_code=400, detail="Approve the payroll first" if body.what in names else "Unknown deposit")
+        amount = round(body.amount or _to_deposit(r.get("totals") or {})[body.what], 2)
+        if amount <= 0:
+            raise HTTPException(status_code=400, detail="There is nothing to deposit for this month")
+        day = _past(body.paid_on)
+        note = {"amount": amount, "paid_on": day, "mode": clean_mode(body.mode), "reference": _clean_text(body.reference, 100), "by": user["name"], "at": notify.now_utc().isoformat()}
+        done = await db.payroll_runs.update_one({"_id": r["_id"], f"deposits.{body.what}": {"$exists": False}}, {"$set": {f"deposits.{body.what}": note}})
+        if not done.modified_count:
+            raise HTTPException(status_code=400, detail=f"{names[body.what]} for {month_label(month)} is entered already")
+        await db.account_entries.insert_one({"entry_type": "operational_expense", "entry_date": day, "amount": amount, "description": f"{names[body.what]}, {month_label(month)}", "paid_by": note["mode"],
+                                             "location_id": None, "entered_by_id": user["id"], "entered_by": user["name"], "reference": note["reference"], "payroll_month": month, "payroll_deposit": body.what, "created_at": note["at"]})
+        await create_audit_log(user["id"], user["name"], "payroll_deposit", "payroll_run", month, None, {"what": body.what, "amount": amount, "paid_on": day})
+        return _run_out(await _run(month))
 
     @router.post("/payroll/runs/{month}/paid")
     async def mark_paid(month: str, body: PaidIn, request: Request):
@@ -1568,17 +1633,13 @@ def create_router(db, get_current_user, create_audit_log, get_permissions,
         r = await _run(month)
         if r["status"] != "approved":
             raise HTTPException(status_code=400, detail="Approve the payroll first")
-        paid_on = _date(body.paid_on, "Paid on", True).isoformat()
+        paid_on = _past(body.paid_on)
+        claimed = await db.payroll_runs.update_one({"_id": r["_id"], "status": "approved"}, {"$set": {"status": "paid", "paid_on": paid_on}})
+        if not claimed.modified_count:
+            raise HTTPException(status_code=409, detail="Someone just marked it paid")
         for l in r["lines"]:
-            if l.get("hold"):
-                continue
-            for rec in l.get("advance_recoveries") or []:
-                a = await db.pay_advances.find_one({"_id": ObjectId(rec["advance_id"])})
-                if not a or any(x.get("month") == month for x in a.get("recoveries") or []):
-                    continue
-                recovered = round(float(a.get("recovered") or 0) + rec["amount"], 2)
-                await db.pay_advances.update_one({"_id": a["_id"]}, {"$set": {"recovered": recovered, "status": "closed" if recovered >= float(a["amount"]) - 0.5 else "active"},
-                                                                      "$push": {"recoveries": {"month": month, "amount": rec["amount"]}}})
+            if not l.get("hold"):
+                await _recover(l, month)
         await db.pay_extras.update_many({"run_month": month, "status": "in_payroll"}, {"$set": {"status": "paid", "paid_on": paid_on}})
         upd = {"status": "paid", "paid_on": paid_on, "paid_mode": body.mode if body.mode in PAY_MODES else "bank", "paid_reference": _clean_text(body.reference, 100), "paid_by": user["name"]}
         await db.payroll_runs.update_one({"_id": r["_id"]}, {"$set": upd})
@@ -1699,7 +1760,7 @@ def create_router(db, get_current_user, create_audit_log, get_permissions,
         if line.get("employer"):
             story.append(Paragraph("Paid by the company on top of your salary: " + ", ".join(f"{e['label']} {rs(e['amount'])}" for e in line["employer"]) + ".", small))
         paid = notify.to_date(r.get("paid_on"))
-        story += [Spacer(1, 4), Paragraph(f"{'Paid on ' + paid.strftime('%d %b %Y').lstrip('0') if paid else 'Approved, not yet paid'} · This is a computer-generated payslip and needs no signature.", small)]
+        story += [Spacer(1, 4), Paragraph(f"{'Paid on ' + paid.strftime('%d %b %Y').lstrip('0') if paid else 'Approved, not yet paid'}. This is a computer-generated payslip and needs no signature.", small)]
         doc.build(story)
         return buf.getvalue()
 
@@ -1747,7 +1808,7 @@ def create_router(db, get_current_user, create_audit_log, get_permissions,
             if when >= notify.today_ist():
                 await notify.plan(db, kind="insurance_renewal", source_type="insurance_policy", source_id=pid, user_ids=who, tag=f"d{days_before}",
                                   notify_at=notify.morning_of(when), title=f"Renew {p.get('name')}: ends {end.strftime('%d %b %Y')}",
-                                  message=f"{p.get('insurer') or 'Insurer'} · {len(p.get('members') or [])} people covered", link="/dashboard/hr?tab=pay&pay=insurance")
+                                  message=f"{p.get('insurer') or 'Insurer'}, {len(p.get('members') or [])} people covered", link="/dashboard/hr?tab=pay&pay=insurance")
 
     def _policy_doc(body: PolicyIn) -> Dict[str, Any]:
         if body.kind not in POLICY_KINDS:
@@ -1824,7 +1885,7 @@ def create_router(db, get_current_user, create_audit_log, get_permissions,
         p = await _policy(policy_id)
         await _user(body.user_id)
         if any(m["user_id"] == body.user_id and not m.get("removed_on") for m in p.get("members") or []):
-            raise HTTPException(status_code=400, detail="Already covered — edit their cover instead")
+            raise HTTPException(status_code=400, detail="Already covered. Edit their cover instead")
         m = _member_doc(body)
         await db.insurance_policies.update_one({"_id": p["_id"]}, {"$push": {"members": m}})
         await create_audit_log(user["id"], user["name"], "insurance_member_added", "insurance_policy", policy_id, None, {"user_id": body.user_id, "cover": m["cover"]})

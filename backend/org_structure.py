@@ -11,9 +11,13 @@ from typing import Any, Dict, List
 
 from fastapi import APIRouter, Request
 
+import workdays
+from dates import to_day
+
 IST = timezone(timedelta(hours=5, minutes=30))
 ROLE_ORDER = {"admin": 0, "manager": 1, "staff": 2}
 OPEN_STATUSES = ["draft", "submitted", "approved"]
+HERE = ("checked_in", "checked_out", "duty")          # at work today: checked in, or on field work and training
 
 
 def chart_links(people: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -63,7 +67,8 @@ def create_router(db, require_role):
                      async for d in db.locations.find({"active": {"$ne": False}}).sort("name", 1)]
         attendance = {r["user_id"]: ("checked_out" if r.get("check_out") else "checked_in")
                       async for r in db.attendance.find({"date": today}, {"user_id": 1, "check_out": 1})}
-        open_projects: Dict[str, int] = {}
+        d, open_projects = to_day(today), {}
+        work = await workdays.load(db, d, d)
         async for p in db.projects.find({"deleted_at": {"$exists": False}, "status": {"$in": OPEN_STATUSES}}, {"created_by": 1}):
             open_projects[p.get("created_by")] = open_projects.get(p.get("created_by"), 0) + 1
 
@@ -76,7 +81,7 @@ def create_router(db, require_role):
                 "id": uid, "name": u.get("name", ""), "email": u.get("email", ""), "phone": u.get("phone"),
                 "role": u.get("role", "staff"), "location_ids": u.get("location_ids") or [],
                 "default_location_id": u.get("default_location_id"),
-                "today": attendance.get(uid, "absent"), "open_projects": open_projects.get(uid, 0),
+                "today": attendance.get(uid) or ({"leave": "leave", "duty": "duty"}.get(work.away(uid, today)) or ("off" if work.off(uid, d) else "absent")), "open_projects": open_projects.get(uid, 0),
                 "designation": u.get("designation"), "department": u.get("department"), "reports_to": u.get("reports_to"),
                 "on_notice": u.get("employment_status") == "on_notice",
             })
@@ -98,7 +103,7 @@ def create_router(db, require_role):
                 "managers": [p for p in members if p["role"] == "manager"],
                 "staff": [p for p in members if p["role"] == "staff"],
                 "teams": [t for t in teams if t.get("location_id") == loc["id"]],
-                "counts": {"people": len(members), "present_today": sum(1 for p in members if p["today"] != "absent")},
+                "counts": {"people": len(members), "present_today": sum(1 for p in members if p["today"] in HERE)},
             })
         leadership = [p for p in people if p["role"] == "admin"]
         unassigned = [p for p in people if p["role"] != "admin" and not (set(p["location_ids"]) & loc_ids)]
@@ -110,7 +115,7 @@ def create_router(db, require_role):
             "unassigned": unassigned,
             "unassigned_teams": [t for t in teams if t.get("location_id") not in loc_ids],
             "totals": {"people": len(people), "locations": len(locations), "managers": sum(1 for p in people if p["role"] == "manager"),
-                       "staff": sum(1 for p in people if p["role"] == "staff"), "present_today": sum(1 for p in people if p["today"] != "absent")},
+                       "staff": sum(1 for p in people if p["role"] == "staff"), "present_today": sum(1 for p in people if p["today"] in HERE)},
         }
 
     return router

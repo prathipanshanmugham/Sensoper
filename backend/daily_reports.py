@@ -14,12 +14,15 @@ timeline, Company Health Score and Employee Performance keep working unchanged.
 from __future__ import annotations
 
 import re
-from datetime import datetime, timezone, date as date_cls, timedelta
+from datetime import datetime, timezone, date as date_cls
 from typing import Any, Dict, List, Optional
 
 from bson import ObjectId
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
+
+import workdays
+from dates import to_day, today_ist
 
 MANAGERS = ("admin", "manager")
 
@@ -111,6 +114,7 @@ class SiteDiaryIn(BaseModel):
     customer_feedback: str = ""
     next_steps: str = ""
     photos: List[str] = []
+    seen_at: Optional[str] = None          # when the diary on the screen was last changed; someone else may have saved since
 
 
 # ───────────────────────────── helpers ─────────────────────────────
@@ -125,8 +129,7 @@ def _check_date(d: str) -> str:
         parsed = date_cls.fromisoformat(d)
     except ValueError:
         raise HTTPException(status_code=400, detail="That date doesn't exist")
-    # allow 'today' in any Indian/UTC offset: up to one day ahead of UTC
-    if parsed > (datetime.now(timezone.utc).date() + timedelta(days=1)):
+    if parsed > today_ist():
         raise HTTPException(status_code=400, detail="You can't report on a future date")
     return d
 
@@ -203,8 +206,16 @@ def create_router(db, get_current_user, require_role, create_audit_log, has_opti
             return report_required(u)
         return u.get("role") != "admin"
 
+    def _my_people(user) -> Dict[str, Any]:
+        """A manager of one branch reads the reports of the people who share a branch with them, not the whole company's."""
+        scope = user.get("location_ids") or []
+        return {"$or": [{"user_id": user["id"]}, {"location_ids": {"$in": scope}}, {"location_ids": {"$in": [None, []]}}, {"location_ids": {"$exists": False}}]} if user["role"] != "admin" and scope else {}
+
     async def _can_see_report(user, doc):
-        return doc.get("user_id") == user["id"] or await _sees_team(user)
+        if doc.get("user_id") == user["id"]:
+            return True
+        scope, theirs = user.get("location_ids") or [], doc.get("location_ids") or []
+        return await _sees_team(user) and (user["role"] == "admin" or not scope or not theirs or bool(set(scope) & set(theirs)))
 
     # ═════════════ project list for the pickers ═════════════
     @router.get("/daily-reports/projects")
@@ -264,7 +275,9 @@ def create_router(db, get_current_user, require_role, create_audit_log, has_opti
         existing = await db.daily_reports.find_one({"user_id": user["id"], "date": day})
         now = _now()
         status = "submitted" if submit or (existing and existing.get("status") == "submitted") else "draft"
-        doc = {**body, "user_id": user["id"], "user_name": user["name"], "role": user["role"], "date": day,
+        # what a manager reviewed has changed: it is to be looked at again
+        again = {"reviewed_at": None, "changed_after_review": True} if existing and existing.get("reviewed_at") and any(existing.get(k) != v for k, v in body.items()) else {}
+        doc = {**body, **again, "user_id": user["id"], "user_name": user["name"], "role": user["role"], "date": day,
                "location_ids": user.get("location_ids") or [], "status": status, "updated_at": now}
         if submit and not (existing and existing.get("submitted_at")):
             doc["submitted_at"] = now
@@ -302,8 +315,10 @@ def create_router(db, get_current_user, require_role, create_audit_log, has_opti
         q: Dict[str, Any] = {}
         if not await _sees_team(user):
             q["user_id"] = user["id"]
-        elif user_id:
-            q["user_id"] = user_id
+        else:
+            q.update(_my_people(user))
+            if user_id:
+                q["user_id"] = user_id
         if date_from or date_to:
             q["date"] = {}
             if date_from:
@@ -333,20 +348,24 @@ def create_router(db, get_current_user, require_role, create_audit_log, has_opti
         if user["role"] != "admin" and scope:
             users = [u for u in users if not u.get("location_ids") or set(u.get("location_ids")) & set(scope)]
         reports = {r["user_id"]: r for r in await db.daily_reports.find({"date": day}).to_list(1000)}
-        rows = []
+        d, rows = to_day(day), []
+        work = await workdays.load(db, d, d)
         for u in sorted(users, key=lambda x: (x.get("name") or "").lower()):
             uid = str(u["_id"])
             r = reports.get(uid)
-            rows.append({"user_id": uid, "name": u.get("name"), "role": u.get("role"), "email": u.get("email"), "required": _required(u),
+            # nobody owes a report for a Sunday, a holiday or a day of leave
+            free = None if r else ("leave" if work.away(uid, day) == "leave" else "off" if work.off(uid, d) else None)
+            rows.append({"user_id": uid, "name": u.get("name"), "role": u.get("role"), "email": u.get("email"), "required": _required(u), "day_off": free,
                          "status": r.get("status") if r else "missing", "report_id": str(r["_id"]) if r else None,
                          "submitted_at": r.get("submitted_at") if r else None, "reviewed": bool(r and r.get("reviewed_at")),
                          "totals": _report_totals(r) if r else None})
         # people who don't have to report only count once they have sent one
-        expected = [x for x in rows if x["required"] or x["status"] != "missing"]
+        expected = [x for x in rows if (x["required"] and not x["day_off"]) or x["status"] != "missing"]
         counts = {k: sum(1 for x in expected if x["status"] == k) for k in ("submitted", "draft", "missing")}
         counts["expected"] = len(expected)
         counts["not_required"] = sum(1 for x in rows if not x["required"])
-        return {"date": day, "rows": rows, "counts": counts}
+        counts["day_off"] = sum(1 for x in rows if x["required"] and x["day_off"])
+        return {"date": day, "rows": rows, "counts": counts, "holiday": work.holiday.get(day)}
 
     @router.get("/daily-reports/{report_id}")
     async def get_report(report_id: str, request: Request):
@@ -365,9 +384,12 @@ def create_router(db, get_current_user, require_role, create_audit_log, has_opti
     async def review_report(report_id: str, payload: ReviewIn, request: Request):
         user = await require_role(*MANAGERS)(request)
         doc = await db.daily_reports.find_one({"_id": _oid(report_id, "report")})
-        if not doc:
+        if not doc or not await _can_see_report(user, doc):
             raise HTTPException(status_code=404, detail="Report not found")
+        if doc.get("user_id") == user["id"] and user["role"] != "admin":
+            raise HTTPException(status_code=403, detail="Someone else reviews your own report")
         await db.daily_reports.update_one({"_id": doc["_id"]}, {"$set": {
+            "changed_after_review": False,
             "reviewed_by": user["name"], "reviewed_by_id": user["id"], "reviewed_at": _now(), "review_comment": payload.comment.strip()}})
         return {"message": "Marked as reviewed"}
 
@@ -410,6 +432,9 @@ def create_router(db, get_current_user, require_role, create_audit_log, has_opti
             q["project_id"] = project_id
         if mine:
             q["author_ids"] = user["id"]
+        scope = user.get("location_ids") or []
+        if not project_id and user["role"] != "admin" and scope:          # the other branches' sites stay theirs
+            q["project_id"] = {"$in": [str(p["_id"]) async for p in db.projects.find({"$or": [{"location_id": {"$in": scope}}, {"location_id": None}, {"location_id": {"$exists": False}}]}, {"_id": 1})]}
         if date_from or date_to:
             q["date"] = {}
             if date_from:
@@ -461,7 +486,9 @@ def create_router(db, get_current_user, require_role, create_audit_log, has_opti
         for c in body["crew"]:
             c["count"] = max(0, int(c.get("count") or 0))
         now = _now()
-        existing = await db.site_diaries.find_one({"project_id": project_id, "date": day})
+        existing, seen = await db.site_diaries.find_one({"project_id": project_id, "date": day}), body.pop("seen_at", None)
+        if existing and seen is not None and seen != (existing.get("updated_at") or "") and existing.get("updated_by_id") != user["id"]:
+            raise HTTPException(status_code=409, detail=f"{existing.get('updated_by') or 'Someone'} saved this diary while you were writing. Reload it, then add yours.")
         brief = _project_brief(p)
         doc = {**body, "project_id": project_id, "date": day, "customer": brief["customer"],
                "reference_number": brief["reference_number"], "updated_at": now,

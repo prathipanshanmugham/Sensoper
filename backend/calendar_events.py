@@ -146,12 +146,26 @@ def create_router(db, get_current_user, create_audit_log, get_permissions, check
     async def _plan(ev: Dict[str, Any], creator_id: str, newly_added: List[str]) -> None:
         eid = str(ev["_id"])
         await notify.clear(db, "calendar", "event", eid)
-        today = notify.today_ist()
         if newly_added:
             await notify.plan(db, kind="calendar", source_type="event", source_id=eid, user_ids=[u for u in newly_added if u != creator_id], tag="added",
                               title=f"{ev.get('created_by')} added you to: {ev['title']}", message=f"{notify.to_date(ev['date']).strftime('%a %d %b')}"
-                              + (f", {ev['start_time']}" if ev.get("start_time") else "") + (f" · {ev['location']}" if ev.get("location") else ""),
+                              + (f", {ev['start_time']}" if ev.get("start_time") else "") + (f", {ev['location']}" if ev.get("location") else ""),
                               link=f"/dashboard/calendar?date={ev['date']}")
+        await _remind(ev)
+
+    async def remind_repeating() -> int:
+        """The next reminders of events that repeat. Three were planned when the event was saved and none after: a weekly meeting went
+        quiet after three weeks. A reminder that exists already isn't made twice."""
+        n = 0
+        async for ev in db.calendar_events.find({"repeat": {"$nin": [None, "none"]}, "remind": {"$ne": False}}):
+            await _remind(ev)
+            n += 1
+        return n
+
+    router.remind_repeating = remind_repeating
+
+    async def _remind(ev: Dict[str, Any]) -> None:
+        eid, today = str(ev["_id"]), notify.today_ist()
         if not ev.get("remind", True):
             return
         people = await _audience(ev)
@@ -205,10 +219,16 @@ def create_router(db, get_current_user, create_audit_log, get_permissions, check
         return [{"id": str(u["_id"]), "name": u.get("name"), "department": u.get("department")}
                 async for u in db.users.find({"active": {"$ne": False}}, {"name": 1, "department": 1}).sort("name", 1)]
 
+    async def _company_holiday(ev: Dict[str, Any], user: Dict[str, Any]) -> None:
+        """A holiday for everyone changes attendance and pay, so it takes someone who may change other people's events."""
+        if ev.get("type") == "holiday" and ev.get("audience") != "people" and not await _can(user, "module_calendar", "edit"):
+            raise HTTPException(status_code=403, detail="A company holiday counts in attendance and pay. Ask a manager to add or change it.")
+
     @router.post("/calendar/events")
     async def add_event(body: EventIn, request: Request):
         user = await _gate(request, "create")
         doc = _clean(body)
+        await _company_holiday(doc, user)
         doc.update({"created_by": user["name"], "created_by_id": user["id"], "created_at": notify.now_utc().isoformat()})
         res = await db.calendar_events.insert_one(doc)
         doc["_id"] = res.inserted_id
@@ -229,6 +249,8 @@ def create_router(db, get_current_user, create_audit_log, get_permissions, check
         user = await _gate(request)
         ev = await _mine(event_id, user, "edit")
         doc = _clean(body)
+        if any(doc.get(k) != ev.get(k) for k in ("type", "date", "end_date", "repeat", "repeat_until", "audience")):
+            await _company_holiday(doc if doc.get("type") == "holiday" else ev, user)
         doc["updated_at"] = notify.now_utc().isoformat()
         await db.calendar_events.update_one({"_id": ev["_id"]}, {"$set": doc})
         fresh = await db.calendar_events.find_one({"_id": ev["_id"]})
@@ -241,6 +263,7 @@ def create_router(db, get_current_user, create_audit_log, get_permissions, check
     async def delete_event(event_id: str, request: Request):
         user = await _gate(request)
         ev = await _mine(event_id, user, "delete")
+        await _company_holiday(ev, user)
         await db.calendar_events.delete_one({"_id": ev["_id"]})
         await notify.clear(db, "calendar", "event", event_id)
         await create_audit_log(user["id"], user["name"], "calendar_event_deleted", "calendar_event", event_id, {"title": ev.get("title"), "date": ev.get("date")}, None)

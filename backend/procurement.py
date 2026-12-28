@@ -22,6 +22,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 from pymongo import ReturnDocument
 
+from buying import OPEN, orders, po_day, unit_cost
 from vendors import rating_average, scorecard
 from locations import location_scope_filter
 
@@ -168,7 +169,7 @@ def create_router(db, get_current_user, require_role, create_audit_log, require_
             v = await db.vendors.find_one({"_id": ObjectId(vid)})
             if not v:
                 continue
-            pos = await db.purchase_orders.find({"$or": [{"vendor_id": vid}, {"supplier_name": {"$regex": f"^{re.escape(v.get('name', ''))}$", "$options": "i"}}]}).to_list(1000)
+            pos = await orders(db, {"$or": [{"vendor_id": vid}, {"supplier_name": {"$regex": f"^{re.escape(v.get('name', ''))}$", "$options": "i"}}]})
             rt = rating_average([r async for r in db.vendor_ratings.find({"vendor_id": vid})])
             sc = scorecard(pos, since)
             out[vid] = {"name": v.get("name"), "rating": rt["overall"], "ratings_count": rt["count"], "on_time_pct": sc["on_time_pct"],
@@ -177,16 +178,16 @@ def create_router(db, get_current_user, require_role, create_audit_log, require_
         return out
 
     async def _last_paid(lines: List[Dict[str, Any]]) -> List[Optional[Dict[str, Any]]]:
-        """The last price we paid for each line (by stock item, else by name) on an earlier PO."""
+        """The last price we paid for each line (by stock item, else by name) on an earlier PO, before GST."""
         out: List[Optional[Dict[str, Any]]] = [None] * len(lines)
         keys = [(str(ln.get("inventory_item_id") or ""), str(ln.get("name") or "").strip().lower()) for ln in lines]
-        async for po in db.purchase_orders.find({"status": {"$ne": "rejected"}}, {"items": 1, "supplier_name": 1, "created_at": 1}).sort("created_at", 1):
+        for po in await orders(db):
             for it in po.get("items") or []:
                 iid, nm = str(it.get("inventory_item_id") or ""), str(it.get("name") or "").strip().lower()
                 for i, (kid, knm) in enumerate(keys):
                     if (kid and kid == iid) or (not kid and knm and knm == nm):
                         if _f(it.get("unit_price")) > 0:
-                            out[i] = {"price": _f(it.get("unit_price")), "vendor": po.get("supplier_name"), "date": str(po.get("created_at") or "")[:10]}
+                            out[i] = {"price": unit_cost(it), "vendor": po.get("supplier_name"), "date": po_day(po)}
         return out
 
     async def _out(d: Dict[str, Any], detail: bool = False) -> Dict[str, Any]:
@@ -299,7 +300,7 @@ def create_router(db, get_current_user, require_role, create_audit_log, require_
         if d.get("status") not in OPEN_STATUSES:
             raise HTTPException(status_code=400, detail="This request is closed")
         if d.get("quotes") and len(body.lines) != len(d.get("lines") or []):
-            raise HTTPException(status_code=400, detail="Quotes are already in — remove them before adding or removing lines")
+            raise HTTPException(status_code=400, detail="Quotes are already in. Remove them before adding or removing lines")
         _check_date(body.needed_by, "Needed by")
         lines = [{**ln.model_dump(), "name": ln.name.strip()} for ln in body.lines]
         await db.purchase_requests.update_one({"_id": d["_id"]}, {"$set": {"lines": lines, "title": (body.title or d.get("title") or "")[:120],
@@ -316,7 +317,7 @@ def create_router(db, get_current_user, require_role, create_audit_log, require_
         if v.get("blocked"):
             raise HTTPException(status_code=400, detail=f"{v.get('name')} is blocked: {v.get('blocked_reason') or 'see Vendors'}")
         if any(q.get("vendor_id") == body.vendor_id for q in other_quotes):
-            raise HTTPException(status_code=400, detail=f"There is already a quote from {v.get('name')} — edit that one")
+            raise HTTPException(status_code=400, detail=f"There is already a quote from {v.get('name')}. Edit that one")
         if len(body.lines) != len(d.get("lines") or []):
             raise HTTPException(status_code=400, detail="Give a price for each line (leave it blank if they can't supply it)")
         for ql in body.lines:
@@ -394,16 +395,16 @@ def create_router(db, get_current_user, require_role, create_audit_log, require_
             if user["role"] != "admin":
                 raise HTTPException(status_code=400, detail=f"Get at least {s['min_quotes']} quotes before choosing ({len(quotes)} so far). An admin can go ahead with fewer, with a reason.")
             if len(reason) < 5:
-                raise HTTPException(status_code=400, detail=f"Only {len(quotes)} quote{'s' if len(quotes) != 1 else ''} — say why you are going ahead without {s['min_quotes']}")
+                raise HTTPException(status_code=400, detail=f"Only {len(quotes)} quote{'s' if len(quotes) != 1 else ''}. Say why you are going ahead without {s['min_quotes']}")
         lines = d.get("lines") or []
         totals = quote_totals(lines, chosen)
         if not totals["complete"]:
-            raise HTTPException(status_code=400, detail=f"{chosen['vendor_name']} didn't price every line — choose a complete quote, or edit this one")
+            raise HTTPException(status_code=400, detail=f"{chosen['vendor_name']} didn't price every line. Choose a complete quote, or edit this one")
         info = await _vendor_info([q.get("vendor_id") for q in quotes])
         cmp_ = compare(lines, quotes, info, s["low_rating"])
         was_cheapest = cmp_["cheapest_id"] == chosen["id"]
         if not was_cheapest and len(reason) < 5:
-            raise HTTPException(status_code=400, detail="This isn't the cheapest quote — say why you chose it (better delivery, quality, credit…)")
+            raise HTTPException(status_code=400, detail="This isn't the cheapest quote. Say why you chose it (better delivery, quality, credit…)")
         v = await db.vendors.find_one({"_id": ObjectId(chosen["vendor_id"])}) if ObjectId.is_valid(chosen.get("vendor_id") or "") else None
         if v and v.get("blocked"):
             raise HTTPException(status_code=400, detail=f"{v.get('name')} is blocked")
@@ -421,7 +422,7 @@ def create_router(db, get_current_user, require_role, create_audit_log, require_
         if sv["vs_average"] > 0:
             note += f", ₹{sv['vs_average']:,.0f} below the average quote"
         if not was_cheapest:
-            note += f". Not the cheapest — {reason}"
+            note += f". Not the cheapest: {reason}"
         po = await insert_purchase_order(user, supplier_name=chosen["vendor_name"], supplier_contact=(v or {}).get("phone") or "", items=items,
                                          expected_delivery=exp, notes=note + (f". {d['notes']}" if d.get("notes") else ""), location_id=d.get("location_id"),
                                          extra={"vendor_id": chosen["vendor_id"], "rfq_id": pr_id, "rfq_number": d["number"], "payment_terms": chosen.get("payment_terms")})
@@ -452,10 +453,9 @@ def create_router(db, get_current_user, require_role, create_audit_log, require_
         async for d in db.purchase_requests.find({"status": {"$in": list(OPEN_STATUSES)}, "needed_by": {"$nin": [None, ""]}}):
             nb = str(d.get("needed_by"))[:10]
             if start.isoformat() <= nb <= end.isoformat():
-                out.append({"date": nb, "title": f"Material needed: {d.get('title')}", "detail": f"{d['number']} · {len(d.get('quotes') or [])} quotes",
+                out.append({"date": nb, "title": f"Material needed: {d.get('title')}", "detail": f"{d['number']}, {len(d.get('quotes') or [])} quotes",
                             "source": "purchases", "link": f"/dashboard/purchase-inbound?tab=requests&pr={d['_id']}", "id": f"pr-{d['_id']}"})
-        async for po in db.purchase_orders.find({"status": {"$in": ["pending", "approved"]}, "expected_delivery": {"$nin": [None, ""]}},
-                                                {"expected_delivery": 1, "supplier_name": 1, "po_number": 1}):
+        for po in await orders(db, {"status": {"$in": list(OPEN)}, "expected_delivery": {"$nin": [None, ""]}}):
             ed = str(po.get("expected_delivery"))[:10]
             if start.isoformat() <= ed <= end.isoformat():
                 out.append({"date": ed, "title": f"Delivery due: {po.get('supplier_name')}", "detail": po.get("po_number"), "source": "purchases",

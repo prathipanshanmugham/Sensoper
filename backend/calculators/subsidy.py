@@ -4,37 +4,37 @@ from typing import Dict, Optional
 from .base import num
 
 
+# PM Surya Ghar for homes (MNRE operational guidelines): ₹30,000 a kW up to 2 kW, ₹18,000 for the third kW, at most ₹78,000.
+# Part of a kW counts in proportion: 1.5 kW → ₹45,000, 2.5 kW → ₹69,000. The government pays it into the customer's bank
+# account after commissioning; it never reduces what the customer pays the installer.
+SURYA_GHAR_STEPS = [{"upto_kw": 1, "amount": 30000}, {"upto_kw": 2, "amount": 60000}, {"upto_kw": 3, "amount": 78000}]
+
+
+def surya_ghar_amount(kw: float, config: Optional[Dict] = None) -> int:
+    """The subsidy for a system size. The configured table gives the amount at whole sizes; sizes between two rows are
+    worked out in proportion (they used to drop to the row below, so 2.5 kW got the 2 kW amount)."""
+    kw = max(0.0, num(kw))
+    cfg = (config or {}).get("pm_surya_ghar") or {}
+    points = sorted(((num(s.get("upto_kw")), num(s.get("amount"))) for s in cfg.get("slabs") or SURYA_GHAR_STEPS), key=lambda x: x[0])
+    amount, last_kw, last_amt = 0.0, 0.0, 0.0
+    for size, amt in points:
+        if kw >= size:
+            amount = amt
+        elif size > last_kw:
+            amount = last_amt + (amt - last_amt) * (kw - last_kw) / (size - last_kw)
+            break
+        last_kw, last_amt = size, amt
+    return round(min(amount, num(cfg.get("cap"), 78000)))
+
+
 def pm_surya_ghar_subsidy(system_size_kw: float, category: str = "Domestic",
                           system_type: str = "on-grid", config: Optional[Dict] = None) -> Dict:
-    """PM Surya Ghar Muft Bijli Yojana — Feb 2026 schedule.
-
-    Residential on-grid only; cap ₹78,000. Config can override slabs & cap.
-    """
+    """PM Surya Ghar: Muft Bijli Yojana — homes with a grid-connected system only."""
     kw = max(0, num(system_size_kw))
-    if system_type != "on-grid" or category != "Domestic" or kw <= 0:
-        return {"amount": 0, "eligible": False, "reason": "Not eligible (only residential on-grid)"}
-
-    cfg = (config or {}).get("pm_surya_ghar", {}) or {}
-    cap = num(cfg.get("cap", 78000), 78000)
-
-    # Default slabs: ₹30k for first kW, ₹18k for 2nd kW, ₹6k for 3rd kW, capped at 3 kW
-    slabs = cfg.get("slabs") or [
-        {"upto_kw": 1, "amount": 30000},
-        {"upto_kw": 2, "amount": 48000},
-        {"upto_kw": 3, "amount": 78000},
-    ]
-    slabs = sorted(slabs, key=lambda s: num(s.get("upto_kw", 0)))
-
-    amount = 0
-    for s in slabs:
-        if kw >= num(s["upto_kw"]):
-            amount = num(s["amount"])
-        else:
-            # Partial slab — interpolate linearly for partial kW is not how PM Surya Ghar works
-            # (it's an actual-kW schedule), so we take the previous fully-achieved band
-            break
-    amount = min(amount, cap)
-    return {"amount": round(amount), "eligible": True, "cap": cap}
+    if system_type not in ("on-grid", "hybrid") or category != "Domestic" or kw <= 0:
+        return {"amount": 0, "eligible": False, "reason": "Not eligible (only homes with a grid-connected system)"}
+    cap = num(((config or {}).get("pm_surya_ghar") or {}).get("cap"), 78000)
+    return {"amount": surya_ghar_amount(kw, config), "eligible": True, "cap": cap}
 
 
 def pm_kusum_subsidy(pump_kw: float, component: str = "B",

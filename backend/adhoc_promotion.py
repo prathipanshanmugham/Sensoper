@@ -90,7 +90,7 @@ def create_router(db, get_current_user, require_role, create_audit_log, build_co
         for si in _adhoc_lines(p):
             lines.append({**{k: si.get(k) for k in ("line_id", "name", "description", "category", "specification", "unit_price", "gst_percentage", "hsn_code", "quantity", "supplier_hint", "promoted", "promoted_inventory_item_id", "sku_code")},
                           "similar": [] if si.get("promoted") else similar_items(si.get("name", ""), inventory)})
-        invoice = await db.project_invoices.find_one({"project_id": project_id}, {"invoice_number": 1})
+        invoice = await db.project_invoices.find_one({"project_id": project_id, "status": {"$ne": "cancelled"}}, {"invoice_number": 1})
         return {"project_status": p.get("status"), "can_promote": p.get("status") in CONFIRMED_STATUSES,
                 "invoice_number": invoice.get("invoice_number") if invoice else None, "lines": lines}
 

@@ -4,7 +4,6 @@ truth for cost/margin/GST). Adds: category-aware grouped list driven by `invento
 with an audit trail in `price_history`, per-item history, and a one-shot category normaliser."""
 from __future__ import annotations
 
-import re
 from datetime import datetime, timezone
 from typing import Any
 
@@ -12,7 +11,14 @@ from bson import ObjectId
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
+from business_numbers import sell_price
+from categories import ALIASES, norm_key as _norm_key
+from guard import oid
+from locations import location_allowed, location_scope_filter
+from quick_calc import MAX_GST_PCT, MAX_MARGIN_PCT
+
 UNCATEGORISED = "uncategorised"
+CLEARABLE = ("margin_pct", "gst_percentage", "hsn_code")          # these can be emptied again
 PRICE_FIELDS = ("unit_price", "margin_pct", "gst_percentage", "hsn_code", "active")
 
 
@@ -34,31 +40,6 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def _slugify(v: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "_", (v or "").strip().lower()).strip("_")
-
-
-def _norm_key(v: str) -> str:
-    """Loose key for matching stray categories: lowercase, no separators, singularised."""
-    k = re.sub(r"[^a-z0-9]", "", (v or "").lower())
-    for suffix in ("ies", "es", "s"):
-        if k.endswith(suffix) and len(k) > len(suffix) + 2:
-            k = k[: -len(suffix)] + ("y" if suffix == "ies" else "")
-            break
-    return k
-
-
-ALIASES = {  # hand-picked synonyms → canonical slug (keys are _norm_key'd)
-    "panel": "solar_panels", "solarpanel": "solar_panels", "module": "solar_panels", "pvmodule": "solar_panels",
-    "inverter": "inverters", "microinverter": "inverters",
-    "battery": "batteries", "storage": "batteries",
-    "structure": "mounting_structures", "mounting": "mounting_structures", "mountingstructure": "mounting_structures", "racking": "mounting_structures",
-    "cable": "cables_accessories", "wire": "cables_accessories", "accessory": "cables_accessories", "cableaccessory": "cables_accessories", "consumable": "cables_accessories",
-    "pump": "pumps", "solarpump": "pumps",
-    "bo": "bos", "balanceofsystem": "bos",
-}
-
-
 def compute_row(item: dict[str, Any], cat_labels: dict[str, str]) -> dict[str, Any]:
     """Iter 52: no blanket defaults — a missing margin/GST is reported as missing, never silently filled."""
     raw_margin = item.get("margin_pct")
@@ -68,10 +49,13 @@ def compute_row(item: dict[str, Any], cat_labels: dict[str, str]) -> dict[str, A
     margin = 0.0 if margin_missing else float(raw_margin)
     cost = float(item.get("unit_price") or 0)
     gst = 0.0 if gst_missing else float(raw_gst)
-    selling = round(cost * (1 + margin / 100), 2)
+    selling = sell_price(item)
     wattage = ((item.get("specs") or {}).get("wattage")) if isinstance(item.get("specs"), dict) else None
     cat = item.get("category") or ""
-    known = cat in cat_labels
+    known, service = cat in cat_labels, bool(item.get("is_service"))
+    # what keeps it from being quoted. ₹1 or less is what Odoo gives an item nobody has priced; its own entries for tips, gift cards and
+    # down payments are no goods, so nothing is missing on them
+    gaps = [] if service and cost <= 0 else [w for w, bad in (("cost", cost <= 1), ("margin", margin_missing), ("GST", gst_missing), ("price", not margin_missing and cost > 1 and selling <= 1)) if bad]
     return {
         "id": str(item["_id"]), "name": item.get("name"), "sku_code": item.get("sku_code"), "hsn_code": item.get("hsn_code"),
         "category": cat if known else UNCATEGORISED, "raw_category": cat, "category_label": cat_labels.get(cat, cat or "Uncategorised"),
@@ -81,7 +65,7 @@ def compute_row(item: dict[str, Any], cat_labels: dict[str, str]) -> dict[str, A
         "gst_pct": None if gst_missing else gst, "gst_missing": gst_missing,
         "gst_amount": None if (gst_missing or margin_missing) else round(selling * gst / 100, 2),
         "price_incl_gst": None if (gst_missing or margin_missing) else round(selling * (1 + gst / 100), 2),
-        "pricing_complete": not (margin_missing or gst_missing),
+        "pricing_complete": not gaps, "gaps": gaps, "is_service": service,
         "updated_at": item.get("updated_at"),
     }
 
@@ -95,9 +79,8 @@ def create_router(db, get_current_user, require_role, create_audit_log):
 
     @router.get("/pricelist")
     async def list_pricelist(request: Request, search: str | None = None, category: str | None = None, status: str = "active"):
-        await get_current_user(request)
         labels = await _cat_labels()
-        q: dict[str, Any] = {}
+        q: dict[str, Any] = location_scope_filter(await get_current_user(request))
         if status == "active":
             q["active"] = {"$ne": False}
         elif status == "archived":
@@ -122,16 +105,18 @@ def create_router(db, get_current_user, require_role, create_audit_log):
                 "total": sum(counts.values()), "items": rows}
 
     async def _apply(user, item: dict[str, Any], changes: dict[str, Any], source: str) -> dict[str, Any]:
-        changes = {k: v for k, v in changes.items() if k in PRICE_FIELDS and v is not None}
-        if "unit_price" in changes and changes["unit_price"] < 0:
-            raise HTTPException(status_code=400, detail="Cost price cannot be negative")
-        if "margin_pct" in changes and changes["margin_pct"] < -100:
-            raise HTTPException(status_code=400, detail="Margin cannot be below -100%")
-        if "gst_percentage" in changes and not 0 <= changes["gst_percentage"] <= 100:
-            raise HTTPException(status_code=400, detail="GST % must be between 0 and 100")
-        if "hsn_code" in changes:
+        changes = {k: v for k, v in changes.items() if k in PRICE_FIELDS and (v is not None or k in CLEARABLE)}
+        if changes.get("hsn_code") is not None:
             changes["hsn_code"] = changes["hsn_code"].strip() or None
-        if not changes:
+        # the same limits as the item form (99% GST used to pass here)
+        if changes.get("unit_price", 0) < 0:
+            raise HTTPException(status_code=400, detail="The cost can't be below 0")
+        if changes.get("margin_pct") is not None and not -100 < changes["margin_pct"] <= MAX_MARGIN_PCT:
+            raise HTTPException(status_code=400, detail=f"{item.get('name')}: the margin must be a % up to {MAX_MARGIN_PCT:g}")
+        if changes.get("gst_percentage") is not None and not 0 <= changes["gst_percentage"] <= MAX_GST_PCT:
+            raise HTTPException(status_code=400, detail=f"GST must be a % from 0 to {MAX_GST_PCT:g}")
+        changes = {k: v for k, v in changes.items() if v != (item.get(k) if k != "active" else item.get(k) is not False)}
+        if not changes:          # nothing new: no line in the price history either
             return item
         before = {k: item.get(k) for k in changes}
         changes["updated_at"] = _now()
@@ -146,12 +131,10 @@ def create_router(db, get_current_user, require_role, create_audit_log):
     @router.put("/pricelist/items/{item_id}")
     async def update_price(item_id: str, payload: PriceUpdate, request: Request):
         user = await require_role("admin", "manager")(request)
-        if not ObjectId.is_valid(item_id):
-            raise HTTPException(status_code=400, detail="Invalid item id")
-        item = await db.inventory_items.find_one({"_id": ObjectId(item_id)})
+        item = await db.inventory_items.find_one({"_id": oid(item_id, "Item")})
         if not item:
             raise HTTPException(status_code=404, detail="Item not found")
-        updated = await _apply(user, item, payload.dict(exclude_unset=True), "inline_edit")
+        updated = await _apply(user, item, payload.model_dump(exclude_unset=True), "inline_edit")
         return compute_row(updated, await _cat_labels())
 
     @router.post("/pricelist/bulk")
@@ -164,7 +147,14 @@ def create_router(db, get_current_user, require_role, create_audit_log):
             raise HTTPException(status_code=400, detail="Select at least one item")
         labels = await _cat_labels()
         rows = []
-        for item in await db.inventory_items.find({"_id": {"$in": oids}}).to_list(5000):
+        picked = [i for i in await db.inventory_items.find({"_id": {"$in": oids}}).to_list(5000) if location_allowed(user, i.get("location_id"))]
+        if payload.action == "adjust_margin_pts":          # all of them or none: one item over the limit used to stop the rest half way
+            over = [i.get("name") for i in picked if i.get("margin_pct") is not None and not -100 < float(i["margin_pct"]) + payload.value <= MAX_MARGIN_PCT]
+            if over:
+                raise HTTPException(status_code=400, detail=f"That would make the margin of {', '.join(over[:3])} impossible. Nothing was changed.")
+        if payload.action == "adjust_price_pct" and not -100 < payload.value <= 500:
+            raise HTTPException(status_code=400, detail="Change the cost by a % between -100 and 500")
+        for item in picked:
             if payload.action == "set_margin":
                 changes = {"margin_pct": round(payload.value, 2)}
             elif payload.action == "adjust_margin_pts":
@@ -177,7 +167,7 @@ def create_router(db, get_current_user, require_role, create_audit_log):
             else:
                 changes = {"unit_price": round(float(item.get("unit_price") or 0) * (1 + payload.value / 100), 2)}
             rows.append(compute_row(await _apply(user, item, changes, f"bulk_{payload.action}"), labels))
-        return {"updated": len(rows), "items": rows}
+        return {"updated": len(rows), "skipped": len(picked) - len(rows), "items": rows}
 
     @router.get("/pricelist/items/{item_id}/history")
     async def price_item_history(item_id: str, request: Request):
@@ -232,7 +222,7 @@ def create_router(db, get_current_user, require_role, create_audit_log):
         slug = payload.get("category")
         if not await db.inventory_categories.find_one({"slug": slug}):
             raise HTTPException(status_code=400, detail="Unknown category")
-        r = await db.inventory_items.update_one({"_id": ObjectId(item_id)}, {"$set": {"category": slug, "updated_at": _now()}})
+        r = await db.inventory_items.update_one({"_id": oid(item_id, "Item")}, {"$set": {"category": slug, "updated_at": _now()}})
         if r.matched_count == 0:
             raise HTTPException(status_code=404, detail="Item not found")
         await create_audit_log(user["id"], user["name"], "update", "inventory_item", item_id, None, {"category": slug})

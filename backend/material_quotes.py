@@ -23,6 +23,7 @@ from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 
 import notify
+from gst_state import clean_gstin
 from locations import location_allowed, location_scope_filter
 from sales import _check_lines, _price_lines, _round, _sale_totals
 from website import OPEN_STATUSES, STATUSES, mobile
@@ -74,11 +75,13 @@ def _oid(v: Any, what: str = "quotation") -> ObjectId:
 
 
 def terms_from_html(content: str) -> List[str]:
-    """The lines of a Terms & Conditions template (an HTML list or plain lines)."""
-    items = re.findall(r"<li[^>]*>(.*?)</li>", content or "", flags=re.S | re.I)
-    if not items:
-        items = re.split(r"<br\s*/?>|</p>|\n", content or "", flags=re.I)
-    out = [html.unescape(_clean(i, 400)) for i in items]
+    """The lines of a terms template, in the order they were written: list items, paragraphs and headings alike (the same lines the
+    printed quotations use)."""
+    text = content or ""
+    if re.search(r"<(li|p|h[1-6]|div|tr)\b", text, flags=re.I):
+        text = re.sub(r"\s*\n\s*", " ", text)
+    text = re.sub(r"</(li|p|h[1-6]|div|tr)>|<br\s*/?>", "\n", text, flags=re.I)
+    out = [html.unescape(_clean(line, 400)) for line in text.split("\n")]
     return [t for t in out if t][:30]
 
 
@@ -260,9 +263,10 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
             phone = mobile(phone) or ""
             if not phone:
                 raise HTTPException(status_code=400, detail="Enter a 10-digit mobile number, or leave the phone empty")
-        gstin = re.sub(r"\s", "", (c.gstin or "")).upper()
-        if gstin and not re.match(r"^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$", gstin):
-            raise HTTPException(status_code=400, detail="That GSTIN doesn't look right — it has 15 characters, like 33ABCDE1234F1Z5")
+        try:
+            gstin = clean_gstin(c.gstin)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
         email = _clean(c.email, 120)
         if email and not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", email):
             raise HTTPException(status_code=400, detail="That email doesn't look right")
@@ -294,10 +298,13 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
             "item_count": len(lines),
         })
         if sees_cost:
-            cost = sum(float(l.get("cost_price") or 0) * float(l.get("quantity") or 0) for l in q.get("lines") or [])
-            taxable = float(q.get("taxable_value") or 0)
-            out["margin_amount"] = _round(taxable - cost)
-            out["margin_pct"] = _round((taxable - cost) / taxable * 100) if taxable > 0 else 0
+            # only lines whose cost is known: one typed by hand used to count its whole price as profit
+            known = [l for l in q.get("lines") or [] if float(l.get("cost_price") or 0) > 0]
+            cost = sum(float(l["cost_price"]) * float(l.get("quantity") or 0) for l in known)
+            sold = sum(float(l.get("taxable_value") if l.get("taxable_value") is not None else float(l.get("line_total") or 0) - float(l.get("gst_amount") or 0)) for l in known)
+            out["margin_amount"] = _round(sold - cost) if known else None
+            out["margin_pct"] = _round((sold - cost) / sold * 100) if known and sold > 0 else None
+            out["cost_unknown_lines"] = [l.get("name") for l in q.get("lines") or [] if float(l.get("cost_price") or 0) <= 0]
             out["below_cost_lines"] = [l.get("name") for l in q.get("lines") or []
                                        if float(l.get("cost_price") or 0) > 0 and float(l.get("margin_amount") or 0) < 0]
         return out
@@ -386,7 +393,7 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
             o = {"id": str(r["_id"]), "name": r.get("name"), "sku_code": r.get("sku_code") or "", "hsn_code": r.get("hsn_code") or "",
                  "category": r.get("category") or "", "brand": brands.get(str(r.get("brand_id") or "")) or "",
                  "stock": r.get("quantity", 0), "gst_percentage": r.get("gst_percentage"), "selling_price": sell,
-                 "price_missing": sell is None, "unit": "Nos"}
+                 "price_missing": sell is None, "unit": r.get("unit") or "Nos"}
             if sees_cost:
                 o.update({"cost_price": float(r.get("unit_price") or 0), "margin_pct": r.get("margin_pct")})
             out.append(o)
@@ -455,7 +462,7 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
         doc["_id"] = res.inserted_id
         if lead:
             await db.website_leads.update_one({"_id": lead["_id"]}, {"$inc": {"quote_count": 1}})
-            await _lead_log(str(lead["_id"]), f"Quotation {doc['number']} made — {inr(doc['grand_total'])}", user)
+            await _lead_log(str(lead["_id"]), f"Quotation {doc['number']} made: {inr(doc['grand_total'])}", user)
         return _out(doc, await _sees_cost(user))
 
     @router.put("/material-quotes/{quote_id}")
@@ -463,12 +470,12 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
         user = await get_current_user(request)
         q = await _quote_for(user, quote_id)
         if q.get("read_only"):
-            raise HTTPException(status_code=400, detail="This quotation comes from Odoo and changes there — copy it to make a Sensoper quotation")
+            raise HTTPException(status_code=400, detail="This quotation comes from Odoo and changes there. Copy it to make a Sensoper quotation")
         if q.get("status") == "converted":
-            raise HTTPException(status_code=400, detail="This quotation is already a sale — make a copy to quote again")
+            raise HTTPException(status_code=400, detail="This quotation is already a sale. Make a copy to quote again")
         body.location_id = q.get("location_id")
         if body.lead_id and body.lead_id != q.get("lead_id"):
-            raise HTTPException(status_code=400, detail="A quotation stays with the lead it was made for — make a copy for another lead")
+            raise HTTPException(status_code=400, detail="A quotation stays with the lead it was made for. Make a copy for another lead")
         body.lead_id = q.get("lead_id")
         customer = _customer(body)
         priced = await _price(body, user)
@@ -483,7 +490,7 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
             push["text"] = f"Revised to R{upd['revision']} (was {QUOTE_STATUSES.get(q.get('status'))})"
         await db.material_quotes.update_one({"_id": q["_id"]}, {"$set": upd, "$push": {"history": push}})
         if "revision" in upd:
-            await _lead_log(q.get("lead_id"), f"Quotation {q.get('number')} revised to R{upd['revision']} — {inr(upd['grand_total'])}", user)
+            await _lead_log(q.get("lead_id"), f"Quotation {q.get('number')} revised to R{upd['revision']}: {inr(upd['grand_total'])}", user)
         return _out(await db.material_quotes.find_one({"_id": q["_id"]}), await _sees_cost(user))
 
     @router.post("/material-quotes/{quote_id}/status")
@@ -492,7 +499,7 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
         q = await _quote_for(user, quote_id)
         st = body.status
         if q.get("read_only"):
-            raise HTTPException(status_code=400, detail="This quotation comes from Odoo — its status changes there")
+            raise HTTPException(status_code=400, detail="This quotation comes from Odoo, its status changes there")
         if st not in ("draft", "sent", "accepted", "rejected"):
             raise HTTPException(status_code=400, detail="A quotation becomes Sold only by making the sale from it")
         if q.get("status") == "converted":
@@ -535,7 +542,7 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
         if st == "rejected":
             upd["reject_reason"] = reason
         await db.material_quotes.update_one({"_id": q["_id"]}, {"$set": upd, "$push": {"history": {
-            "at": now, "by": by, "text": f"Marked {QUOTE_STATUSES[st].lower()}" + (f" — {reason}" if reason else "")}}})
+            "at": now, "by": by, "text": f"Marked {QUOTE_STATUSES[st].lower()}" + (f": {reason}" if reason else "")}}})
         label = f"{q.get('number')}{'-R' + str(q['revision']) if q.get('revision') else ''}"
         lead_id = q.get("lead_id")
         if lead_id and ObjectId.is_valid(lead_id):
@@ -543,8 +550,8 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
             extra: Dict[str, Any] = {}
             if st == "sent" and lead and lead.get("status") in ("new", "contacted", "site_visit"):
                 extra["status"] = "quoted"
-            text = {"sent": f"Quotation {label} sent — {inr(q.get('grand_total', 0))}", "accepted": f"Quotation {label} accepted",
-                    "rejected": f"Quotation {label} not accepted" + (f" — {reason}" if reason else ""),
+            text = {"sent": f"Quotation {label} sent: {inr(q.get('grand_total', 0))}", "accepted": f"Quotation {label} accepted",
+                    "rejected": f"Quotation {label} not accepted" + (f": {reason}" if reason else ""),
                     "draft": f"Quotation {label} back to draft"}[st]
             await _lead_log(lead_id, text, user, extra)
             if extra.get("status"):
@@ -603,21 +610,41 @@ async def mark_converted(db, quote_id: Optional[str], sale_id: str, invoice_numb
         {"_id": ObjectId(str(quote_id)), "status": {"$ne": "converted"}},
         {"$set": {"status": "converted", "converted_at": now, "converted_on": today_ist(), "sale_id": sale_id,
                   "invoice_number": invoice_number, "sale_total": grand_total, "updated_at": now},
-         "$push": {"history": {"at": now, "by": by, "text": f"Sold — invoice {invoice_number}"}}})
+         "$push": {"history": {"at": now, "by": by, "text": f"Sold, invoice {invoice_number}"}}})
     if not q or not q.get("lead_id") or not ObjectId.is_valid(q["lead_id"]):
         return
     lead = await db.website_leads.find_one({"_id": ObjectId(q["lead_id"])}, {"status": 1, "value": 1})
     if not lead:
         return
     upd: Dict[str, Any] = {"updated_at": now}
-    log = [{"at": now, "by": by, "by_id": user.get("id"), "type": "sale", "text": f"Sale {invoice_number} made from quotation {q.get('number')} — {inr(grand_total)}"}]
+    log = [{"at": now, "by": by, "by_id": user.get("id"), "type": "sale", "text": f"Sale {invoice_number} made from quotation {q.get('number')}: {inr(grand_total)}"}]
     if lead.get("status") in OPEN_STATUSES:
         upd.update({"status": "won", "closed_at": now, "follow_up_on": None, "follow_up_at": None, "follow_up_note": ""})
-        if not lead.get("value"):
-            upd["value"] = round(float(grand_total or 0), 2)
+        if float(grand_total or 0) > 0:
+            upd["value"] = round(float(grand_total), 2)          # what it was sold for, not the first guess
         log.append({"at": now, "by": by, "by_id": user.get("id"), "type": "status", "text": f"Moved to {STATUSES['won']}"})
         await notify.clear(db, "lead_follow_up", "lead", q["lead_id"])
     await db.website_leads.update_one({"_id": lead["_id"]}, {"$set": upd, "$push": {"activity": {"$each": log}}})
+
+
+async def reopen_sold(db, quote_id: str, sale_id: str, invoice_number: str, user: Dict[str, Any]) -> None:
+    """The sale made from a quotation was cancelled: the quotation is Confirmed again (it can be billed again) and its lead goes
+    back to Quoted — unless something else has happened to them since."""
+    if not ObjectId.is_valid(str(quote_id)):
+        return
+    now, by = _iso(), user.get("name") or "Someone"
+    q = await db.material_quotes.find_one_and_update(
+        {"_id": ObjectId(str(quote_id)), "status": "converted", "sale_id": sale_id},
+        {"$set": {"status": "accepted", "updated_at": now}, "$unset": {"converted_at": "", "converted_on": "", "sale_id": "", "invoice_number": "", "sale_total": ""},
+         "$push": {"history": {"at": now, "by": by, "text": f"Sale {invoice_number} was cancelled. Confirmed again, not billed"}}})
+    await db.recent_saves.delete_one({"_id": f"sale:quote:{quote_id}"})      # it can be billed again straight away
+    if not q or not q.get("lead_id") or not ObjectId.is_valid(q["lead_id"]):
+        return
+    if await db.material_quotes.find_one({"lead_id": q["lead_id"], "status": "converted"}, {"_id": 1}):
+        return      # another quotation for this customer was sold: the lead is still won
+    await db.website_leads.update_one({"_id": ObjectId(q["lead_id"]), "status": "won"}, {
+        "$set": {"status": "quoted", "closed_at": None, "updated_at": now},
+        "$push": {"activity": {"$each": [{"at": now, "by": by, "by_id": user.get("id"), "type": "status", "text": f"Sale {invoice_number} was cancelled. Moved back to {STATUSES['quoted']}"}]}}})
 
 
 async def ensure_indexes(db) -> None:

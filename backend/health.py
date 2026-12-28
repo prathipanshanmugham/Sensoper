@@ -1,14 +1,21 @@
-"""Company Health Score — 5-pillar composite (Sales / Profit / Cash / Ops / Team).
+"""Company health score — five parts (sales, profit, cash, operations, team), each the average of a few measures.
 
-All weights, targets, thresholds are read from `db.health_config` (singleton),
-so the CEO can retune targets without a deploy. Snapshots are persisted monthly
-in `db.health_snapshots` so the trend line reflects real history.
+gather() reads the measures from the same definitions as every other page; compute() turns them into scores against the targets
+in `db.health_config`, which the owner can change without a deploy. A measure with nothing to go on (no finished project yet, no
+stock levels set) is left out instead of counting as 0. Monthly snapshots are kept in `db.health_snapshots`.
 """
 from __future__ import annotations
-from datetime import datetime, timezone, timedelta
-from collections import defaultdict
-from project_numbers import project_margin
 
+from datetime import date, timedelta
+from typing import Any, Dict, Optional
+
+import money
+from approvals_inbox import pending_items
+from audit_rules import is_done
+from business_numbers import by_person, is_stock_item, low_level, low_stock, pipeline, sold, summary, win_rate
+import workdays
+from dates import add_months, between, days_between, ist_day, month_start, now_iso, today_ist
+from project_numbers import FIELDS, installed_day, margin_pct, won_day
 
 DEFAULT_HEALTH_CONFIG = {
     "_id": "singleton",
@@ -28,290 +35,135 @@ DEFAULT_HEALTH_CONFIG = {
         "on_time_delivery_pct": 90,
         "target_conversion_pct": 35,
         "monthly_growth_target_pct": 8,
+        "avg_ticket_target": 300000,
     },
     "bands": {"strong": 80, "healthy": 65, "attention": 50},
     "top_debtor_max_share_pct": 30,
 }
+PILLARS = ("sales_growth", "profitability", "cash_collections", "operations", "team_compliance")
 
 
-def _clip(x, lo=0, hi=100):
-    try:
-        return max(lo, min(hi, float(x)))
-    except Exception:
-        return lo
+def _clip(x: float) -> float:
+    return max(0.0, min(100.0, float(x)))
 
 
-def _pct(numerator, denominator):
-    if not denominator: return 0
-    try: return (numerator / denominator) * 100
-    except Exception: return 0
+def _pct(part: float, whole: float) -> Optional[float]:
+    return part / whole * 100 if whole else None
 
 
-def _score_ratio(actual, target, inverse=False):
-    """Score 0-100 based on how close `actual` is to `target`.
-    inverse=True → lower actual is better (e.g. overdue %)."""
-    if target is None or target <= 0:
-        return 100 if (actual or 0) == 0 else 0
-    if inverse:
-        # actual=0 → 100, actual=target → 60, actual=2×target → 20
-        r = (actual or 0) / target
-        return _clip(100 - r * 50)
-    r = (actual or 0) / target
-    return _clip(r * 100)
+def more_is_better(actual: Optional[float], target: float) -> Optional[float]:
+    """100 at the target or above, in proportion below it."""
+    return None if actual is None else 100.0 if not target else _clip(actual / target * 100)
 
 
-def compute_pillars(projects, credits, inv_items, approvals, health_cfg,
-                    daily_updates=None, weekly_audits=None, brand_returns=None):
-    now = datetime.now(timezone.utc)
-    month_key = now.strftime("%Y-%m")
-    last_month = (now - timedelta(days=30)).strftime("%Y-%m")
-    six_months_ago = (now - timedelta(days=180)).strftime("%Y-%m")
-    twelve_months_ago = (now - timedelta(days=365)).strftime("%Y-%m")
+def less_is_better(actual: Optional[float], limit: float) -> Optional[float]:
+    """100 at zero, 50 at the limit, 0 at twice the limit."""
+    return None if actual is None else _clip(100 - (actual or 0) / limit * 50) if limit else (100.0 if not actual else 0.0)
 
-    targets = health_cfg.get("targets", {}) or {}
-    weights = health_cfg.get("weights", {}) or {}
-    breakdown = {}
 
-    # ── Aggregations ──────────────────────────────────────────────────
-    revenue_by_month = defaultdict(float)
-    projects_by_month = defaultdict(int)
-    wins_by_month = defaultdict(int)
-    leads_by_month = defaultdict(int)
-    margins = []
-    below_min_margin = 0
-    completed_on_time = 0
-    completed_delayed = 0
-    ticket_sizes = []
-    quote_pipeline_value = 0
-    active_targets = targets.get("monthly_revenue_target", 0)
-    min_margin = targets.get("minimum_acceptable_margin_pct", 12)
-    on_time_target = targets.get("on_time_delivery_pct", 90)
+async def gather(db, user: Dict[str, Any], loc: Dict[str, Any], limits: Optional[Dict[str, Any]] = None, today: Optional[date] = None) -> Dict[str, Any]:
+    today = today or today_ist()
+    this, half = month_start(today), add_months(month_start(today), -5)
+    last, last_to = add_months(this, -1), add_months(this, -1) + (today - this)
+    projects = await db.projects.find({**loc, "deleted_at": {"$exists": False}}, {**FIELDS, "rejected_at": 1, "updated_at": 1}).to_list(None)
+    rows = await sold(db, loc, half.isoformat(), None, projects)
+    t, h = today.isoformat(), half.isoformat()
+    month = summary([r for r in rows if r["day"] >= this.isoformat()])
+    before = summary([r for r in rows if last.isoformat() <= r["day"] <= min(last_to, this - timedelta(days=1)).isoformat()])       # the same days of last month
+    six = summary(rows)
+    won = [p for p in projects if p.get("status") in ("approved", "completed") and won_day(p) >= h]
+    lost = sum(1 for p in projects if p.get("status") == "rejected" and ist_day(p.get("rejected_at") or p.get("updated_at")) >= h)
+    q_won = await db.material_quotes.count_documents({**loc, "status": "converted", "converted_on": {"$gte": h}})
+    q_lost = await db.material_quotes.count_documents({**loc, "status": "rejected", "rejected_at": {"$gte": h}})
+    pipe = await pipeline(db, loc, projects)
+    judged = [r for r in rows if r["known"] > 0]
+    owed = money.owed_summary(await money.dues(db, loc, today))
+    quarter = sum(r["value"] for r in rows if r["day"] >= (today - timedelta(days=90)).isoformat())
+    finished = [p for p in projects if p.get("status") == "completed" and between(installed_day(p), h, t)]
+    limit = int((limits or {}).get("max_project_duration_days") or 90)
+    waiting = await pending_items(db, user)
+    kept = [i for i in await db.inventory_items.find({**loc, "active": {"$ne": False}}, {"quantity": 1, "reorder_level": 1, "category": 1, "is_service": 1, "active": 1}).to_list(None) if is_stock_item(i) and low_level(i) > 0]
+    returns = await db.brand_returns.count_documents({**loc, "created_at": {"$gte": h}})
+    people = by_person(rows)
+    return {"month": month, "last_month": before, "six": six, "won": len(won) + q_won, "lost": lost + q_lost, "pipeline": pipe["quotes"]["value"] + pipe["projects"]["value"],
+            "margins": [margin_pct(r["profit"], r["known"]) for r in judged], "ticket": six["value"] / six["count"] if six["count"] else None, "owed": owed,
+            "days_of_sales": owed["total"] / (quarter / 90) if quarter > 0 else None, "finished": len(finished), "on_time": sum(1 for p in finished if days_between(won_day(p), installed_day(p)) <= limit), "limit_days": limit,
+            "waiting": len(waiting), "waiting_long": sum(1 for i in waiting if days_between(i.get("requested_at"), today) > 3), "with_level": len(kept), "low": len(await low_stock(db, loc)),
+            "returns": returns, "sales_count": six["count"], "top_person": people[0]["value"] if people else 0, "people_total": sum(p["value"] for p in people), "people": len(people), **await _team(db, today)}
 
-    for p in projects:
-        created = (p.get("created_at") or "")[:7]
-        status = p.get("status", "draft")
-        cost = p.get("cost_estimation", {}).get("total_cost", 0)
-        margin_amt = project_margin(p)
-        if created:
-            projects_by_month[created] += 1
-            if status != "draft":
-                leads_by_month[created] += 1
-            if status in ("approved", "completed"):
-                wins_by_month[created] += 1
-                revenue_by_month[created] += cost
-                ticket_sizes.append(cost)
-                if cost > 0:
-                    m_pct = (margin_amt / cost) * 100
-                    margins.append(m_pct)
-                    if m_pct < min_margin:
-                        below_min_margin += 1
-        # pipeline for next period
-        if status in ("submitted",) and created and created >= last_month:
-            quote_pipeline_value += cost
 
-        # on-time delivery
-        if status == "completed":
-            inst = p.get("installation_date")
-            comm = p.get("commissioning_date") or p.get("completed_at")
-            if inst and comm:
-                try:
-                    delta = (datetime.fromisoformat(comm.replace("Z", "+00:00")) - datetime.fromisoformat(inst.replace("Z", "+00:00"))).days
-                    (completed_on_time if delta <= 30 else completed_delayed).__iadd__(1) if False else None
-                    if delta <= 30: completed_on_time += 1
-                    else: completed_delayed += 1
-                except Exception:
-                    completed_on_time += 1
+async def _team(db, today: date) -> Dict[str, Any]:
+    """Daily reports sent against the ones due (each person's working days since they joined: no Sundays, holidays or leave), and
+    audits closed, in 30 days."""
+    from core import daily_report_required
+    since = today - timedelta(days=29)
+    days = [since + timedelta(days=n) for n in range(30)]
+    due, work = {}, await workdays.load(db, since, today)
+    async for u in db.users.find({"active": {"$ne": False}}, {"role": 1, "created_at": 1, "daily_report_required": 1}):
+        if daily_report_required(u):
+            uid = str(u["_id"])
+            due[uid] = sum(1 for d in days if d.isoformat() >= ist_day(u.get("created_at")) and not work.off(uid, d) and work.away(uid, d.isoformat()) != "leave")
+    sent = await db.daily_reports.count_documents({"user_id": {"$in": list(due)}, "date": {"$gte": since.isoformat(), "$lte": today.isoformat()}})
+    audits = await db.audits.find({"created_at": {"$gte": since.isoformat()}}, {"status": 1, "issues": 1}).to_list(None)
+    return {"reports_due": sum(due.values()), "reports_sent": sent, "audits": len(audits), "audits_closed": sum(1 for a in audits if is_done(a))}
 
-    this_month_revenue = revenue_by_month.get(month_key, 0)
-    last_month_revenue = revenue_by_month.get(last_month, 0)
 
-    # ── PILLAR 1 · Sales & Growth ─────────────────────────────────────
-    revenue_vs_target = _score_ratio(this_month_revenue, active_targets)
-    mom_growth = _pct(this_month_revenue - last_month_revenue, last_month_revenue)
-    mom_score = _clip(50 + mom_growth * 2)  # +/- 25% growth maps roughly to 0-100
-    # Conversion (6-month baseline)
-    leads_6m = sum(v for k, v in leads_by_month.items() if k >= six_months_ago)
-    wins_6m = sum(v for k, v in wins_by_month.items() if k >= six_months_ago)
-    conv_6m = _pct(wins_6m, leads_6m)
-    conv_score = _score_ratio(conv_6m, targets.get("target_conversion_pct", 35))
-    # Pipeline coverage (submitted quotes vs monthly target)
-    pipeline_score = _score_ratio(quote_pipeline_value, active_targets)
-    sales_score = round((revenue_vs_target + mom_score + conv_score + pipeline_score) / 4, 1)
-    breakdown["sales_growth"] = {
-        "score": sales_score,
-        "weight": weights.get("sales_growth", 25),
-        "metrics": {
-            "this_month_revenue": round(this_month_revenue),
-            "monthly_target": active_targets,
-            "revenue_vs_target_pct": round(revenue_vs_target, 1),
-            "mom_growth_pct": round(mom_growth, 1),
-            "conversion_6m_pct": round(conv_6m, 1),
-            "pipeline_value": round(quote_pipeline_value),
-        },
-        "components": [
-            {"name": "Revenue vs Target", "score": round(revenue_vs_target, 1)},
-            {"name": "MoM Growth",         "score": round(mom_score, 1)},
-            {"name": "Conversion (6m)",    "score": round(conv_score, 1)},
-            {"name": "Pipeline Coverage",  "score": round(pipeline_score, 1)},
-        ],
+def _r(v: Optional[float], n: int = 1) -> Optional[float]:
+    return None if v is None else round(v, n)
+
+
+def compute(f: Dict[str, Any], cfg: Dict[str, Any], today: Optional[date] = None) -> Dict[str, Any]:
+    """Pure: the measures and the targets in, the scores out."""
+    targets = {**DEFAULT_HEALTH_CONFIG["targets"], **(cfg.get("targets") or {})}
+    weights = {**DEFAULT_HEALTH_CONFIG["weights"], **(cfg.get("weights") or {})}
+    today = today or today_ist()
+    goal = float(targets["monthly_revenue_target"] or 0)
+    days_in_month = (add_months(month_start(today), 1) - month_start(today)).days
+    so_far = goal * today.day / days_in_month
+    growth = _pct(f["month"]["value"] - f["last_month"]["value"], f["last_month"]["value"])
+    win, overdue = win_rate(f["won"], f["lost"]), _pct(f["owed"]["overdue"], f["owed"]["total"]) if f["owed"]["total"] else 0.0
+    thin = _pct(sum(1 for m in f["margins"] if m is not None and m < targets["minimum_acceptable_margin_pct"]), len(f["margins"]))
+    known = _pct(f["six"]["known"], f["six"]["known"] + f["six"]["unknown"])
+    top_due = _pct(f["owed"]["top"][0]["value"], f["owed"]["total"]) if f["owed"]["top"] else 0.0
+    on_time, top_person = _pct(f["on_time"], f["finished"]), _pct(f["top_person"], f["people_total"])
+    reports, closed = _pct(f["reports_sent"], f["reports_due"]), _pct(f["audits_closed"], f["audits"])
+    low, returns = _pct(f["low"], f["with_level"]), _pct(f["returns"], f["sales_count"])
+
+    parts = {
+        "sales_growth": ([("Sales against the target so far", more_is_better(f["month"]["value"], so_far)), ("Growth on last month", None if growth is None else _clip(50 + growth * 2)),
+                          ("Quotations won", more_is_better(win, targets["target_conversion_pct"])), ("Quotations waiting, against a month's target", more_is_better(f["pipeline"], goal))],
+                         {"this_month_revenue": round(f["month"]["value"]), "monthly_target": goal, "target_so_far": round(so_far), "last_month_same_days": round(f["last_month"]["value"]), "mom_growth_pct": _r(growth),
+                          "conversion_6m_pct": win, "decided_6m": f["won"] + f["lost"], "pipeline_value": round(f["pipeline"])}),
+        "profitability": ([("Margin against the target", more_is_better(f["six"]["margin_pct"], targets["target_margin_pct"])), ("Sales below the lowest margin", less_is_better(thin, 20)),
+                           ("Sales with a known cost", known), ("Average sale", more_is_better(f["ticket"], targets["avg_ticket_target"]))],
+                          {"avg_margin_pct": f["six"]["margin_pct"], "target_margin_pct": targets["target_margin_pct"], "below_min_margin_pct": _r(thin), "cost_known_pct": _r(known), "avg_ticket_size": _r(f["ticket"], 0)}),
+        "cash_collections": ([("Overdue share", less_is_better(overdue, targets["max_overdue_pct"])), ("Days of sales owed", less_is_better(f["days_of_sales"], targets["max_collection_days"])),
+                              ("Owed by the biggest customer", less_is_better(top_due, cfg.get("top_debtor_max_share_pct") or 30))],
+                             {"outstanding": round(f["owed"]["total"]), "overdue": round(f["owed"]["overdue"]), "overdue_share_pct": _r(overdue), "days_of_sales_owed": _r(f["days_of_sales"], 0), "top_debtor_share_pct": _r(top_due)}),
+        "operations": ([("Projects finished on time", more_is_better(on_time, targets["on_time_delivery_pct"])), ("Approvals waiting over 3 days", less_is_better(f["waiting_long"], 5)),
+                        ("Stock items running low", less_is_better(low, 20)), ("Goods sent back to brands", less_is_better(returns, 5))],
+                       {"on_time_delivery_pct": _r(on_time), "finished_6m": f["finished"], "limit_days": f["limit_days"], "pending_approvals": f["waiting"], "waiting_over_3_days": f["waiting_long"], "low_stock_items": f["low"],
+                        "returns_6m": f["returns"]}),
+        "team_compliance": ([("Sales resting on one person", less_is_better(top_person, 60)), ("Daily reports sent", more_is_better(reports, 90)), ("Audits closed", more_is_better(closed, 100))],
+                            {"top_staff_revenue_share_pct": _r(top_person), "daily_reports_sent": f["reports_sent"], "daily_reports_due": f["reports_due"], "audits_30d": f["audits"], "audits_closed_30d": f["audits_closed"]}),
     }
+    pillars, everything = {}, []
+    for key in PILLARS:
+        comps, metrics = parts[key]
+        rows = [{"name": n, "score": _r(v)} for n, v in comps]
+        scored = [r["score"] for r in rows if r["score"] is not None]
+        pillars[key] = {"score": round(sum(scored) / len(scored), 1) if scored else None, "weight": weights.get(key, 0), "metrics": metrics, "components": rows}
+        everything += [{"pillar": key, **r} for r in rows if r["score"] is not None]
+    counted = {k: p for k, p in pillars.items() if p["score"] is not None and p["weight"]}
+    whole = sum(p["weight"] for p in counted.values())
+    score = round(sum(p["score"] * p["weight"] for p in counted.values()) / whole, 1) if whole else 0.0
+    bands = {**DEFAULT_HEALTH_CONFIG["bands"], **(cfg.get("bands") or {})}
+    band, verdict = next(((b, v) for b, v in (("strong", "Strong"), ("healthy", "Healthy"), ("attention", "Needs Attention")) if score >= bands[b]), ("critical", "Critical"))
+    weakest = min(counted.items(), key=lambda kv: kv[1]["score"]) if counted else (PILLARS[0], {"score": 0})
+    return {"score": score, "band": band, "verdict": verdict, "target_used": {"monthly_revenue_target": goal, "source": cfg.get("target_source", "company")}, "computed_at": now_iso(), "pillars": pillars,
+            "dragging": sorted(everything, key=lambda x: x["score"])[:3], "left_out": [f"{r['name']}" for k in PILLARS for r in pillars[k]["components"] if r["score"] is None],
+            "weakest_pillar": {"key": weakest[0], "score": weakest[1]["score"]}}
 
-    # ── PILLAR 2 · Profitability ──────────────────────────────────────
-    avg_margin = sum(margins) / len(margins) if margins else 0
-    margin_target = targets.get("target_margin_pct", 20)
-    margin_score = _score_ratio(avg_margin, margin_target)
-    # Share of projects below the minimum acceptable margin (INVERSE)
-    below_min_share = _pct(below_min_margin, max(len(margins), 1))
-    below_score = _score_ratio(below_min_share, 20, inverse=True)   # ≥20% below target = 0
-    # Ticket-size trend
-    avg_ticket = sum(ticket_sizes) / len(ticket_sizes) if ticket_sizes else 0
-    ticket_score = _score_ratio(avg_ticket, targets.get("avg_ticket_target", 300000))
-    profit_score = round((margin_score + below_score + ticket_score) / 3, 1)
-    breakdown["profitability"] = {
-        "score": profit_score,
-        "weight": weights.get("profitability", 25),
-        "metrics": {
-            "avg_margin_pct": round(avg_margin, 1),
-            "target_margin_pct": margin_target,
-            "projects_below_min_margin": below_min_margin,
-            "below_min_margin_pct": round(below_min_share, 1),
-            "avg_ticket_size": round(avg_ticket),
-        },
-        "components": [
-            {"name": "Margin vs Target",      "score": round(margin_score, 1)},
-            {"name": "Below-Min Margin Share","score": round(below_score, 1)},
-            {"name": "Ticket Size Trend",     "score": round(ticket_score, 1)},
-        ],
-    }
 
-    # ── PILLAR 3 · Cash & Collections ─────────────────────────────────
-    outstanding = sum(c.get("balance", 0) for c in credits if c.get("status") != "closed")
-    overdue = sum(c.get("balance", 0) for c in credits if c.get("status") == "overdue")
-    overdue_share = _pct(overdue, outstanding) if outstanding else 0
-    overdue_score = _score_ratio(overdue_share, targets.get("max_overdue_pct", 15), inverse=True)
-    # Outstanding vs monthly revenue (>2× monthly is bad)
-    ratio = outstanding / (this_month_revenue if this_month_revenue > 0 else 1)
-    ratio_score = _clip(100 - ratio * 25)  # 4x monthly = 0, <1x = 100
-    # Debtor concentration
-    top_share = 0
-    if credits:
-        top = max((c.get("balance", 0) for c in credits), default=0)
-        top_share = _pct(top, max(outstanding, 1))
-    concentration_score = _score_ratio(top_share, health_cfg.get("top_debtor_max_share_pct", 30), inverse=True)
-    # Avg collection days (approx from customer_credits.created_at → status closed_at, or simple heuristic)
-    coll_days_est = 30 + int(overdue_share * 1.5)   # heuristic when we don't have paid_at
-    coll_score = _score_ratio(coll_days_est, targets.get("max_collection_days", 45), inverse=True)
-    cash_score = round((overdue_score + ratio_score + concentration_score + coll_score) / 4, 1)
-    breakdown["cash_collections"] = {
-        "score": cash_score,
-        "weight": weights.get("cash_collections", 20),
-        "metrics": {
-            "outstanding": round(outstanding),
-            "overdue": round(overdue),
-            "overdue_share_pct": round(overdue_share, 1),
-            "outstanding_vs_monthly_revenue": round(ratio, 2),
-            "top_debtor_share_pct": round(top_share, 1),
-            "avg_collection_days_est": coll_days_est,
-        },
-        "components": [
-            {"name": "Overdue Ratio",       "score": round(overdue_score, 1)},
-            {"name": "AR/Monthly Revenue",  "score": round(ratio_score, 1)},
-            {"name": "Debtor Concentration","score": round(concentration_score, 1)},
-            {"name": "Collection Days",     "score": round(coll_score, 1)},
-        ],
-    }
-
-    # ── PILLAR 4 · Operations ─────────────────────────────────────────
-    delivery_score = _score_ratio(_pct(completed_on_time, max(completed_on_time + completed_delayed, 1)), on_time_target)
-    pending_count = len([a for a in approvals if a.get("status") == "pending"])
-    approval_latency_score = _score_ratio(pending_count, 20, inverse=True)  # >20 pending = 0
-    low_stock = sum(1 for i in inv_items if i.get("quantity", 0) <= i.get("reorder_level", 5))
-    inventory_score = _score_ratio(low_stock, 15, inverse=True)
-    # Returns per project
-    returns = brand_returns or []
-    returns_per_project = _pct(len(returns), max(len(projects), 1))
-    service_score = _score_ratio(returns_per_project, 5, inverse=True)   # >5% is bad
-    ops_score = round((delivery_score + approval_latency_score + inventory_score + service_score) / 4, 1)
-    breakdown["operations"] = {
-        "score": ops_score,
-        "weight": weights.get("operations", 20),
-        "metrics": {
-            "on_time_delivery_pct": round(_pct(completed_on_time, max(completed_on_time + completed_delayed, 1)), 1),
-            "pending_approvals": pending_count,
-            "low_stock_items": low_stock,
-            "returns_per_project_pct": round(returns_per_project, 1),
-        },
-        "components": [
-            {"name": "On-Time Delivery",    "score": round(delivery_score, 1)},
-            {"name": "Approval Latency",    "score": round(approval_latency_score, 1)},
-            {"name": "Inventory Health",    "score": round(inventory_score, 1)},
-            {"name": "Service Quality",     "score": round(service_score, 1)},
-        ],
-    }
-
-    # ── PILLAR 5 · Team & Compliance ──────────────────────────────────
-    # Staff productivity spread
-    staff_perf = defaultdict(float)
-    for p in projects:
-        if p.get("status") in ("approved", "completed"):
-            staff_perf[p.get("created_by_name", "?")] += p.get("cost_estimation", {}).get("total_cost", 0)
-    if staff_perf:
-        top_rev = max(staff_perf.values())
-        total_rev = sum(staff_perf.values())
-        key_person_risk = _pct(top_rev, total_rev)
-    else:
-        key_person_risk = 0
-    key_score = _score_ratio(key_person_risk, 60, inverse=True)   # >60% = key-person risk
-    # Daily update compliance
-    updates_recent = len([d for d in (daily_updates or []) if (d.get("date") or d.get("created_at") or "")[:7] >= last_month])
-    updates_score = _score_ratio(updates_recent, 20)  # >=20/month = 100
-    # Audits
-    audits_done = len([a for a in (weekly_audits or []) if a.get("status") == "completed"])
-    audits_score = _score_ratio(audits_done, 4)  # 4/month = perfect
-    team_score = round((key_score + updates_score + audits_score) / 3, 1)
-    breakdown["team_compliance"] = {
-        "score": team_score,
-        "weight": weights.get("team_compliance", 10),
-        "metrics": {
-            "top_staff_revenue_share_pct": round(key_person_risk, 1),
-            "daily_updates_last_30d": updates_recent,
-            "weekly_audits_completed_last_30d": audits_done,
-        },
-        "components": [
-            {"name": "Key-Person Risk",      "score": round(key_score, 1)},
-            {"name": "Daily-Update Compliance","score": round(updates_score, 1)},
-            {"name": "Weekly Audit Coverage",  "score": round(audits_score, 1)},
-        ],
-    }
-
-    # ── Composite ─────────────────────────────────────────────────────
-    total_weight = sum(pillar["weight"] for pillar in breakdown.values()) or 100
-    composite = 0
-    for k, p in breakdown.items():
-        composite += p["score"] * (p["weight"] / total_weight)
-    composite = round(composite, 1)
-
-    bands = health_cfg.get("bands", {}) or {}
-    if composite >= bands.get("strong", 80): verdict, band = "Strong", "strong"
-    elif composite >= bands.get("healthy", 65): verdict, band = "Healthy", "healthy"
-    elif composite >= bands.get("attention", 50): verdict, band = "Needs Attention", "attention"
-    else: verdict, band = "Critical", "critical"
-
-    # "Dragging" — 2 lowest metrics named
-    all_components = []
-    for k, p in breakdown.items():
-        for c in p["components"]:
-            all_components.append({"pillar": k, "name": c["name"], "score": c["score"]})
-    dragging = sorted(all_components, key=lambda x: x["score"])[:3]
-
-    weakest_pillar = min(breakdown.items(), key=lambda kv: kv[1]["score"])
-    return {
-        "score": composite,
-        "band": band,
-        "verdict": verdict,
-        "target_used": {"monthly_revenue_target": active_targets, "source": health_cfg.get("target_source", "company")},
-        "computed_at": now.isoformat(),
-        "pillars": breakdown,
-        "dragging": dragging,
-        "weakest_pillar": {"key": weakest_pillar[0], "score": weakest_pillar[1]["score"]},
-    }
+async def health_score(db, user: Dict[str, Any], loc: Dict[str, Any], cfg: Dict[str, Any], limits: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    return compute(await gather(db, user, loc, limits), cfg)

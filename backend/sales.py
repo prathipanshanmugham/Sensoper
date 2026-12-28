@@ -13,15 +13,19 @@ Ships with:
 from __future__ import annotations
 import math
 import re
+import secrets
 from typing import List, Optional, Dict, Any
-from datetime import datetime, timezone, timedelta
+from datetime import date, datetime, timezone, timedelta
 from pydantic import BaseModel
 from bson import ObjectId
 from fastapi import APIRouter, HTTPException, Request
 from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 from locations import location_scope_filter, location_allowed
-from gst_state import is_inter_state
+from gst_state import clean_gstin, is_inter_state
+import stock
+from dates import add_months, today_ist
+from guard import not_twice
 
 MAX_QTY = 1_000_000          # per line — more than this is a typing slip, not a sale
 MAX_PRICE = 1_000_000_000    # ₹100 crore a unit
@@ -70,6 +74,7 @@ class SalePayment(BaseModel):
     mode: str  # cash|upi|card|bank|cheque
     amount: float
     reference: Optional[str] = None
+    paid_on: Optional[str] = None   # the day it was paid; today when left out
 
 
 class SaleCreate(BaseModel):
@@ -95,6 +100,7 @@ class SaleUpdate(BaseModel):
     notes: Optional[str] = None
     delivery_mode: Optional[str] = None
     warranty_months: Optional[int] = None
+    linked_project_id: Optional[str] = None
 
 
 class SaleFullEdit(BaseModel):
@@ -111,12 +117,14 @@ class SalePaymentAdd(BaseModel):
     mode: str
     amount: float                   # checked by _check_payment (above 0, not more than due)
     reference: Optional[str] = None
+    notes: str = ""
+    paid_on: Optional[str] = None
 
 
 class SaleReturn(BaseModel):
     reason: str
-    lines: Optional[List[Dict[str, Any]]] = None  # partial return: [{line_index, quantity}]
-    refund_amount: Optional[float] = 0
+    lines: Optional[List[Dict[str, Any]]] = None  # some of the goods: [{line_index, quantity}]; left out = everything
+    refund_amount: Optional[float] = None         # money given back; left out = whatever was paid beyond the new total
     refund_mode: Optional[str] = "cash"
 
 
@@ -173,9 +181,10 @@ def _compute_line(line: dict) -> dict:
     gst_amt = taxable * gst_pct / 100
     line_total = taxable + gst_amt
     cost = float(line.get("cost_price") or 0) * qty
-    margin_amt = taxable - cost
+    margin_amt = taxable - cost if cost > 0 else 0      # no cost on record → no profit claimed (it used to read as 100%)
     margin_pct = (margin_amt / taxable * 100) if taxable > 0 else 0
     line.update({
+        "cost_known": cost > 0,
         "discount_amount": _round(disc),
         "gst_amount": _round(gst_amt),
         "line_total": _round(line_total),
@@ -207,7 +216,7 @@ def _check_lines(lines: List[dict]) -> None:
         if qty <= 0:
             raise HTTPException(400, f"{name}: the quantity must be more than 0")
         if qty > MAX_QTY or price > MAX_PRICE:
-            raise HTTPException(400, f"{name}: that quantity or price is too large — check for a typing slip")
+            raise HTTPException(400, f"{name}: that quantity or price is too large. Check for a typing slip")
         if price < 0 or float(ln.get("cost_price") or 0) < 0:
             raise HTTPException(400, f"{name}: the price can't be negative")
         pct = float(ln.get("discount_pct") or 0)
@@ -256,7 +265,7 @@ def _sale_totals(lines: List[dict], round_off: float, customer_state: Optional[s
     gst_total = _round(cgst + sgst + igst)
     grand = _round(_round(taxable) + gst_total + float(round_off or 0))
     if grand < 0:
-        raise HTTPException(400, "The bill total can't be below zero — check the discount and round-off")
+        raise HTTPException(400, "The bill total can't be below zero. Check the discount and round-off")
     return {"subtotal": _round(subtotal), "line_discount": _round(line_disc), "header_discount": _round(bill_disc),
             "total_discount": _round(line_disc + bill_disc), "taxable_value": _round(taxable),
             "cgst": cgst, "sgst": sgst, "igst": igst, "gst_total": gst_total, "grand_total": grand}
@@ -286,140 +295,95 @@ async def _generate_invoice_number(db, location_id: Optional[str] = None) -> str
     return f"{prefix}/{fy}/{int(doc['seq']):04d}"
 
 
-async def apply_sale_cancellation(db, sale_id: str, actor_name: str = "admin"):
-    """Restores stock + closes credit for a sale — used both by the direct DELETE (permitted users)
-    and by the generic action-request approval flow (server.py's `_apply_action_request`)."""
-    sale = await db.sales.find_one({"_id": ObjectId(sale_id)})
-    if not sale or sale.get("status") in ("returned", "cancelled"):
-        return
+async def apply_sale_cancellation(db, sale_id: str, actor_name: str = "admin", actor: Optional[dict] = None) -> bool:
+    """A sale entered by mistake: its stock comes back, its due closes, its payments stop counting, and the quotation it was made
+    from can be billed again. Used by the direct DELETE and when a cancel request is approved. False when it was already
+    cancelled or returned (two approvals at once put the stock back once)."""
     now = datetime.now(timezone.utc).isoformat()
-    await _restore_stock(db, sale.get("lines", []), sale_id, {"id": None, "name": actor_name})
-    await db.sales.update_one({"_id": ObjectId(sale_id)}, {"$set": {
-        "status": "cancelled", "cancelled_at": now, "cancelled_by": actor_name,
-    }})
-    await db.customer_credits.update_one(
-        {"reference_type": "sale", "reference_id": sale_id},
-        {"$set": {"balance": 0, "status": "cancelled"}}
-    )
+    actor = actor or {"id": None, "name": actor_name}
+    sale = await db.sales.find_one_and_update({"_id": ObjectId(sale_id), "status": {"$nin": ["returned", "cancelled"]}},
+                                              {"$set": {"status": "cancelled", "cancelled_at": now, "cancelled_by": actor.get("name") or actor_name, "updated_at": now}})
+    if not sale:
+        return False
+    await _restore_stock(db, sale.get("lines", []), sale_id, actor)
+    await db.customer_credits.update_one({"reference_type": "sale", "reference_id": sale_id}, {"$set": {"balance": 0, "status": "cancelled"}})
+    if sale.get("material_quote_id"):
+        from material_quotes import reopen_sold   # imported here: material_quotes imports this module
+        await reopen_sold(db, sale["material_quote_id"], sale_id, sale.get("invoice_number") or "", actor)
+    return True
+
+
+def paid_on_sale(payments: List[dict], refunds: List[dict]) -> float:
+    return _round(sum(float(p.get("amount") or 0) for p in payments or [] if not p.get("voided")) - sum(float(r.get("amount") or 0) for r in refunds or []))
+
+
+async def settle_sale(db, sale: dict, payments: Optional[List[dict]] = None, refunds: Optional[List[dict]] = None, extra: Optional[dict] = None, push: Optional[dict] = None) -> dict:
+    """What is paid and still due on a sale, from its own payments and refunds, with its customer due kept the same. The only
+    place that writes them. Refuses when someone else changed the sale since it was read."""
+    payments = payments if payments is not None else sale.get("payments") or []
+    refunds = refunds if refunds is not None else sale.get("refunds") or []
+    doc = {**sale, **(extra or {})}
+    grand, paid = _round(doc.get("grand_total")), paid_on_sale(payments, refunds)
+    balance = _round(max(grand - paid, 0))
+    status = "paid" if paid >= grand - 1 else "partial" if paid > 0 else "credit"
+    now = datetime.now(timezone.utc).isoformat()
+    upd: Dict[str, Any] = {"$set": {**(extra or {}), "payments": payments, "refunds": refunds, "amount_paid": paid, "balance_due": balance, "payment_status": status, "updated_at": now}}
+    if push:
+        upd["$push"] = push
+    r = await db.sales.update_one({"_id": sale["_id"], "amount_paid": sale.get("amount_paid"), "updated_at": sale.get("updated_at"), "status": sale.get("status")}, upd)
+    if r.matched_count == 0:
+        raise HTTPException(409, "This sale was just updated by someone else. Reload it and try again")
+    sid = str(sale["_id"])
+    due = {"total_amount": grand, "paid_amount": paid, "amount_paid": paid, "balance": balance, "status": "open" if balance >= 1 else "closed"}
+    if doc.get("status") not in ("returned", "cancelled"):
+        found = await db.customer_credits.update_one({"reference_type": "sale", "reference_id": sid}, {"$set": due})
+        if found.matched_count == 0 and balance >= 1:       # paid in full when billed, and something is due now
+            await db.customer_credits.insert_one(_credit_for(doc, sid, due, now))
+    return {"balance_due": balance, "payment_status": status, "amount_paid": paid}
+
+
+def _credit_for(sale: dict, sale_id: str, due: dict, now: str) -> dict:
+    c = sale.get("customer") or {}
+    return {"customer_name": c.get("name"), "customer_phone": c.get("phone"), "unified_customer_id": c.get("unified_customer_id"), "reference_type": "sale", "reference_id": sale_id,
+            "invoice_number": sale.get("invoice_number"), "bill_date": sale.get("sale_date"), "location_id": sale.get("location_id"), "created_at": now, **due}
 
 
 async def record_sale_payment(db, sale: dict, payment: dict) -> dict:
-    """One payment against a direct sale. The sale and its credit record move together — the Sales page and the
-    Credits page both take payments, and each must see the other's. Refuses a payment on a cancelled or returned
-    sale and more than is still due."""
+    """One payment against a direct sale. The sale and its customer due move together — the Sales page and Accounts both take
+    payments, and each must see the other's. Refuses a payment on a cancelled or returned sale and more than is still due."""
+    from money import clean_day, clean_mode
     if sale.get("status") in ("returned", "cancelled"):
-        raise HTTPException(400, f"This sale is {sale['status']} — no payment is due on it")
-    amount = float(payment["amount"])
-    paid_before = float(sale.get("amount_paid") or 0)
-    grand = float(sale.get("grand_total") or 0)
-    due = _round(grand - paid_before)
+        raise HTTPException(400, f"This sale is {sale['status']}. No payment is due on it")
+    amount = _check_payment(payment.get("amount"))
+    mode, day = clean_mode(payment.get("mode")), clean_day(payment.get("paid_on"), "The payment date")
+    due = _round(float(sale.get("grand_total") or 0) - float(sale.get("amount_paid") or 0))
     if amount > due + 1:
         raise HTTPException(400, f"₹{amount:,.2f} is more than the ₹{max(due, 0):,.2f} still due on this sale")
-    sid = str(sale["_id"])
-    now = datetime.now(timezone.utc).isoformat()
-    new_p = {"mode": payment.get("mode") or "cash", "amount": _round(amount), "reference": payment.get("reference"),
-             "date": now, "received_by": payment.get("received_by")}
-    new_paid = _round(paid_before + amount)
-    new_balance = _round(grand - new_paid)
-    new_status = "paid" if new_paid >= grand - 1 else "partial"
-    r = await db.sales.update_one({"_id": sale["_id"], "amount_paid": sale.get("amount_paid")}, {
-        "$push": {"payments": new_p},
-        "$set": {"amount_paid": new_paid, "balance_due": new_balance, "payment_status": new_status, "updated_at": now}})
-    if r.matched_count == 0:   # another payment landed at the same moment — don't overwrite it
-        raise HTTPException(409, "This sale was just updated by someone else — reload it and record the payment again")
-    await db.customer_credits.update_one(
-        {"reference_type": "sale", "reference_id": sid},
-        {"$set": {"paid_amount": new_paid, "amount_paid": new_paid, "balance": max(new_balance, 0),
-                  "status": "closed" if new_balance <= 0 else "outstanding"}})
-    return {"balance_due": new_balance, "payment_status": new_status, "amount_paid": new_paid}
-
-
-async def _check_stock(db, sale_lines, override):
-    """Every stock item the lines use, with the total needed per item (two lines of one item count together).
-    Raises before anything is changed if an item is missing or short."""
-    need: Dict[str, float] = {}
-    for line in sale_lines:
-        item_id = line.get("inventory_item_id")
-        if item_id:
-            need[str(item_id)] = need.get(str(item_id), 0.0) + float(line.get("quantity") or 0)
-    items: Dict[str, dict] = {}
-    for item_id, needed in need.items():
-        item = await db.inventory_items.find_one({"_id": ObjectId(item_id)}) if ObjectId.is_valid(item_id) else None
-        if not item:
-            name = next((l.get("name") for l in sale_lines if str(l.get("inventory_item_id")) == item_id), item_id)
-            raise HTTPException(400, f"Inventory item {name} not found")
-        available = item.get("quantity", 0) or 0
-        if available < needed and not override:
-            raise HTTPException(400, f"Insufficient stock for {item.get('name')}: available {available}, needed {needed:g}")
-        items[item_id] = item
-    return need, items
-
-
-async def _take_stock(db, need: Dict[str, float], override: bool, items: Dict[str, dict]) -> None:
-    """Take the quantities off in one go per item; if another sale took the stock meanwhile, put back what was
-    taken and refuse (so a refused sale never leaves stock reduced)."""
-    done = []
-    for item_id, qty in need.items():
-        filt: Dict[str, Any] = {"_id": ObjectId(item_id)}
-        if not override:
-            filt["quantity"] = {"$gte": qty}
-        r = await db.inventory_items.update_one(filt, {"$inc": {"quantity": -qty}})
-        if r.matched_count == 0:
-            for did, dq in done:
-                await db.inventory_items.update_one({"_id": ObjectId(did)}, {"$inc": {"quantity": dq}})
-            raise HTTPException(400, f"Insufficient stock for {(items.get(item_id) or {}).get('name', item_id)} — it was just used by another sale. Check the stock and try again.")
-        done.append((item_id, qty))
+    pid = secrets.token_hex(4)
+    new_p = {"id": pid, "mode": mode, "amount": _round(amount), "reference": payment.get("reference"), "notes": str(payment.get("notes") or "").strip()[:500], "paid_on": day, "date": day,
+             "recorded_at": datetime.now(timezone.utc).isoformat(), "received_by": payment.get("received_by"), "received_by_name": payment.get("received_by_name")}
+    async with not_twice(db, f"pay:sale:{sale['_id']}:{new_p['amount']}:{mode}:{day}", "This payment"):
+        out = await settle_sale(db, sale, [*(sale.get("payments") or []), new_p])
+    return {**out, "id": str(sale["_id"]), "payment_id": pid}
 
 
 async def _decrement_stock(db, sale_lines, sale_id, override, user):
-    """Decrement stock for the sale, refusing negative unless override. All-or-nothing: nothing is taken unless
-    every line can be."""
-    movements = []
-    now = datetime.now(timezone.utc).isoformat()
-    need, items = await _check_stock(db, sale_lines, override)
-    await _take_stock(db, need, override, items)
+    """Take the sale's goods out of stock, refusing to go below zero unless an override was given. All-or-nothing."""
+    need, items = await stock.needed(db, sale_lines, override)
+    await stock.take(db, need, override, items)
     for line in sale_lines:
-        item_id = line.get("inventory_item_id")
-        if not item_id: continue
-        item = items[str(item_id)]
-        needed = float(line.get("quantity") or 0)
-        # Snapshot cost_price if not provided
-        if not line.get("cost_price"):
-            line["cost_price"] = item.get("unit_price", 0)
-        movements.append({
-            "inventory_item_id": item_id,
-            "movement_type": "sale_out",
-            "quantity": -needed,
-            "reference_type": "sale",
-            "reference_id": sale_id,
-            "note": f"Sale line: {line.get('name')}",
-            "created_by": user.get("id"),
-            "created_at": now,
-        })
-    if movements:
-        await db.inventory_movements.insert_many(movements)
+        if line.get("inventory_item_id") and not line.get("cost_price"):     # the cost on the day it was sold
+            line["cost_price"] = items[str(line["inventory_item_id"])].get("unit_price", 0)
+    await stock.log(db, [{"item": ln.get("inventory_item_id"), "qty": -float(ln.get("quantity") or 0), "kind": "sale_out", "ref_type": "sale", "ref_id": sale_id,
+                          "note": f"Sale line: {ln.get('name')}"} for ln in sale_lines], user)
 
 
 async def _restore_stock(db, sale_lines, sale_id, user):
-    now = datetime.now(timezone.utc).isoformat()
-    movements = []
-    for line in sale_lines:
-        item_id = line.get("inventory_item_id")
-        if not item_id: continue
-        qty = float(line.get("quantity") or 0)
-        await db.inventory_items.update_one({"_id": ObjectId(item_id)}, {"$inc": {"quantity": qty}})
-        movements.append({
-            "inventory_item_id": item_id,
-            "movement_type": "sale_return",
-            "quantity": qty,
-            "reference_type": "sale_return",
-            "reference_id": sale_id,
-            "note": f"Return line: {line.get('name')}",
-            "created_by": user.get("id"),
-            "created_at": now,
-        })
-    if movements:
-        await db.inventory_movements.insert_many(movements)
+    rows = [{"item": ln.get("inventory_item_id"), "qty": float(ln.get("quantity") or 0), "kind": "sale_return", "ref_type": "sale_return", "ref_id": sale_id,
+             "note": f"Return line: {ln.get('name')}"} for ln in sale_lines if ln.get("inventory_item_id")]
+    for r in rows:
+        await stock.put(db, {r["item"]: r["qty"]})
+    await stock.log(db, rows, user)
 
 
 def _split_gst(taxable_lines, customer_state, company_state, customer_gstin=None, company_gstin=None):
@@ -432,10 +396,38 @@ def _split_gst(taxable_lines, customer_state, company_state, customer_gstin=None
     return cgst, _round(total - cgst), 0   # SGST takes the odd paisa, so CGST + SGST is exactly the GST charged
 
 
-def _unify_customer_by_phone(db, customer, existing_customer_id):
-    """Find or create a unified customer record keyed on phone."""
-    # This is a co-routine helper caller-side; caller awaits.
-    pass
+async def find_customer(db, phone: Any, fields: Optional[dict] = None) -> Optional[dict]:
+    """The customer with this phone, however it was typed (+91 98765 43210, 98765-43210 …)."""
+    from money import phone_key
+    key = phone_key(phone)
+    if not key:
+        return await db.customers.find_one({"phone": phone}, fields) if phone else None
+    return await db.customers.find_one({"$or": [{"phone": phone}, {"phone": {"$regex": r"\D*".join(key) + r"\D*$"}}]}, fields)
+
+
+def _split_return(lines: List[dict], wanted: Optional[List[Dict[str, Any]]]):
+    """(lines that came back, lines the customer keeps). Nothing chosen = everything came back. A line's discounts are shared
+    between the two parts by quantity."""
+    if not wanted:
+        return [dict(ln) for ln in lines], []
+    qty: Dict[int, float] = {}
+    for w in wanted:
+        i, q = w.get("line_index"), w.get("quantity")
+        if not isinstance(i, int) or not 0 <= i < len(lines) or not _finite(q):
+            raise HTTPException(400, "Pick the items that came back from this sale")
+        qty[i] = qty.get(i, 0.0) + float(q or 0)
+    back, kept = [], []
+    for i, ln in enumerate(lines):
+        had, q = float(ln.get("quantity") or 0), qty.get(i, 0.0)
+        if q < 0 or q > had + 1e-9:
+            raise HTTPException(400, f"{ln.get('name')}: only {had:g} were sold, so {q:g} can't come back")
+        for part, n in ((back, q), (kept, had - q)):
+            if n > 1e-9:
+                share = n / had
+                part.append({**ln, "quantity": round(n, 3), **{k: _round(float(ln.get(k) or 0) * share) for k in ("discount_amount", "bill_discount", "gst_amount", "line_total", "margin_amount") if k in ln}})
+    if not back:
+        raise HTTPException(400, "Enter how many came back")
+    return back, kept
 
 
 # ═══════════ Router ═══════════
@@ -444,7 +436,7 @@ def _check_payment(amount: float) -> float:
     if not _finite(amount) or float(amount) <= 0:
         raise HTTPException(400, "The payment amount must be more than ₹0")
     if float(amount) > MAX_PRICE:
-        raise HTTPException(400, "That payment amount is too large — check for a typing slip")
+        raise HTTPException(400, "That payment amount is too large. Check for a typing slip")
     return float(amount)
 
 
@@ -453,6 +445,12 @@ async def make_sale(db, user: dict, payload: "SaleCreate", company_profile_fn=No
     material quotation it came from as sold. Used by the Direct sales page and by confirming a store-sale quotation."""
     raw_lines = [l.model_dump() for l in payload.lines]
     _check_lines(raw_lines)
+    if not (payload.customer.name or "").strip():
+        raise HTTPException(400, "Enter the customer's name")
+    try:
+        payload.customer.gstin = clean_gstin(payload.customer.gstin) or None
+    except ValueError as e:
+        raise HTTPException(400, str(e))
     # Compute lines (stock cost first, so the margin is real)
     lines = _price_lines(await _with_costs(db, raw_lines), payload.discount_amount or 0)
 
@@ -467,7 +465,14 @@ async def make_sale(db, user: dict, payload: "SaleCreate", company_profile_fn=No
     t = _sale_totals(lines, payload.round_off or 0, payload.customer.state, company_state, payload.customer.gstin, (profile or {}).get("gst_number"))
     grand_total = t["grand_total"]
 
-    amount_paid = sum(_check_payment(p.amount) for p in (payload.payments or []))
+    from money import clean_day, clean_mode
+    stamp = datetime.now(timezone.utc).isoformat()
+    payments = []
+    for pay in payload.payments or []:
+        day = clean_day(pay.paid_on or pay.date, "The payment date")
+        payments.append({"id": secrets.token_hex(4), "mode": clean_mode(pay.mode), "amount": _round(_check_payment(pay.amount)), "reference": pay.reference, "paid_on": day, "date": day,
+                         "recorded_at": stamp, "received_by": user.get("id"), "received_by_name": user.get("name")})
+    amount_paid = paid_on_sale(payments, [])
     if amount_paid > grand_total + 1:
         raise HTTPException(400, f"The payments (₹{amount_paid:,.2f}) are more than the bill (₹{grand_total:,.2f})")
     payment_status = "paid" if amount_paid >= grand_total - 1 else "partial" if amount_paid > 0 else "credit"
@@ -478,20 +483,28 @@ async def make_sale(db, user: dict, payload: "SaleCreate", company_profile_fn=No
         if not quote or not location_allowed(user, quote.get("location_id")):
             raise HTTPException(400, "That quotation doesn't exist")
         if quote.get("read_only"):
-            raise HTTPException(400, f"Quotation {quote.get('number')} comes from Odoo — bill it in Odoo, or copy it and sell the copy")
+            raise HTTPException(400, f"Quotation {quote.get('number')} comes from Odoo. Bill it in Odoo, or copy it and sell the copy")
         if quote.get("status") == "converted":
-            raise HTTPException(400, f"Quotation {quote.get('number')} is already sold — invoice {quote.get('invoice_number')}")
+            raise HTTPException(400, f"Quotation {quote.get('number')} is already sold. Invoice {quote.get('invoice_number')}")
 
     # Check stock before the invoice number is taken, so a refused sale doesn't leave a gap in the series
-    await _check_stock(db, lines, payload.override_negative_stock)
+    await stock.needed(db, lines, payload.override_negative_stock)
+    # one bill per press of the button: a quotation is billed once, and the same counter sale isn't saved twice by a double click
+    key = f"sale:quote:{payload.material_quote_id}" if quote else f"sale:{user.get('id')}:{(payload.customer.phone or payload.customer.name or '').strip()}:{grand_total}:{len(lines)}"
+    async with not_twice(db, key, "This sale", 120 if quote else 12):
+        return await _save_sale(db, user, payload, lines, t, payments, payment_status, amount_paid, location_id, quote)
+
+
+async def _save_sale(db, user, payload, lines, t, payments, payment_status, amount_paid, location_id, quote) -> dict:
     invoice_no = await _generate_invoice_number(db, location_id)
     now = datetime.now(timezone.utc).isoformat()
-    sale_date = _ist_now().date().isoformat()
+    sale_day = today_ist()
+    grand_total = t["grand_total"]
 
     # Unified customer by phone
     unified_customer_id = payload.customer.existing_customer_id
     if not unified_customer_id and payload.customer.phone:
-        existing = await db.customers.find_one({"phone": payload.customer.phone})
+        existing = await find_customer(db, payload.customer.phone, {"_id": 1})
         if existing:
             unified_customer_id = str(existing["_id"])
         else:
@@ -506,7 +519,7 @@ async def make_sale(db, user: dict, payload: "SaleCreate", company_profile_fn=No
 
     doc = {
         "invoice_number": invoice_no,
-        "sale_date": sale_date,
+        "sale_date": sale_day.isoformat(),
         "sale_type": payload.sale_type,
         "customer": {**payload.customer.model_dump(), "unified_customer_id": unified_customer_id},
         "linked_project_id": payload.linked_project_id,
@@ -523,12 +536,13 @@ async def make_sale(db, user: dict, payload: "SaleCreate", company_profile_fn=No
         "round_off": _round(payload.round_off or 0),
         "grand_total": grand_total,
         "amount_paid": _round(amount_paid),
-        "balance_due": _round(grand_total - amount_paid),
+        "balance_due": _round(max(grand_total - amount_paid, 0)),
         "payment_status": payment_status,
-        "payments": [p.model_dump() for p in (payload.payments or [])],
+        "payments": payments,
+        "refunds": [],
         "delivery_mode": payload.delivery_mode,
         "warranty_months": payload.warranty_months,
-        "warranty_expiry": (_ist_now() + timedelta(days=30 * (payload.warranty_months or 0))).date().isoformat() if payload.warranty_months else None,
+        "warranty_expiry": warranty_until(sale_day, payload.warranty_months),
         "sold_by": user.get("id"), "sold_by_name": user.get("name") or user.get("email"),
         "notes": payload.notes, "status": "confirmed",
         "material_quote_id": payload.material_quote_id if quote else None,
@@ -546,28 +560,20 @@ async def make_sale(db, user: dict, payload: "SaleCreate", company_profile_fn=No
         await db.sales.delete_one({"_id": r.inserted_id})
         raise
 
-    # If credit, create customer_credit
-    if payment_status in ("credit", "partial"):
-        await db.customer_credits.insert_one({
-            "customer_name": payload.customer.name,
-            "customer_phone": payload.customer.phone,
-            "unified_customer_id": unified_customer_id,
-            "reference_type": "sale", "reference_id": sale_id,
-            "invoice_number": invoice_no,
-            "total_amount": doc["grand_total"],
-            "paid_amount": doc["amount_paid"],
-            "amount_paid": doc["amount_paid"],   # the Credits page reads amount_paid
-            "balance": doc["balance_due"],
-            "status": "outstanding",
-            "location_id": location_id,
-            "created_at": now,
-        })
+    if doc["balance_due"] >= 1:      # something is left to pay → it shows in customer dues
+        await db.customer_credits.insert_one(_credit_for(doc, sale_id, {"total_amount": grand_total, "paid_amount": doc["amount_paid"], "amount_paid": doc["amount_paid"],
+                                                                       "balance": doc["balance_due"], "status": "open"}, now))
 
     if quote:
         from material_quotes import mark_converted   # imported here: material_quotes imports this module
         await mark_converted(db, payload.material_quote_id, sale_id, invoice_no, doc["grand_total"], user)
 
     return {"id": sale_id, "invoice_number": invoice_no, "grand_total": doc["grand_total"]}
+
+
+def warranty_until(sale_day, months) -> Optional[str]:
+    """12 months from 5 March 2026 is 5 March 2027 (it used to be 360 days)."""
+    return add_months(sale_day, int(months)).isoformat() if months else None
 
 
 ODOO_CONFIRMED = ("sale", "done")
@@ -601,7 +607,7 @@ async def upsert_odoo_sale(db, quote: dict) -> Optional[str]:
     c = quote.get("customer") or {}
     unified = None
     if c.get("phone"):
-        found = await db.customers.find_one({"phone": c["phone"]}, {"_id": 1})
+        found = await find_customer(db, c["phone"], {"_id": 1})
         unified = str(found["_id"]) if found else None
     doc = {
         "invoice_number": quote.get("number"), "sale_date": quote.get("quote_date") or _ist_now().date().isoformat(),
@@ -616,7 +622,7 @@ async def upsert_odoo_sale(db, quote: dict) -> Optional[str]:
         "amount_paid": 0, "balance_due": 0, "payment_status": "odoo", "payments": [],
         "delivery_mode": "delivered", "warranty_months": 0, "warranty_expiry": None,
         "sold_by": None, "sold_by_name": quote.get("created_by_name") or "Odoo",
-        "notes": f"Confirmed in Odoo — order {quote.get('number')}", "status": "confirmed",
+        "notes": f"Confirmed in Odoo. Order {quote.get('number')}", "status": "confirmed",
         "material_quote_id": str(quote["_id"]), "material_quote_number": quote.get("number"),
         "source": "odoo", "odoo": {"model": "sale.order", "id": oid, "state": odoo.get("state")}, "updated_at": now,
     }
@@ -645,7 +651,7 @@ async def backfill_odoo_sales(db) -> int:
 def _not_from_odoo(sale: dict) -> None:
     """A sale confirmed in Odoo is shown here for reports only; Odoo holds its invoice, payments and stock."""
     if sale.get("source") == "odoo":
-        raise HTTPException(400, f"Sale {sale.get('invoice_number')} was confirmed in Odoo — its invoice, payments and returns are handled in Odoo")
+        raise HTTPException(400, f"Sale {sale.get('invoice_number')} was confirmed in Odoo, its invoice, payments and returns are handled in Odoo")
 
 
 def create_router(db, get_current_user, require_role, generate_pdf=None, company_profile_fn=None, check_module_permission=None):
@@ -684,7 +690,7 @@ def create_router(db, get_current_user, require_role, generate_pdf=None, company
         if staff: query["sold_by"] = staff
         if status: query["status"] = status
         if item: query["lines.name"] = {"$regex": re.escape(item), "$options": "i"}
-        docs = await db.sales.find(query).sort("created_at", -1).limit(limit).to_list(limit)
+        docs = await db.sales.find(query).sort([("sale_date", -1), ("created_at", -1)]).limit(limit).to_list(limit)      # by the day it was sold: Odoo orders are all created on the day they synced
         return [await _sale_out(d) for d in docs]
 
     @router.get("/summary")
@@ -696,40 +702,40 @@ def create_router(db, get_current_user, require_role, generate_pdf=None, company
         if not end: end = now.date().isoformat()
         q: Dict[str, Any] = {"sale_date": {"$gte": start, "$lte": end}, "status": {"$nin": ["cancelled", "returned"]}}
         q.update(location_scope_filter(user, location_id))   # a branch sees its own takings, like the sales list
-        docs = await db.sales.find(q).to_list(5000)
-        total_revenue = sum(d.get("grand_total", 0) for d in docs)
-        total_margin = sum(sum(l.get("margin_amount", 0) for l in (d.get("lines") or [])) for d in docs)
-        total_units = sum(sum(l.get("quantity", 0) for l in (d.get("lines") or [])) for d in docs)
-        by_type = {}
-        by_channel = {}   # payment channel
-        by_item = {}
-        by_staff = {}
+        docs = await db.sales.find(q).to_list(None)
+        from business_numbers import by_person, line_profit, sale_row, summary   # imported here: they read sales too
+        from money import mode_of
+        rows = [sale_row(d) for d in docs]
+        tot = summary(rows)
+        by_type: Dict[str, float] = {}
+        by_channel: Dict[str, float] = {}   # payment channel
+        by_item: Dict[str, dict] = {}
         for d in docs:
             st = d.get("sale_type", "counter")
-            by_type[st] = by_type.get(st, 0) + d.get("grand_total", 0)
-            for p in (d.get("payments") or []):
-                by_channel[p.get("mode", "cash")] = by_channel.get(p.get("mode", "cash"), 0) + p.get("amount", 0)
-            for l in (d.get("lines") or []):
-                name = l.get("name", "?")
-                if name not in by_item:
-                    by_item[name] = {"units": 0, "revenue": 0, "margin": 0}
-                by_item[name]["units"] += l.get("quantity", 0)
-                by_item[name]["revenue"] += l.get("line_total", 0)
-                by_item[name]["margin"] += l.get("margin_amount", 0)
-            sb = d.get("sold_by_name", "?")
-            by_staff[sb] = by_staff.get(sb, 0) + d.get("grand_total", 0)
+            by_type[st] = _round(by_type.get(st, 0) + (d.get("grand_total") or 0))
+            for p in d.get("payments") or []:
+                if not p.get("voided"):
+                    m = mode_of(p.get("mode"))
+                    by_channel[m] = _round(by_channel.get(m, 0) + float(p.get("amount") or 0))
+            for ln in d.get("lines") or []:
+                it = by_item.setdefault(ln.get("name") or "Item", {"units": 0, "revenue": 0.0, "margin": 0.0, "cost_known": True})
+                pr = line_profit(ln)
+                it["units"] += float(ln.get("quantity") or 0)
+                it["revenue"] = _round(it["revenue"] + float(ln.get("line_total") or 0))
+                it["margin"] = _round(it["margin"] + pr["profit"])
+                it["cost_known"] = it["cost_known"] and pr["unknown"] == 0
         top_items = sorted(by_item.items(), key=lambda x: -x[1]["revenue"])[:15]
         return {
             "period_start": start, "period_end": end,
-            "total_revenue": _round(total_revenue),
-            "total_margin": _round(total_margin),
-            "total_units": total_units,
+            "total_revenue": tot["value"], "total_net": tot["net"],
+            "total_margin": tot["profit"], "margin_pct": tot["margin_pct"], "unknown_cost_value": tot["unknown"],
+            "total_units": _round(sum(i["units"] for i in by_item.values())),
             "sale_count": len(docs),
-            "avg_ticket": _round(total_revenue / len(docs)) if docs else 0,
+            "avg_ticket": _round(tot["value"] / len(docs)) if docs else 0,
             "by_sale_type": by_type,
             "by_payment_mode": by_channel,
             "top_items": [{"name": k, **v} for k, v in top_items],
-            "by_staff": by_staff,
+            "by_staff": {x["name"]: x["value"] for x in by_person(rows)},
         }
 
     @router.get("/{sale_id}")
@@ -750,35 +756,58 @@ def create_router(db, get_current_user, require_role, generate_pdf=None, company
             raise HTTPException(status_code=403, detail="Permission denied: module_direct_sales.edit")
         sale = await _sale_for(user, sale_id)
         _not_from_odoo(sale)
-        amount = _check_payment(payload.amount)
-        out = await record_sale_payment(db, sale, {**payload.model_dump(), "amount": amount, "received_by": user.get("id")})
-        return out
+        return await record_sale_payment(db, sale, {**payload.model_dump(), "received_by": user.get("id"), "received_by_name": user.get("name")})
 
     @router.post("/{sale_id}/return")
     async def return_sale(sale_id: str, payload: SaleReturn, request: Request):
+        """The customer brought goods back: all of them, or some lines. Stock comes back, the bill drops to what they kept, and
+        money given back is recorded as paid out."""
+        from money import clean_mode
         user = await require_role("admin", "manager")(request)
         sale = await _sale_for(user, sale_id)
         _not_from_odoo(sale)
         if sale.get("status") in ("returned", "cancelled"):
             # a cancelled sale's stock is already back — returning it too would add the stock a second time
-            raise HTTPException(400, "Sale already returned" if sale.get("status") == "returned" else "This sale was cancelled — its stock is already back")
-        # Full return for MVP
-        lines_to_restore = sale["lines"]
-        await _restore_stock(db, lines_to_restore, sale_id, user)
-        await db.sales.update_one({"_id": ObjectId(sale_id)}, {"$set": {
-            "status": "returned",
-            "return_reason": payload.reason,
-            "return_refund_amount": _round(payload.refund_amount or sale["grand_total"]),
-            "return_refund_mode": payload.refund_mode,
-            "returned_by": user.get("id"),
-            "returned_at": datetime.now(timezone.utc).isoformat(),
-        }})
-        # Close any credit
-        await db.customer_credits.update_one(
-            {"reference_type": "sale", "reference_id": sale_id},
-            {"$set": {"balance": 0, "status": "cancelled"}}
-        )
-        return {"message": "Sale returned; stock restored"}
+            raise HTTPException(400, "Sale already returned" if sale.get("status") == "returned" else "This sale was cancelled, its stock is already back")
+        reason = (payload.reason or "").strip()[:300]
+        if not reason:
+            raise HTTPException(400, "Say why the goods came back")
+        back, kept = _split_return(sale.get("lines") or [], payload.lines)
+        paid = paid_on_sale(sale.get("payments") or [], sale.get("refunds") or [])
+        now = datetime.now(timezone.utc).isoformat()
+
+        if kept:
+            profile = await company_profile_fn(sale.get("location_id")) if company_profile_fn else {}
+            c = sale.get("customer") or {}
+            lines = _price_lines([{k: v for k, v in ln.items() if k != "bill_discount"} for ln in kept], sum(float(ln.get("bill_discount") or 0) for ln in kept))
+            t = _sale_totals(lines, 0, c.get("state"), (profile or {}).get("state", "Tamil Nadu"), c.get("gstin"), (profile or {}).get("gst_number"))
+            if float(sale.get("round_off") or 0):       # a bill rounded to whole rupees stays rounded
+                t["round_off"] = _round(round(t["grand_total"]) - t["grand_total"])
+                t["grand_total"] = _round(round(t["grand_total"]))
+            else:
+                t["round_off"] = 0
+        new_total = t["grand_total"] if kept else 0.0
+        refund = _round(max(paid - new_total, 0)) if payload.refund_amount is None else _round(payload.refund_amount)
+        if refund < 0 or not _finite(refund):
+            raise HTTPException(400, "The refund can't be negative")
+        if refund > paid + 0.005:
+            raise HTTPException(400, f"The customer has paid ₹{paid:,.2f} on this sale. The refund can't be more than that")
+        refunds = list(sale.get("refunds") or [])
+        if refund > 0:
+            refunds.append({"id": secrets.token_hex(4), "amount": refund, "mode": clean_mode(payload.refund_mode), "paid_on": today_ist().isoformat(), "recorded_at": now,
+                            "by": user.get("name"), "reason": reason})
+        note = {"at": now, "by": user.get("name"), "reason": reason, "refund": refund, "lines": [{"name": ln.get("name"), "quantity": ln.get("quantity"), "value": ln.get("line_total")} for ln in back]}
+        if kept:
+            extra = {"lines": lines, **{k: t[k] for k in ("subtotal", "total_discount", "header_discount", "taxable_value", "cgst", "sgst", "igst", "gst_total", "round_off", "grand_total")}, "part_returned": True}
+        else:
+            extra = {"status": "returned", "return_reason": reason, "returned_by": user.get("id"), "returned_by_name": user.get("name"), "returned_at": now,
+                     "return_refund_amount": refund, "return_refund_mode": refunds[-1]["mode"] if refund > 0 else None}
+        async with not_twice(db, f"sale-return:{sale_id}", "This return", 5):
+            await settle_sale(db, sale, refunds=refunds, extra=extra, push={"returns": note})
+            await _restore_stock(db, back, sale_id, user)
+        if not kept:
+            await db.customer_credits.update_one({"reference_type": "sale", "reference_id": sale_id}, {"$set": {"balance": 0, "status": "cancelled"}})
+        return {"message": "Sale returned; stock restored" if not kept else f"{len(back)} item(s) returned; the bill is now ₹{new_total:,.2f}", "refund": refund, "grand_total": new_total}
 
     @router.put("/{sale_id}")
     async def update_sale(sale_id: str, payload: SaleUpdate, request: Request):
@@ -791,7 +820,13 @@ def create_router(db, get_current_user, require_role, generate_pdf=None, company
             if upd["status"] in ("cancelled", "returned"):
                 raise HTTPException(400, "Use Cancel or Return on the sale so its stock comes back")
             if sale.get("status") in ("cancelled", "returned"):
-                raise HTTPException(400, f"This sale is {sale['status']} — record a new sale instead of reopening it")
+                raise HTTPException(400, f"This sale is {sale['status']}. Record a new sale instead of reopening it")
+            if upd["status"] not in ("confirmed", "delivered"):
+                raise HTTPException(400, "A sale is either confirmed or delivered")
+        if "warranty_months" in upd:
+            if not 0 <= upd["warranty_months"] <= 360:
+                raise HTTPException(400, "The warranty must be between 0 and 360 months")
+            upd["warranty_expiry"] = warranty_until(date.fromisoformat(str(sale.get("sale_date"))[:10]), upd["warranty_months"])
         upd["updated_at"] = datetime.now(timezone.utc).isoformat()
         await db.sales.update_one({"_id": sale["_id"]}, {"$set": upd})
         return {"message": "updated"}
@@ -857,41 +892,28 @@ def create_router(db, get_current_user, require_role, generate_pdf=None, company
         grand_total = t["grand_total"]
         amount_paid = sale.get("amount_paid", 0)
         if amount_paid > grand_total + 1:
-            raise HTTPException(400, f"₹{amount_paid:,.2f} has already been paid — the edited bill (₹{grand_total:,.2f}) can't be less than that")
-        balance_due = grand_total - amount_paid
-        payment_status = "paid" if amount_paid >= grand_total - 1 else "partial" if amount_paid > 0 else "credit"
+            raise HTTPException(400, f"₹{amount_paid:,.2f} has already been paid. The edited bill (₹{grand_total:,.2f}) can't be less than that. If goods came back, use Return: it records the refund too.")
 
-        await _take_stock(db, {iid: d for iid, d in deltas.items() if d > 0}, payload.override_negative_stock, items)
-        movements = []
-        for iid, d in deltas.items():
-            if d < 0:
-                await db.inventory_items.update_one({"_id": ObjectId(iid)}, {"$inc": {"quantity": -d}})
-            movements.append({
-                "inventory_item_id": iid, "movement_type": "sale_edit_adjustment",
-                "quantity": -d, "reference_type": "sale", "reference_id": sale_id,
-                "note": f"Sale edited: quantity adjusted by {d}", "created_by": user.get("id"), "created_at": now,
-            })
-        if movements:
-            await db.inventory_movements.insert_many(movements)
-
+        more = {iid: d for iid, d in deltas.items() if d > 0}
+        await stock.take(db, more, payload.override_negative_stock, items)
         before = {"lines": old_lines, "grand_total": sale.get("grand_total")}
         update_fields = {
             "lines": new_lines, "customer": customer,
             "subtotal": t["subtotal"], "total_discount": t["total_discount"], "header_discount": t["header_discount"],
             "taxable_value": t["taxable_value"], "cgst": t["cgst"], "sgst": t["sgst"], "igst": t["igst"],
             "gst_total": t["gst_total"], "round_off": _round(round_off), "grand_total": grand_total,
-            "balance_due": _round(balance_due), "payment_status": payment_status,
-            "edited": True, "edited_at": now, "edited_by": user.get("name"), "updated_at": now,
+            "edited": True, "edited_at": now, "edited_by": user.get("name"),
         }
         edit_entry = {"edited_by": user.get("name"), "edited_at": now, "before": before,
                       "after": {"lines": new_lines, "grand_total": update_fields["grand_total"]}, "deltas": deltas,
                       "reason": payload.admin_reason}
-        await db.sales.update_one({"_id": ObjectId(sale_id)}, {"$set": update_fields, "$push": {"edit_history": edit_entry}})
-        await db.customer_credits.update_one(
-            {"reference_type": "sale", "reference_id": sale_id},
-            {"$set": {"total_amount": update_fields["grand_total"], "balance": _round(balance_due),
-                      "status": "closed" if balance_due <= 0 else "outstanding"}}
-        )
+        try:
+            await settle_sale(db, sale, extra=update_fields, push={"edit_history": edit_entry})
+        except HTTPException:
+            await stock.put(db, more)       # someone else changed the sale first: nothing of this edit is kept
+            raise
+        await stock.put(db, {iid: -d for iid, d in deltas.items() if d < 0})
+        await stock.log(db, [{"item": iid, "qty": -d, "kind": "sale_edit_adjustment", "ref_type": "sale", "ref_id": sale_id, "note": f"Sale edited: quantity adjusted by {d:g}"} for iid, d in deltas.items()], user)
         return {"message": "Sale updated", "deltas": deltas, "grand_total": update_fields["grand_total"]}
 
     @router.delete("/{sale_id}")
@@ -916,21 +938,23 @@ def create_router(db, get_current_user, require_role, generate_pdf=None, company
                 "status": "pending", "requested_at": now, "location_id": sale.get("location_id"),
                 "snapshot": {"invoice_number": sale.get("invoice_number"), "grand_total": sale.get("grand_total")},
             })
-            return {"status": "pending_approval", "message": "You don't have permission to cancel this sale — request sent to an admin for approval"}
+            return {"status": "pending_approval", "message": "You don't have permission to cancel this sale. Request sent to an admin for approval"}
 
-        await apply_sale_cancellation(db, sale_id, user.get("name", "admin"))
+        await apply_sale_cancellation(db, sale_id, user.get("name", "admin"), user)
         return {"status": "cancelled", "message": "Sale cancelled; stock restored"}
 
     @router.get("/{sale_id}/invoice")
     async def get_invoice_pdf(sale_id: str, request: Request):
-        """GST invoice PDF — reuses the existing PDF helper if available.
-        For MVP returns invoice HTML preview payload; frontend jsPDF prints."""
+        """The sale's GST invoice, ready to print (the app draws the PDF)."""
         user = await get_current_user(request)
         sale = await _sale_for(user, sale_id)
         _not_from_odoo(sale)
         profile = await company_profile_fn(sale.get("location_id")) if company_profile_fn else {}
         # the profile is a raw Mongo document: its ObjectId made every invoice request a server error
         profile = {**{k: v for k, v in (profile or {}).items() if k != "_id"}, **({"id": str(profile["_id"])} if (profile or {}).get("_id") else {})}
-        return {"sale": await _sale_out(sale), "company_profile": profile}
+        if sale.get("status") == "cancelled":
+            raise HTTPException(400, "This sale was cancelled. There is no invoice to give")
+        from sale_invoice import sale_invoice
+        return {"sale": await _sale_out(sale), "company_profile": profile, "invoice": await sale_invoice(db, sale, profile)}
 
     return router

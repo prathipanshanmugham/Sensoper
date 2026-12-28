@@ -17,6 +17,8 @@ from bson import ObjectId
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
+from buying import is_placed, is_rfq, orders, po_day, po_total, unit_cost
+
 RATING_KEYS = ("quality", "delivery", "price", "service")
 
 
@@ -108,19 +110,19 @@ def po_delivery(po: Dict[str, Any]) -> Optional[int]:
 
 
 def scorecard(pos: List[Dict[str, Any]], since_iso: str) -> Dict[str, Any]:
-    """Spend, orders, on-time %, average delay and QC pass % from a vendor's POs. Pure."""
-    live = [p for p in pos if p.get("status") != "rejected"]
-    recent = [p for p in live if str(p.get("created_at") or "") >= since_iso]
+    """Spend (with GST), orders, on-time %, average delay and QC pass % from a vendor's real orders. Pure."""
+    live = [p for p in pos if is_placed(p)]
+    recent = [p for p in live if po_day(p) >= since_iso[:10]]
     delays = [d for d in (po_delivery(p) for p in live) if d is not None]
     qcs = [p for p in live if isinstance(p.get("qc"), dict)]
     return {
         "orders": len(live), "orders_12m": len(recent),
-        "spend": round(sum(float(p.get("total_amount") or 0) for p in live), 2),
-        "spend_12m": round(sum(float(p.get("total_amount") or 0) for p in recent), 2),
+        "spend": round(sum(po_total(p) for p in live), 2),
+        "spend_12m": round(sum(po_total(p) for p in recent), 2),
         "on_time_pct": round(sum(1 for d in delays if d <= 0) / len(delays) * 100, 1) if delays else None,
         "avg_delay_days": round(sum(max(d, 0) for d in delays) / len(delays), 1) if delays else None,
         "qc_pass_pct": round(sum(1 for p in qcs if (p["qc"].get("overall") or "pass") == "pass") / len(qcs) * 100, 1) if qcs else None,
-        "last_order_date": max((str(p.get("created_at") or "")[:10] for p in live), default="") or None,
+        "last_order_date": max((po_day(p) for p in live), default="") or None,
     }
 
 
@@ -198,8 +200,7 @@ def create_router(db, get_current_user, require_role, create_audit_log):
         by_name = {d.get("name", "").strip().lower(): str(d["_id"]) for d in docs}
         pos: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
         if docs:
-            async for po in db.purchase_orders.find({}, {"vendor_id": 1, "supplier_name": 1, "total_amount": 1, "created_at": 1, "status": 1,
-                                                         "expected_delivery": 1, "arrived_at": 1, "qc": 1}):
+            for po in await orders(db):
                 vid = po.get("vendor_id") if po.get("vendor_id") in ids else by_name.get(str(po.get("supplier_name") or "").strip().lower())
                 if vid:
                     pos[vid].append(po)
@@ -244,7 +245,7 @@ def create_router(db, get_current_user, require_role, create_audit_log):
             raise HTTPException(status_code=400, detail="Give an item")
         rows: Dict[str, Dict[str, Any]] = {}
         by_name = {str(v.get("name") or "").strip().lower(): (str(v["_id"]), v.get("name")) async for v in db.vendors.find({}, {"name": 1})}
-        async for po in db.purchase_orders.find({"status": {"$ne": "rejected"}}, {"items": 1, "supplier_name": 1, "vendor_id": 1, "created_at": 1}):
+        for po in await orders(db):         # prices are compared before GST, however each one was typed
             for ln in po.get("items") or []:
                 hit = (item_id and str(ln.get("inventory_item_id") or "") == item_id) or (not item_id and name and str(ln.get("name") or "").strip().lower() == name.strip().lower())
                 if not hit or not float(ln.get("unit_price") or 0):
@@ -253,7 +254,7 @@ def create_router(db, get_current_user, require_role, create_audit_log):
                 vid, vname = (po.get("vendor_id"), po.get("supplier_name")) if po.get("vendor_id") else by_name.get(nm, (None, po.get("supplier_name")))
                 k = vid or nm
                 r = rows.setdefault(k, {"vendor_id": vid, "vendor": vname, "prices": [], "last_date": ""})
-                r["prices"].append((str(po.get("created_at") or "")[:10], float(ln["unit_price"])))
+                r["prices"].append((po_day(po), unit_cost(ln)))
         out = []
         for r in rows.values():
             r["prices"].sort()
@@ -306,20 +307,21 @@ def create_router(db, get_current_user, require_role, create_audit_log):
     async def vendor_purchase_orders(vendor_id: str, request: Request):
         await get_current_user(request)
         vendor = await _vendor(vendor_id)
-        pos = await db.purchase_orders.find(_po_query(vendor)).sort("created_at", -1).to_list(500)
+        pos = await db.purchase_orders.find(_po_query(vendor)).sort("created_at", -1).to_list(None)
+        real = {str(p["_id"]) for p in await orders(db, _po_query(vendor))}
         rows = [{
             "id": str(po["_id"]), "po_number": po.get("po_number"), "items_count": len(po.get("items", [])),
-            "total": round(po.get("total_amount", 0) or 0, 2), "status": po.get("status", ""),
-            "date": (po.get("created_at") or "")[:10], "late_days": po_delivery(po), "qc": (po.get("qc") or {}).get("overall"),
+            "total": round(po_total(po), 2), "status": "price enquiry" if is_rfq(po) else po.get("status", ""), "counted": str(po["_id"]) in real,
+            "date": po_day(po), "late_days": po_delivery(po), "qc": (po.get("qc") or {}).get("overall"),
             "rated": bool(await db.vendor_ratings.find_one({"vendor_id": vendor_id, "po_id": str(po["_id"])}, {"_id": 1})),
         } for po in pos]
-        return {"vendor": _clean(vendor), "purchase_orders": rows, "total_value": round(sum(r["total"] for r in rows), 2)}
+        return {"vendor": _clean(vendor), "purchase_orders": rows, "total_value": round(sum(r["total"] for r in rows if r["counted"]), 2)}
 
     @router.get("/vendors/{vendor_id}/scorecard")
     async def vendor_scorecard(vendor_id: str, request: Request):
         await get_current_user(request)
         vendor = await _vendor(vendor_id)
-        pos = await db.purchase_orders.find(_po_query(vendor)).to_list(2000)
+        pos = await orders(db, _po_query(vendor))
         since = (datetime.now(timezone.utc) - timedelta(days=365)).isoformat()
         sc = scorecard(pos, since)
         ratings = [r async for r in db.vendor_ratings.find({"vendor_id": vendor_id}).sort("at", -1)]
@@ -331,16 +333,16 @@ def create_router(db, get_current_user, require_role, create_audit_log):
         # what they charge, item by item, against the cheapest anyone charged
         mine: Dict[str, Dict[str, Any]] = {}
         best: Dict[str, float] = {}
-        async for po in db.purchase_orders.find({"status": {"$ne": "rejected"}}, {"items": 1, "vendor_id": 1, "supplier_name": 1, "created_at": 1}):
+        for po in await orders(db):
             is_mine = po.get("vendor_id") == vendor_id or str(po.get("supplier_name") or "").strip().lower() == vendor.get("name", "").strip().lower()
             for ln in po.get("items") or []:
                 k = str(ln.get("inventory_item_id") or "") or str(ln.get("name") or "").strip().lower()
-                p = float(ln.get("unit_price") or 0)
+                p = unit_cost(ln)
                 if not k or not p:
                     continue
                 best[k] = min(best.get(k, p), p)
                 if is_mine:
-                    d = str(po.get("created_at") or "")[:10]
+                    d = po_day(po)
                     if k not in mine or d >= mine[k]["date"]:
                         mine[k] = {"item": ln.get("name"), "last_price": p, "date": d}
         prices = [{**v, "best_price": best.get(k), "above_best_pct": round((v["last_price"] - best[k]) / best[k] * 100, 1) if best.get(k) else None}

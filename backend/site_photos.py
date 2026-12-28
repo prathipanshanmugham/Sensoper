@@ -30,9 +30,9 @@ CHECKLIST: List[Dict[str, Any]] = [
         {"key": "roof_access", "label": "Staircase or ladder to the roof", "hint": "The path for shifting panels up"},
     ]},
     {"key": "roof", "title": "Roof", "folder": "2 Roof", "items": [
-        {"key": "roof_corners", "label": "Full roof from all 4 corners", "hint": "Wide shots — one from each corner", "min": 4},
+        {"key": "roof_corners", "label": "Full roof from all 4 corners", "hint": "Wide shots. One from each corner", "min": 4},
         {"key": "roof_surface", "label": "Roof surface close-up", "hint": "RCC or sheet; cracks, seepage, waterproofing"},
-        {"key": "sheet_roof", "label": "Sheet roof details", "hint": "Purlin spacing, sheet profile, rust — sheet roofs only", "optional": True},
+        {"key": "sheet_roof", "label": "Sheet roof details", "hint": "Purlin spacing, sheet profile, rust (sheet roofs only)", "optional": True},
         {"key": "parapet", "label": "Parapet wall height", "hint": "Keep a measuring tape in the frame"},
         {"key": "obstructions", "label": "Obstructions", "hint": "Water tank, staircase headroom, solar water heater, dish, pipes"},
         {"key": "shadow_sources", "label": "Shadow sources", "hint": "Trees, taller buildings nearby, mobile towers"},
@@ -51,14 +51,14 @@ CHECKLIST: List[Dict[str, Any]] = [
         {"key": "ci_panels", "label": "C&I: transformer nameplate, HT/LT & APFC panels", "hint": "Commercial & industrial sites only", "optional": True},
     ]},
     {"key": "documents", "title": "Documents", "folder": "4 Documents", "items": [
-        {"key": "eb_bill", "label": "Latest EB bill — both sides", "hint": "Consumer number, tariff, sanctioned load", "min": 2, "docs": True},
+        {"key": "eb_bill", "label": "Latest EB bill, both sides", "hint": "Consumer number, tariff, sanctioned load", "min": 2, "docs": True},
         {"key": "consumption_history", "label": "6–12 months consumption history", "hint": "Bill or TNPDCL app screenshot", "docs": True},
     ]},
     {"key": "proof", "title": "Proof of visit", "folder": "5 Proof of visit", "items": [
         {"key": "team_with_customer", "label": "Team with the customer at the site", "hint": "Location, date and time are stamped on the photo", "geotag": True},
     ]},
     {"key": "other", "title": "More project photos", "folder": "6 More photos", "items": [
-        {"key": "other_photos", "label": "Other project photos", "hint": "Anything else — installation progress, handover, damage, documents", "optional": True, "max": 30, "docs": True},
+        {"key": "other_photos", "label": "Other project photos", "hint": "Anything else: installation progress, handover, damage, documents", "optional": True, "max": 30, "docs": True},
     ]},
 ]
 
@@ -229,7 +229,7 @@ def create_router(db, get_current_user, require_role, create_audit_log, put_obje
         sp[slot] = [p for p in sp[slot] if p.get("id") != photo_id]
         await db.projects.update_one({"_id": project["_id"]}, {"$pull": {f"site_photos.{slot}": {"id": photo_id}},
                                                                "$set": {"site_photos_pending": pending_count(sp), "updated_at": _now()}})
-        await create_audit_log(user["id"], user.get("name", ""), "delete", "site_photo", photo_id, details=f"project {project_id} · {SLOTS[slot]['label']}")
+        await create_audit_log(user["id"], user.get("name", ""), "delete", "site_photo", photo_id, details=f"project {project_id}, {SLOTS[slot]['label']}")
         return {"ok": True}
 
     @router.post("/projects/{project_id}/site-photos/sync")

@@ -78,9 +78,9 @@ def create_router(db, get_current_user, require_role, create_audit_log, verify_p
         totp = pyotp.TOTP(user["totp_secret"], interval=30)
         step = totp.timecode(_now())
         if user.get("totp_last_timecode") is not None and step <= int(user["totp_last_timecode"]):
-            raise HTTPException(status_code=401, detail="That code was already used — wait for the next one")
+            raise HTTPException(status_code=401, detail="That code was already used. Wait for the next one.")
         if not totp.verify(code, valid_window=1):
-            raise HTTPException(status_code=401, detail="Invalid authenticator code")
+            raise HTTPException(status_code=401, detail="That code isn't right")
         return step
 
     async def _consume_second_factor(user: Dict[str, Any], code: str) -> str:
@@ -91,7 +91,7 @@ def create_router(db, get_current_user, require_role, create_audit_log, verify_p
             return "totp"
         matched = next((h for h in user.get("backup_code_hashes", []) if _check(code, h)), None)
         if not matched:
-            raise HTTPException(status_code=401, detail="Invalid authenticator or backup code")
+            raise HTTPException(status_code=401, detail="That code isn't right")
         await db.users.update_one({"_id": user["_id"]}, {"$pull": {"backup_code_hashes": matched}})
         return "backup_code"
 
@@ -100,16 +100,16 @@ def create_router(db, get_current_user, require_role, create_audit_log, verify_p
     async def finish_login(body: CodeIn, request: Request, response: Response):
         token = request.cookies.get("preauth_token")
         if not token:
-            raise HTTPException(status_code=401, detail="Second-step session expired — sign in again")
+            raise HTTPException(status_code=401, detail="That took too long. Sign in again.")
         pre = await db.preauth_tokens.find_one({"token": token})
         if not pre or pre["expires_at"] < _now().isoformat():
-            raise HTTPException(status_code=401, detail="Second-step session expired — sign in again")
+            raise HTTPException(status_code=401, detail="That took too long. Sign in again.")
         user = await db.users.find_one({"_id": ObjectId(pre["user_id"])})
         if not user or not user.get("totp_enabled"):
             raise HTTPException(status_code=401, detail="Invalid authentication state")
         attempts = int(pre.get("attempts", 0))
         if attempts >= 5:
-            raise HTTPException(status_code=429, detail="Too many attempts — sign in again")
+            raise HTTPException(status_code=429, detail="Too many tries. Sign in again.")
         try:
             method = await _consume_second_factor(user, body.code)
         except HTTPException:
@@ -126,7 +126,7 @@ def create_router(db, get_current_user, require_role, create_audit_log, verify_p
         me = await get_current_user(request)
         user = await db.users.find_one({"_id": ObjectId(me["id"])})
         if user.get("totp_enabled"):
-            raise HTTPException(status_code=409, detail="2FA is already enabled")
+            raise HTTPException(status_code=409, detail="The second step is already on")
         secret = pyotp.random_base32()
         uri = pyotp.TOTP(secret).provisioning_uri(name=user["email"], issuer_name=TOTP_ISSUER)
         buf = io.BytesIO()
@@ -141,9 +141,9 @@ def create_router(db, get_current_user, require_role, create_audit_log, verify_p
         user = await db.users.find_one({"_id": ObjectId(me["id"])})
         pending = user.get("totp_pending_secret")
         if not pending:
-            raise HTTPException(status_code=400, detail="Start the 2FA setup first")
+            raise HTTPException(status_code=400, detail="Start with the picture to scan")
         if not pyotp.TOTP(pending).verify(body.code.strip().replace(" ", ""), valid_window=1):
-            raise HTTPException(status_code=400, detail="Invalid authenticator code — scan the QR again and retry")
+            raise HTTPException(status_code=400, detail="That code isn't right. Scan the picture again and try the next one.")
         await db.users.update_one({"_id": user["_id"]}, {"$set": {"totp_enabled": True, "totp_secret": pending, "backup_code_hashes": user.get("totp_pending_backup_hashes", []),
                                                                   "totp_last_timecode": None, "totp_enabled_at": _now().isoformat()},
                                                          "$unset": {"totp_pending_secret": "", "totp_pending_backup_hashes": ""}})
@@ -155,9 +155,9 @@ def create_router(db, get_current_user, require_role, create_audit_log, verify_p
         me = await get_current_user(request)
         user = await db.users.find_one({"_id": ObjectId(me["id"])})
         if not user.get("totp_enabled"):
-            raise HTTPException(status_code=400, detail="2FA is not enabled")
+            raise HTTPException(status_code=400, detail="The second step isn't on")
         if not verify_password(body.password, user["password_hash"]):
-            raise HTTPException(status_code=401, detail="Invalid password")
+            raise HTTPException(status_code=400, detail="The password isn't right")
         await _consume_second_factor(user, body.code)
         await db.users.update_one({"_id": user["_id"]}, {"$set": {"totp_enabled": False}, "$unset": {"totp_secret": "", "totp_last_timecode": "", "backup_code_hashes": ""}})
         await create_audit_log(me["id"], me["name"], "2fa_disabled", "user", me["id"])
@@ -173,18 +173,21 @@ def create_router(db, get_current_user, require_role, create_audit_log, verify_p
 
     # ── password change (self) ──
     @router.post("/auth/change-password")
-    async def change_password(body: ChangePasswordIn, request: Request):
+    async def change_password(body: ChangePasswordIn, request: Request, response: Response):
+        """A new password ends every other session of this login; the one it was changed in goes on."""
         me = await get_current_user(request)
         user = await db.users.find_one({"_id": ObjectId(me["id"])})
         if not verify_password(body.current_password, user["password_hash"]):
-            raise HTTPException(status_code=401, detail="Current password is incorrect")
+            raise HTTPException(status_code=400, detail="The current password isn't right")
         if len(body.new_password) < 8:
-            raise HTTPException(status_code=400, detail="New password must be at least 8 characters")
+            raise HTTPException(status_code=400, detail="The new password needs at least 8 characters")
         if verify_password(body.new_password, user["password_hash"]):
-            raise HTTPException(status_code=400, detail="New password must differ from the current one")
-        await db.users.update_one({"_id": user["_id"]}, {"$set": {"password_hash": hash_password(body.new_password), "password_changed_at": _now().isoformat(), "must_reset_password": False}})
+            raise HTTPException(status_code=400, detail="The new password has to be different from the current one")
+        await db.users.update_one({"_id": user["_id"]}, {"$set": {"password_hash": hash_password(body.new_password), "password_changed_at": _now().isoformat(), "must_reset_password": False}, "$inc": {"session_version": 1}})
         await create_audit_log(me["id"], me["name"], "password_changed", "user", me["id"])
-        return {"message": "Password changed"}
+        if not request.headers.get("Authorization"):
+            issue_session(response, await db.users.find_one({"_id": user["_id"]}))
+        return {"message": "Password changed. Other phones and computers have to sign in again."}
 
     # ── admin credentials management ──
     @router.get("/security/credentials")
@@ -192,7 +195,7 @@ def create_router(db, get_current_user, require_role, create_audit_log, verify_p
         await require_role("admin")(request)
         cfg = await _cfg()
         rows: List[Dict[str, Any]] = []
-        async for u in db.users.find({}, {"password_hash": 0, "totp_secret": 0, "totp_pending_secret": 0, "totp_pending_backup_hashes": 0}):
+        async for u in db.users.find({"active": {"$ne": False}}, {"password_hash": 0, "totp_secret": 0, "totp_pending_secret": 0, "totp_pending_backup_hashes": 0}):
             age = password_age_days(u)
             rows.append({"id": str(u["_id"]), "name": u.get("name"), "email": u.get("email"), "role": u.get("role"), "active": u.get("active", True),
                          "password_changed_at": u.get("password_changed_at"), "password_age_days": age,
@@ -209,7 +212,7 @@ def create_router(db, get_current_user, require_role, create_audit_log, verify_p
     async def update_security_config(body: SecurityConfigIn, request: Request):
         me = await require_role("admin")(request)
         if not 7 <= body.password_rotation_days <= 3650:
-            raise HTTPException(status_code=400, detail="Rotation threshold must be between 7 and 3650 days")
+            raise HTTPException(status_code=400, detail="Choose between 7 and 3,650 days")
         await db.security_config.update_one({"key": "defaults"}, {"$set": {"password_rotation_days": body.password_rotation_days}}, upsert=True)
         await create_audit_log(me["id"], me["name"], "security_config_updated", "security_config", "defaults", None, {"password_rotation_days": body.password_rotation_days})
         return await _cfg()

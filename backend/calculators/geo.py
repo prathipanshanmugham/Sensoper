@@ -1,6 +1,6 @@
 """PIN-code lookup + geo helpers. DB-backed; falls back to state-level defaults."""
 from __future__ import annotations
-from typing import Dict, Optional
+from typing import Dict
 
 
 # In-memory state fallback (used when pincodes collection has no record).

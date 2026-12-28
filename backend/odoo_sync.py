@@ -39,6 +39,7 @@ from pydantic import BaseModel, Field
 from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 
+from categories import canonical, guess as guess_category
 from vault import decrypt_secret, encrypt_secret
 from website import mobile
 from sales import upsert_odoo_sale, backfill_odoo_sales
@@ -319,7 +320,7 @@ class Odoo:
         if r.status_code == 403:
             return OdooError(f"Odoo says this login may not read {model}{': ' + msg if msg else ''}.")
         if r.status_code == 404:
-            return OdooError(f"This Odoo doesn't have {model} — is that app installed?{' (' + msg + ')' if msg else ''}")
+            return OdooError(f"This Odoo doesn't have {model}. Is that app installed?{' (' + msg + ')' if msg else ''}")
         if r.status_code == 429:
             return OdooError("Odoo asked us to slow down. The next run will carry on.")
         return OdooError(f"Odoo answered with an error ({r.status_code}){': ' + msg if msg else ''}.")
@@ -354,7 +355,7 @@ class Odoo:
             if "database" in msg.lower() and ("not exist" in msg.lower() or "doesn't exist" in msg.lower()):
                 raise OdooError(f"Odoo has no database called “{self.db}”. Check the database name.")
             if "KeyError" in name or "doesn't exist" in msg or "does not exist" in msg:
-                raise OdooError(f"This Odoo doesn't have that data — is the app installed? ({msg})")
+                raise OdooError(f"This Odoo doesn't have that data. Is the app installed? ({msg})")
             raise OdooError(f"Odoo said: {msg or name or 'an error'}")
         return data.get("result")
 
@@ -874,7 +875,7 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
         have = {t["model"] for t in s["tables"]}
         want = [m for m in dict.fromkeys(body.models) if isinstance(m, str) and re.match(r"^[a-z_][a-z0-9_.]{1,100}$", m) and m not in have]
         if len(s["tables"]) + len(want) > MAX_TABLES:
-            raise HTTPException(status_code=400, detail=f"That's more than {MAX_TABLES} Odoo tables — pick fewer")
+            raise HTTPException(status_code=400, detail=f"That's more than {MAX_TABLES} Odoo tables. Pick fewer")
         names = dict(CATALOG)
         added, skipped = [], []
         keys = {t["key"] for t in s["tables"]}
@@ -1045,7 +1046,7 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
         run_id = ObjectId()
         if not await _take_lock(str(run_id)):
             busy = await db.odoo_lock.find_one({"_id": "lock"})
-            raise HTTPException(status_code=409, detail="A sync is already running — wait for it to finish", headers={"X-Run": str((busy or {}).get("run_id") or "")})
+            raise HTTPException(status_code=409, detail="A sync is already running. Wait for it to finish", headers={"X-Run": str((busy or {}).get("run_id") or "")})
         await db.odoo_runs.insert_one({"_id": run_id, "which": names, "trigger": trigger, "full": full, "status": "running", "started_at": _iso(),
                                        "by": (user or {}).get("name") or ("Every hour" if trigger == "hourly" else "Sensoper"), "results": {}, "errors": []})
         task = asyncio.get_running_loop().create_task(_execute(run_id, names, full))
@@ -1177,7 +1178,7 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
             sets["odoo.values.active"] = False
         upd: Dict[str, Any] = {"$set": sets}
         if coll == "website_leads":
-            note = f"Deleted or archived in Odoo — kept here because it {why}"
+            note = f"Deleted or archived in Odoo. Kept here because it {why}"
             if d.get("status") in ("new", "contacted", "site_visit", "quoted") and not native:
                 sets.update({"status": "lost", "lost_reason": "Removed in Odoo", "closed_at": now, "follow_up_on": None, "follow_up_at": None,
                              "follow_up_note": "", "odoo.values.status": "lost", "odoo.values.lost_reason": "Removed in Odoo"})
@@ -1203,14 +1204,14 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
                 continue
             if not full and len(gone) > 20 and len(gone) > len(docs) / 2:
                 run["errors"].append({"sync": name, "message": f"{len(gone)} of {len(docs)} {what}s are no longer in Odoo (deleted or archived). That's more than half, "
-                                                               "so nothing was removed — if it's right, press “Check every record again” to remove them."})
+                                                               "so nothing was removed. If it's right, press “Check every record again” to remove them."})
                 res["errors"] = res.get("errors", 0) + 1
                 continue
             for d in gone:
                 why = None if coll == "odoo_records" else await _in_use(coll, d)
                 title = d.get("name") or d.get("number") or d.get("po_number") or f"{what} #{(d.get('odoo') or {}).get('id') or d.get('odoo_id')}"
                 if dry:
-                    run["changes"].append({"sync": name, "action": "kept" if why else "removed", "title": f"{title}" + (f" — kept: {why}" if why else ""), "changes": []})
+                    run["changes"].append({"sync": name, "action": "kept" if why else "removed", "title": f"{title}" + (f". Kept: {why}" if why else ""), "changes": []})
                 elif why:
                     await _retire(coll, d, why)
                 elif coll == "odoo_records":
@@ -1475,7 +1476,7 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
             sets["updated_at"] = now
         await coll.update_one({"_id": doc["_id"]}, {"$set": sets})
         if upd and on_update:
-            await on_update({**doc, **upd}, upd)
+            await on_update({**doc, **upd, "_was": doc}, upd)
         return {"action": "updated" if (upd or extra_changed) else "unchanged", "title": title, "changes": changes, "kept": kept}
 
     def _odoo_ref(model: str, rec: Dict[str, Any], extra: Dict[str, Any]) -> Dict[str, Any]:
@@ -1525,9 +1526,12 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
         gst = round(sum(taxes), 2) if taxes else None
         categ = _m2o(rec.get("categ_id")) or "Other"
         leaf = categ.split("/")[-1].strip() or "Other"
-        slug = _slug(leaf)
+        slug = canonical(leaf)      # "Solar Panel" and "Lithium Battery" go where the calculators look for them
+        service = rec.get("type") == "service"
+        if slug in ("other", "all", "saleable") and not service:
+            slug = guess_category(name) or "other"
         new = {"name": name, "sku_code": sku, "unit_price": cost, "margin_pct": margin, "hsn_code": _str(rec.get("l10n_in_hsn_code"), 12),
-               "active": rec.get("active", True) is not False, "category": slug}
+               "active": rec.get("active", True) is not False, "category": slug, "is_service": service}
         if gst is not None:
             new["gst_percentage"] = gst
         qty = _num(rec.get("qty_available"))
@@ -1543,8 +1547,8 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
                                                         "user_id": None, "user_name": "Odoo sync", "notes": f"From Odoo product #{rec['id']}", "timestamp": _iso()})
 
         async def updated(doc, upd):
-            if "quantity" in upd:
-                await db.inventory_transactions.insert_one({"item_id": str(doc["_id"]), "type": "adjustment", "quantity": upd["quantity"],
+            if "quantity" in upd:       # the change, not the new count: an item's history adds up
+                await db.inventory_transactions.insert_one({"item_id": str(doc["_id"]), "type": "adjustment", "quantity": round((upd["quantity"] or 0) - (doc["_was"].get("quantity") or 0), 3), "set_to": upd["quantity"],
                                                             "user_id": None, "user_name": "Odoo sync", "notes": "Stock set to Odoo's on-hand quantity", "timestamp": _iso()})
         create_extra = {"quantity": qty or 0, "gst_percentage": gst if gst is not None else 18, "reorder_level": 0, "supplier": "", "zone": "", "aisle": "",
                         "shelf": "", "rack": "", "bin_location": "", "photos": [], "specs": {}, "location_id": ctx.get("location_id"),
@@ -1616,7 +1620,7 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
             if "assigned_to" in upd:
                 lines.append(f"Odoo: given to {upd.get('assigned_to_name') or 'nobody'}")
             if "follow_up_on" in upd and upd["follow_up_on"]:
-                lines.append(f"Odoo: next activity {crm.nice_day(upd['follow_up_on'])}" + (f" — {doc.get('follow_up_note')}" if doc.get("follow_up_note") else ""))
+                lines.append(f"Odoo: next activity {crm.nice_day(upd['follow_up_on'])}" + (f": {doc.get('follow_up_note')}" if doc.get("follow_up_note") else ""))
             if lines:
                 await db.website_leads.update_one({"_id": doc["_id"]}, {"$push": {"activity": {"$each": [{"at": _iso(), "by": "Odoo sync", "type": "odoo", "text": t} for t in lines]}}})
             if {"follow_up_on", "status", "assigned_to"} & set(upd):
@@ -1684,7 +1688,7 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
         ref = _odoo_ref("sale.order", rec, extra)
         ref["state"] = rec.get("state")
         doc = await db.material_quotes.find_one({"odoo.model": "sale.order", "odoo.id": rec["id"]})
-        title = f"{name} — {cust_name}"
+        title = f"{name}: {cust_name}"
         if dry:
             if not doc:
                 return {"action": "created", "title": title, "changes": [{"field": "grand_total", "from": None, "to": new["grand_total"]}]}
@@ -1698,7 +1702,7 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
             res = await db.material_quotes.insert_one(full)
             if lead:
                 await db.website_leads.update_one({"_id": lead["_id"]}, {"$inc": {"quote_count": 1}, "$push": {"activity": {
-                    "at": now, "by": "Odoo sync", "type": "quote", "text": f"Odoo quotation {name} — ₹{round(total):,}"}}})
+                    "at": now, "by": "Odoo sync", "type": "quote", "text": f"Odoo quotation {name}: ₹{round(total):,}"}}})
             return {"action": "created", "title": title, "changes": [], "id": str(res.inserted_id)}
         diff = any(not _same(doc.get(k), v) for k, v in new.items() if k not in ("lines", "customer")) or doc.get("lines") != lines or doc.get("customer") != new["customer"]
         if not diff and (doc.get("odoo") or {}).get("extra") == extra:
@@ -1736,7 +1740,7 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
         name = _str(rec.get("name"), 40)
         new = {
             "po_number": name, "po_number_manual": True, "supplier_name": vendor_name,
-            "supplier_contact": " · ".join(x for x in (mobile(partner.get("mobile") or partner.get("phone") or "") or "", _str(partner.get("email"), 120)) if x),
+            "supplier_contact": ", ".join(x for x in (mobile(partner.get("mobile") or partner.get("phone") or "") or "", _str(partner.get("email"), 120)) if x),
             "vendor_id": str(vendor["_id"]) if vendor else None, "items": items,
             "total_amount": round(float(rec.get("amount_untaxed") or 0), 2), "gst_total": round(float(rec.get("amount_tax") or 0), 2),
             "grand_total": round(float(rec.get("amount_total") or 0), 2),
@@ -1748,7 +1752,7 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
         ref = {**_odoo_ref("purchase.order", rec, extra), "state": rec.get("state"), "receipt_status": rec.get("receipt_status"),
                "invoice_status": rec.get("invoice_status")}
         doc = await db.purchase_orders.find_one({"odoo.model": "purchase.order", "odoo.id": rec["id"]})
-        title = f"{name} — {vendor_name}"
+        title = f"{name}: {vendor_name}"
         if dry:
             if not doc:
                 return {"action": "created", "title": title, "changes": [{"field": "grand_total", "from": None, "to": new["grand_total"]}]}
