@@ -5,7 +5,7 @@
  */
 import autoTable from 'jspdf-autotable';
 import { buildKitSalesBreakdown, buildKitPresentation } from './kitQuotationPDF';
-import { createBrandDoc, drawHeader, drawFooters, ensureSpace, sectionTitle, inr, fmtDate, INK, MUTED, LINE, PAPER } from './pdfBrand';
+import { createBrandDoc, drawHeader, drawFooters, ensureSpace, headsLikeColumns, sectionTitle, inr, fmtDate, INK, MUTED, LINE, PAPER } from './pdfBrand';
 import { priceRows } from './priceParts';
 
 const pctLabel = (v) => (v === null || v === undefined ? 'MISSING' : `${v}%`);
@@ -53,7 +53,7 @@ export async function generateKitExplainerPDF(project, companyProfile, config, a
     headStyles: { font: FONT, fillColor: INK, textColor: [255, 255, 255], fontStyle: 'bold', fontSize: 7.5 },
     styles: { font: FONT, fontSize: 7.5, cellPadding: 1.8, textColor: INK, lineColor: LINE, lineWidth: 0.3 },
     alternateRowStyles: { fillColor: PAPER },
-    didParseCell: (d) => { if (d.section === 'body' && d.cell.raw === 'MISSING') { d.cell.styles.textColor = [185, 28, 28]; d.cell.styles.fontStyle = 'bold'; } },
+    didParseCell: (d) => { headsLikeColumns(colStyles)(d); if (d.section === 'body' && d.cell.raw === 'MISSING') { d.cell.styles.textColor = [185, 28, 28]; d.cell.styles.fontStyle = 'bold'; } },
     didDrawPage: () => { drawHeader(doc, ctx, subtitle); watermark(doc, ctx); },
   });
 

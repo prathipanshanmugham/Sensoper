@@ -13,6 +13,13 @@ import { Choice, Group } from '../components/accounts/bits';
 
 const SEVERITY = [['low', 'Low'], ['medium', 'Medium'], ['high', 'High']];
 const TONE = { low: 'slate', medium: 'amber', high: 'red' };
+/** “Weekly Audit 2026-W42” is the week of 12 to 18 Oct 2026; an audit with a name of its own keeps it. */
+const weekDays = (title) => {
+  const m = /(\d{4})-W(\d{1,2})/.exec(title);
+  if (!m) return title;
+  const mon = new Date(+m[1], 0, 4 - ((new Date(+m[1], 0, 4).getDay() + 6) % 7) + (m[2] - 1) * 7), sun = new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() + 6);
+  return `${mon.toLocaleDateString('en-IN', mon.getMonth() === sun.getMonth() ? { day: 'numeric' } : { day: 'numeric', month: 'short' })} to ${sun.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}`;
+};
 const fresh = () => ({ description: '', severity: 'medium', owner_id: '', fix_deadline: addDaysISO(todayISO(), 7) });
 
 const weekLine = (w) => {
@@ -40,7 +47,7 @@ export default function WeeklyAuditPage() {
   useEffect(() => { if (mayAdd) usersAPI.directory().then((r) => setPeople(r.data || [])).catch(() => {}); }, [mayAdd]);
 
   const today = todayISO();
-  const points = useMemo(() => (audits || []).flatMap((a) => (a.issues || []).map((p, idx) => ({ ...p, idx, audit: a.id, week: a.title.replace('Weekly Audit ', 'Week '),
+  const points = useMemo(() => (audits || []).flatMap((a) => (a.issues || []).map((p, idx) => ({ ...p, idx, audit: a.id, week: weekDays(a.title),
     state: p.status === 'resolved' ? 'fixed' : p.fix_deadline && p.fix_deadline < today ? 'late' : 'open' }))), [audits, today]);
   const count = (k) => points.filter((p) => p.state === k).length;
   const shown = points.filter((p) => tab === 'all' || p.state === tab).sort((a, b) => (tab === 'fixed' ? String(b.resolved_at || '').localeCompare(String(a.resolved_at || '')) : String(a.fix_deadline || '9').localeCompare(String(b.fix_deadline || '9'))));
@@ -55,12 +62,12 @@ export default function WeeklyAuditPage() {
     if (await act(() => auditsAPI.addPoint(form), 'Point added')) { setForm(null); setTab(form.fix_deadline < today ? 'late' : 'open'); }
   };
   const pdf = async () => {
-    const [{ default: jsPDF }, { default: autoTable }] = await Promise.all([import('jspdf'), import('jspdf-autotable')]);
-    const doc = new jsPDF({ compress: true });
-    doc.setFontSize(14); doc.text('Weekly audits', 14, 16);
-    doc.setFontSize(9); doc.text(`${fmtDate(today)}. Open ${count('open')}, late ${count('late')}, fixed ${count('fixed')}.`, 14, 22);
-    autoTable(doc, { startY: 27, head: [['Point', 'How bad', 'Who fixes it', 'By', 'State', 'Week']], styles: { fontSize: 8 }, headStyles: { fillColor: [5, 150, 105] },
-      body: points.map((p) => [p.description, p.severity, p.owner_name || '', p.fix_deadline ? fmtDate(p.fix_deadline) : '', p.state, p.week.replace('Week ', '')]) });
+    const [{ default: jsPDF }, { default: autoTable }, { loadUnicodeFont }] = await Promise.all([import('jspdf'), import('jspdf-autotable'), import('../utils/pdfFont')]);
+    const doc = new jsPDF({ compress: true }), font = await loadUnicodeFont(doc);
+    doc.setFont(font, 'bold'); doc.setFontSize(14); doc.text('Weekly audits', 14, 16);
+    doc.setFont(font, 'normal'); doc.setFontSize(9); doc.text(`${fmtDate(today)}. Open ${count('open')}, late ${count('late')}, fixed ${count('fixed')}.`, 14, 22);
+    autoTable(doc, { startY: 27, head: [['Point', 'How bad', 'Who fixes it', 'By', 'State', 'Week']], styles: { font, fontSize: 8 }, headStyles: { font, fillColor: [60, 130, 30] },
+      body: points.map((p) => [p.description, (SEVERITY.find(([k]) => k === p.severity) || [0, ''])[1], p.owner_name || '', p.fix_deadline ? fmtDate(p.fix_deadline) : '', { open: 'Open', late: 'Late', fixed: 'Fixed' }[p.state], p.week]) });
     doc.save(`Weekly-audits-${today}.pdf`);
   };
 

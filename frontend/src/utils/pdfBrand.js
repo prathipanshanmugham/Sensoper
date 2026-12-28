@@ -20,7 +20,7 @@ export const hexToRgb = (hex, fallback) => {
   if (!/^#[0-9a-fA-F]{6}$/.test(hex || '')) return fallback;
   return [parseInt(hex.slice(1, 3), 16), parseInt(hex.slice(3, 5), 16), parseInt(hex.slice(5, 7), 16)];
 };
-export const inr = (v) => `₹${Math.round(v || 0).toLocaleString('en-IN')}`;
+export const inr = (v) => { const n = Math.round(v || 0); return `${n < 0 ? '−' : ''}₹${Math.abs(n).toLocaleString('en-IN')}`; };
 export const inrCompact = (v) => {
   const n = Math.round(v || 0);
   if (Math.abs(n) >= 1e7) return `₹${(n / 1e7).toFixed(2)} Cr`;

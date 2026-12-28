@@ -2,6 +2,7 @@
 import * as XLSX from 'xlsx';
 import { saveAs } from 'file-saver';
 import { localDate } from '../lib/format';
+import { statusLabel } from '../components/project/bits';
 import { priceParts } from './priceParts';
 
 export function saveProjectExcel(project, companyProfile) {
@@ -9,7 +10,7 @@ export function saveProjectExcel(project, companyProfile) {
   const load = project.site_measurements?.load || {}, el = project.electrical || {}, ref = project.reference_number || `SCR-${String(project.id).slice(0, 8).toUpperCase()}`;
   const add = (name, ws, widths) => { ws['!cols'] = widths.map((wch) => ({ wch })); XLSX.utils.book_append_sheet(wb, ws, name); };
   add('Overview', XLSX.utils.aoa_to_sheet([
-    ['Company', companyProfile?.company_name || 'Sensoper Controls & Renewables'], ['Project', ref], ['Status', project.status], ['Made by', project.created_by_name || ''], ['Project date', project.project_date || String(project.created_at || '').slice(0, 10)], [],
+    ['Company', companyProfile?.company_name || 'Sensoper Controls & Renewables'], ['Project', ref], ['Status', statusLabel(project.status)], ['Made by', project.created_by_name || ''], ['Project date', project.project_date || String(project.created_at || '').slice(0, 10)], [],
     ['Customer', project.customer?.name || ''], ['Phone', project.customer?.phone || ''], ['Email', project.customer?.email || ''], ['GSTIN', project.customer?.gstin || ''], ['Address', project.customer?.address || ''], [],
     ['Site address', project.location?.address || ''], ['GPS', project.location?.latitude && project.location?.longitude ? `${project.location.latitude}, ${project.location.longitude}` : ''], ['Roof', project.mounting?.roof_type || ''], ['Structure', project.mounting?.structure_type || ''], ['Tilt', project.mounting?.tilt_angle ?? ''], [],
     ['Service type', el.service_type || ''], ['Phase', el.connection_phase || ''], ['Sanctioned load (kW)', el.sanction_load_kw ?? ''], ['Connected load (kW)', el.connected_load_kw ?? load.connected_load ?? ''], ['Units a month', el.monthly_consumption_units ?? load.monthly_units ?? ''], ['EB tariff (₹ a unit)', el.eb_tariff ?? ''],

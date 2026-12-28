@@ -125,7 +125,8 @@ async def _checks(db, loc, now: Dict[str, Any], bank: Dict[str, Any], cash: Dict
     if not loc:
         untold = sum(1 for r in await money.outflows(db, {}, (today - timedelta(days=60)).isoformat()) if r["mode"] == "other")
         if untold:
-            out.append({"text": f"{untold} payment(s) in the last 60 days don't say how they were paid, so cash and bank leave them out.", "link": "/dashboard/credits?section=out"})
+            out.append({"text": (f"{untold} payments in the last 60 days don't say how they were paid, so cash and bank leave them out." if untold > 1
+                                 else "One payment in the last 60 days doesn't say how it was paid, so cash and bank leave it out."), "link": "/dashboard/credits?section=out"})
     return out
 
 

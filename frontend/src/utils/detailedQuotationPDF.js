@@ -7,7 +7,7 @@ import autoTable from 'jspdf-autotable';
 import QRCode from 'qrcode';
 import { parseTermsHtml } from './termsParser';
 import { loadTermsFont } from './pdfFont';
-import { createBrandDoc, drawHeader, drawFooters, drawCoverPage, drawWhyUs, drawComparisonChart, drawFinancing, drawCTA, ensureSpace, sectionTitle, paragraph, inr, inrCompact, fmtDate, INK, MUTED, LINE, PAPER } from './pdfBrand';
+import { createBrandDoc, drawHeader, drawFooters, drawCoverPage, drawWhyUs, drawComparisonChart, drawFinancing, drawCTA, ensureSpace, headsLikeColumns, sectionTitle, paragraph, inr, inrCompact, fmtDate, INK, MUTED, LINE, PAPER } from './pdfBrand';
 import { priceBox, priceParts, priceRows } from './priceParts';
 
 const round1 = (v) => Math.round(v * 10) / 10;
@@ -157,6 +157,7 @@ export async function generateDetailedQuotationPDF({ project, companyProfile, te
   const ce = project.cost_estimation || {};
   y = ensureSpace(doc, ctx, y, 70);
   y = sectionTitle(doc, ctx, y, 'Price breakdown', layout === 'combined' ? 'Grouped by section — same total as the itemised view' : 'Every item, nothing hidden');
+  const cols = { 0: { cellWidth: contentW * 0.32 }, 1: { cellWidth: contentW * 0.17 }, 2: { halign: 'center', cellWidth: contentW * 0.07 }, 3: { halign: 'right', cellWidth: contentW * 0.15 }, 4: { halign: 'center', cellWidth: contentW * 0.09 }, 5: { halign: 'right', cellWidth: contentW * 0.2, fontStyle: 'bold' } };
   autoTable(doc, {
     startY: y, margin: { left: m, right: m, top: 44 }, theme: 'grid',
     head: [['Item', 'Category', 'Qty', 'Unit price', 'GST', 'Amount']],
@@ -165,7 +166,7 @@ export async function generateDetailedQuotationPDF({ project, companyProfile, te
            ...manualCosts.map(c => [{ content: c.description || 'Additional', styles: { fontStyle: 'italic' } }, '', '', '', gstLabel(c.gst_pct), inr((c.amount || 0) + (c.margin_amount || 0))])],
     headStyles: { font: FONT, fillColor: INK, textColor: [255, 255, 255], fontStyle: 'bold', fontSize: 8.5 },
     styles: { font: FONT, fontSize: 8.5, cellPadding: 2.6, textColor: INK, lineColor: LINE, lineWidth: 0.3 },
-    columnStyles: { 0: { cellWidth: contentW * 0.32 }, 1: { cellWidth: contentW * 0.17 }, 2: { halign: 'center', cellWidth: contentW * 0.07 }, 3: { halign: 'right', cellWidth: contentW * 0.15 }, 4: { halign: 'center', cellWidth: contentW * 0.09 }, 5: { halign: 'right', cellWidth: contentW * 0.2, fontStyle: 'bold' } },
+    columnStyles: cols, didParseCell: headsLikeColumns(cols), rowPageBreak: 'avoid',
     alternateRowStyles: { fillColor: PAPER },
     didDrawPage: () => drawHeader(doc, ctx, 'Detailed Quotation'),
   });

@@ -15,7 +15,7 @@
 import autoTable from 'jspdf-autotable';
 import { parseTermsHtml } from './termsParser';
 import { loadTermsFont } from './pdfFont';
-import { createBrandDoc, drawHeader, drawFooters, drawCoverPage, drawWhyUs, drawComparisonChart, drawFinancing, drawCTA, ensureSpace, sectionTitle, inr, inrCompact, fmtDate, INK, MUTED, LINE, PAPER } from './pdfBrand';
+import { createBrandDoc, drawHeader, drawFooters, drawCoverPage, drawWhyUs, drawComparisonChart, drawFinancing, drawCTA, ensureSpace, headsLikeColumns, sectionTitle, inr, inrCompact, fmtDate, INK, MUTED, LINE, PAPER } from './pdfBrand';
 import { priceBox, priceParts, priceRows } from './priceParts';
 import { deriveSalesNumbers } from './detailedQuotationPDF';
 
@@ -355,7 +355,7 @@ export async function generateKitQuotationPDF(project, companyProfile, config, a
   y = sectionTitle(doc, ctx, y, 'Your solar kit', 'One complete system, one price');
   autoTable(doc, { startY: y, margin: { left: m, right: m }, theme: 'grid', styles: { font: FONT, fontSize: 11, cellPadding: 4, textColor: INK, lineColor: LINE, lineWidth: 0.3 },
     headStyles: { fillColor: INK, textColor: [255, 255, 255], fontStyle: 'bold' }, columnStyles: { 0: { cellWidth: 'auto' }, 1: { cellWidth: 50, halign: 'right', fontStyle: 'bold' } },
-    head: [['System', 'Price']], body: [[pres.systemLine.name, inr(pres.systemLine.price)]] });
+    head: [['System', 'Price']], didParseCell: headsLikeColumns({ 1: { halign: 'right' } }), body: [[pres.systemLine.name, inr(pres.systemLine.price)]] });
   y = doc.lastAutoTable.finalY + 4;
   doc.setFont(FONT, 'bold'); doc.setFontSize(8); doc.setTextColor(...MUTED); doc.text('WHAT\'S INCLUDED', m, y); y += 5;
   doc.setFont(FONT, 'normal'); doc.setFontSize(9); doc.setTextColor(...INK);

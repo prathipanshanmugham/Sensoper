@@ -179,7 +179,7 @@ export async function generateCeoSummaryPDF({ data, company = {}, locationLabel 
   }
   need(22 + data.stock.top_items.length * 5);
   let py = title('Projects and stock', L, y);
-  text(`kW won ${Math.round(data.projects.kw_won.value * 10) / 10}, kW installed ${Math.round(data.projects.kw_completed.value * 10) / 10}`, L, py + 1, { size: 7.5 });
+  text(`${Math.round(data.projects.kw_won.value * 10) / 10} kW won, ${Math.round(data.projects.kw_completed.value * 10) / 10} kW installed`, L, py + 1, { size: 7.5 });
   text(`Stock value ${compact(data.stock.value)}, ${data.stock.low} items low on stock`, L, py + 5.5, { size: 7.5 });
   if (data.stock.top_items.length) {
     autoTable(doc, {
