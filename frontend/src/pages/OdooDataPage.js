@@ -4,7 +4,7 @@ import { Link, useParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import { ArrowLeft, Search, Download, Loader2, Table2 } from 'lucide-react';
 import { Button } from '../components/ui/button';
-import { Empty, Loading, inputCls, errText } from '../components/kit/PageBits';
+import { Empty, Loading, errText, box } from '../components/kit/PageBits';
 import { odooAPI } from '../utils/api';
 import { useHotkeys } from '../lib/hotkeys';
 
@@ -53,12 +53,12 @@ export default function OdooDataPage() {
         <Link to="/dashboard/odoo" className="rounded-md p-2 text-slate-500 hover:bg-slate-100" aria-label="Back to Odoo sync"><ArrowLeft className="h-5 w-5" /></Link>
         <div className="mr-auto min-w-0">
           <h1 className="font-['Outfit'] text-xl font-semibold text-slate-900">{data.label}</h1>
-          <p className="text-xs text-slate-500">From Odoo ({data.model}) · {data.total} record{data.total === 1 ? '' : 's'} · read-only copy, updated by the Odoo sync</p>
+          <p className="text-xs text-slate-500">From Odoo ({data.model}), {data.total} record{data.total === 1 ? '' : 's'}, read-only copy, updated by the Odoo sync</p>
         </div>
         <label className="relative w-full sm:w-72">
           <span className="sr-only">Search</span>
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-          <input ref={searchRef} value={q} onChange={(e) => setQ(e.target.value)} className={`${inputCls} pl-9`} placeholder="Search" data-shortcut="search" data-testid="odoo-data-search" />
+          <input ref={searchRef} value={q} onChange={(e) => setQ(e.target.value)} className={box('pl-9')} placeholder="Search" data-shortcut="search" data-testid="odoo-data-search" />
         </label>
         <Button variant="outline" className="h-10 gap-1.5" onClick={download} disabled={busy || !data.total} data-testid="odoo-data-csv">{busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}CSV</Button>
       </div>

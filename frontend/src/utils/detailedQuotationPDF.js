@@ -8,6 +8,7 @@ import QRCode from 'qrcode';
 import { parseTermsHtml } from './termsParser';
 import { loadTermsFont } from './pdfFont';
 import { createBrandDoc, drawHeader, drawFooters, drawCoverPage, drawWhyUs, drawComparisonChart, drawFinancing, drawCTA, ensureSpace, sectionTitle, paragraph, inr, inrCompact, fmtDate, INK, MUTED, LINE, PAPER } from './pdfBrand';
+import { priceBox, priceParts, priceRows } from './priceParts';
 
 const round1 = (v) => Math.round(v * 10) / 10;
 const val = (v, unit = '') => (v === 0 || v === '' || v === null || v === undefined ? null : `${v}${unit}`);
@@ -62,14 +63,10 @@ function combinedRows(ce, project, items, manualCosts) {
 
 export function deriveSalesNumbers(project) {
   const ps = project.custom_fields?.proposed_solution || {};
-  const q = ps._quick || {}, d = ps._derived || {}, ce = project.cost_estimation || {};
+  const q = ps._quick || {}, d = ps._derived || {};
   const kw = parseFloat(ps.system_size_kw || project.solar_system?.system_size_kw) || 0;
-  // Iter 51: cost_estimation.total_cost is the grand total (base system + add-ons, incl. GST, net of subsidy).
-  // gross_total is the same figure before subsidy. Legacy projects (no gross_total) fall back to the old maths.
-  const hasV2 = ce.gross_total != null;
-  const subsidy = hasV2 ? (ce.subsidy || 0) : (project.subsidy_tracking?.eligible_amount || parseFloat(ps.subsidy) || 0);
-  const totalQuoted = hasV2 ? ce.gross_total : (ce.total_cost || ps.total_cost || 0);
-  const netPay = hasV2 ? ce.total_cost : Math.max(totalQuoted - subsidy, 0);
+  const parts = priceParts(project);
+  const { subsidy, price: totalQuoted, net: netPay } = parts;     // netPay: what it costs them in the end, for the savings and payback
   const monthlySaving = q.monthly_saving ?? d.monthly_savings ?? (d.annual_savings ? d.annual_savings / 12 : 0);
   const annualSaving = q.annual_saving ?? d.annual_savings ?? monthlySaving * 12;
   const payback = annualSaving > 0 ? (netPay > 0 ? round1(netPay / annualSaving) : 0) : null;
@@ -79,7 +76,7 @@ export function deriveSalesNumbers(project) {
   if (monthlyBillNow > 0 && annualSaving > 0) {
     for (let y = 1; y <= life; y++) { const s = annualSaving * (1 - deg) ** (y - 1); lifetime += s; cumWithout += monthlyBillNow * 12; cumWith += Math.max(monthlyBillNow * 12 - s, 0); yearly.push({ year: y, without_solar: Math.round(cumWithout), with_solar: Math.round(cumWith) }); }
   } else if (annualSaving > 0) { for (let y = 1; y <= life; y++) lifetime += annualSaving * (1 - deg) ** (y - 1); }
-  return { ps, q, kw, totalQuoted, subsidy, netPay, monthlySaving: Math.round(monthlySaving || 0), annualSaving: Math.round(annualSaving || 0), payback, yearly, lifetime: Math.round(lifetime),
+  return { ps, q, kw, parts, totalQuoted, subsidy, netPay, monthlySaving: Math.round(monthlySaving || 0), annualSaving: Math.round(annualSaving || 0), payback, yearly, lifetime: Math.round(lifetime),
     panels: ps.panel_count || q.panel_count || 0, panelW: q.panel_wattage_w || null, batteries: ps.battery_count || 0, annualGen: q.annual_generation_units || d.annual_generation_units || 0,
     monthlyBillNow: Math.round(monthlyBillNow) };
 }
@@ -102,10 +99,10 @@ export async function generateDetailedQuotationPDF({ project, companyProfile, te
   const headline = hasSavings ? `Cut ${first}'s electricity bill by ${inr(n.monthlySaving)} every month.` : n.kw ? `A ${n.kw} kW ${sysType} solar power plant for ${first}.` : `Solar proposal for ${cust.name || 'you'}.`;
   const subhead = [n.kw ? `${n.kw} kW ${sysType} rooftop solar` : null, n.panels ? `${n.panels} panels${n.panelW ? ` × ${n.panelW} W` : ''}` : null, n.batteries ? `${n.batteries} battery bank` : null, n.payback ? `pays for itself in ${n.payback} years` : null].filter(Boolean).join('  ·  ');
   const boxes = hasSavings
-    ? [{ label: 'You pay', value: inr(n.netPay), sub: n.subsidy > 0 ? `after ${inr(n.subsidy)} subsidy · incl. GST` : 'all-inclusive, incl. GST' },
+    ? [priceBox(n.parts, inr),
        { label: 'You save', value: `${inr(n.monthlySaving)}/mo`, sub: n.q.period_months === 2 ? `${inr(n.monthlySaving * 2)} on every 2-month bill` : `${inr(n.annualSaving)} every year` },
        { label: 'Payback', value: n.payback == null ? '—' : n.payback === 0 ? 'Day one' : `${n.payback} yrs`, sub: n.payback == null ? 'add the bill to compute' : n.payback === 0 ? 'fully covered by subsidy' : `then ${Math.max(25 - Math.ceil(n.payback), 0)} more years of near-free power` }]
-    : [{ label: 'You pay', value: inr(n.netPay), sub: n.subsidy > 0 ? `after ${inr(n.subsidy)} subsidy` : 'incl. GST' },
+    : [priceBox(n.parts, inr),
        { label: 'System size', value: n.kw ? `${n.kw} kW` : '—', sub: sysType },
        { label: 'Panels', value: n.panels ? `${n.panels}` : '—', sub: n.panelW ? `${n.panelW} W each` : '' }];
   const strip = [n.lifetime > 0 && { value: inrCompact(n.lifetime), label: '25-year savings' }, n.annualGen > 0 && { value: `${Math.round(n.annualGen).toLocaleString('en-IN')} units`, label: 'generated every year' }, cp.warranty_headline && { value: cp.warranty_headline.split(' ').slice(0, 2).join(' '), label: cp.warranty_headline.split(' ').slice(2).join(' ') }].filter(Boolean);
@@ -150,7 +147,7 @@ export async function generateDetailedQuotationPDF({ project, companyProfile, te
     ['Service type', [el.service_type, el.connection_phase].filter(Boolean).join(' · ')],
     ['Sanctioned load', val(el.sanction_load_kw, ' kW')], ['Connected load', val(connected, ' kW')],
     ['Monthly consumption', val(monthly, ' units')], ['EB tariff', el.eb_tariff ? `₹${el.eb_tariff}/unit` : null],
-    ['Cable run (roof → DB)', val(add.cable_length_meters, ' m')], ['Inverter → panel distance', val(add.inverter_to_panel_distance, ' m')],
+    ['Cable run, roof to DB', val(add.cable_length_meters, ' m')], ['Inverter to panels', val(add.inverter_to_panel_distance, ' m')],
   ].filter(r => r[1]);
   y = kv(siteRows, y);
 
@@ -173,27 +170,24 @@ export async function generateDetailedQuotationPDF({ project, companyProfile, te
     didDrawPage: () => drawHeader(doc, ctx, 'Detailed Quotation'),
   });
   y = doc.lastAutoTable.finalY + 2;
-  const totals = [['Before GST', inr(taxableOf(ce))], ['GST', inr(ce.total_gst)], [{ content: 'Total (incl. GST)', styles: { fontStyle: 'bold' } }, { content: inr(n.totalQuoted), styles: { fontStyle: 'bold' } }]];
-  if (n.subsidy > 0) totals.push(['Less subsidy', `− ${inr(n.subsidy)}`]);
-  if (Math.abs(ce.rounding?.adjustment || 0) >= 0.5) totals.push(['Round off', `${ce.rounding.adjustment > 0 ? '+' : '−'} ${inr(Math.abs(ce.rounding.adjustment))}`]);
-  totals.push([{ content: 'YOU PAY', styles: { fontStyle: 'bold', fillColor: p, textColor: INK, fontSize: 11 } }, { content: inr(n.netPay), styles: { fontStyle: 'bold', fillColor: p, textColor: INK, fontSize: 11, halign: 'right' } }]);
+  const hi = (label, value) => [{ content: label, styles: { fontStyle: 'bold', fillColor: p, textColor: INK, fontSize: 11 } }, { content: value, styles: { fontStyle: 'bold', fillColor: p, textColor: INK, fontSize: 11, halign: 'right' } }];
+  const totals = [['Before GST', inr(taxableOf(ce))], ['GST', inr(ce.total_gst)], ...priceRows(n.parts, inr, hi)];
   autoTable(doc, { startY: y, margin: { left: W / 2, right: m }, theme: 'plain', styles: { font: FONT, fontSize: 9.5, cellPadding: 2.4, textColor: INK }, columnStyles: { 0: { cellWidth: 'auto' }, 1: { halign: 'right', cellWidth: 45 } }, body: totals });
   y = doc.lastAutoTable.finalY + 8;
 
-  // ── 5. Pay now (bank + UPI) ──────────────────────────────────────
-  const bank = cp.bank_details;
-  if (bank?.account_name) {
+  // ── 5. How to pay (bank + UPI), until everything is paid ─────────
+  const bank = cp.bank_details, paid = Number(project.received) || 0, due = Math.max(n.parts.payUs - paid, 0);
+  if ((bank?.account_number || bank?.upi_id) && due > 0) {
     y = ensureSpace(doc, ctx, y, 62);
-    y = sectionTitle(doc, ctx, y, 'Pay now — bank transfer or UPI', 'Booking advance');
-    const paid = (project.payments || []).reduce((a, x) => a + (x.amount || 0), 0);
-    const due = Math.max(n.totalQuoted - paid, 0);
+    y = sectionTitle(doc, ctx, y, 'How to pay', paid > 0 ? 'The balance' : 'Advance and balance');
     let upiQR = null;
     if (bank.upi_id) {
-      const upi = `upi://pay?pa=${bank.upi_id}&pn=${encodeURIComponent(cp.company_name || 'Sensoper')}&am=${due || n.totalQuoted}&cu=INR&tn=${encodeURIComponent(`Quote ${refNo} - ${(cust.name || '').slice(0, 20)}`)}`;
+      // the amount is filled in only for a balance UPI can carry (₹1 lakh at a time); an advance is typed by the customer
+      const upi = `upi://pay?pa=${bank.upi_id}&pn=${encodeURIComponent(cp.company_name || 'Sensoper')}${paid > 0 && due <= 100000 ? `&am=${due.toFixed(2)}` : ''}&cu=INR&tn=${encodeURIComponent(`Quote ${refNo} - ${(cust.name || '').slice(0, 20)}`)}`;
       try { upiQR = await QRCode.toDataURL(upi, { width: 220, margin: 1, errorCorrectionLevel: 'M' }); } catch (e) { console.warn('quotationPDF: UPI QR generation failed', e); }
     }
-    const bankRows = [['Account name', bank.account_name], ['Account no.', bank.account_number], ['IFSC', bank.ifsc_code], ['Bank', [bank.bank_name, bank.branch].filter(Boolean).join(', ')], ['UPI ID', bank.upi_id]].filter(r => r[1]);
-    if (paid > 0) bankRows.push(['Received so far', `${inr(paid)} · balance ${inr(due)}`]);
+    const bankRows = [['Account name', bank.account_name || cp.company_name], ['Account no.', bank.account_number], ['IFSC', bank.ifsc_code], ['Bank', [bank.bank_name, bank.branch].filter(Boolean).join(', ')], ['UPI ID', bank.upi_id]].filter(r => r[1]);
+    if (paid > 0) bankRows.push(['Received so far', `${inr(paid)}, balance ${inr(due)}`]);
     const tableW = upiQR ? contentW * 0.6 : contentW;
     autoTable(doc, { startY: y, margin: { left: m, right: W - m - tableW }, theme: 'plain', styles: { font: FONT, fontSize: 9, cellPadding: 1.8, textColor: INK }, columnStyles: { 0: { fontStyle: 'bold', cellWidth: 40, textColor: MUTED } }, body: bankRows });
     if (upiQR) { const qx = W - m - 38; doc.setDrawColor(...LINE); doc.roundedRect(qx - 3, y - 3, 44, 50, 2, 2, 'S'); try { doc.addImage(upiQR, 'PNG', qx, y, 38, 38); } catch (e) { console.warn('quotationPDF: UPI QR could not be embedded', e); } doc.setFont(FONT, 'bold'); doc.setFontSize(7); doc.setTextColor(...INK); doc.text('Scan to pay via UPI', qx + 19, y + 43, { align: 'center' }); }

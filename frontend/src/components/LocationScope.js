@@ -2,14 +2,12 @@ import { useState, useEffect } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { locationsAPI } from '../utils/api';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select';
-import { MapPin } from 'lucide-react';
 
 const ALL_VALUE = '__all__';
 
-/** Shared location-scope state for report/export screens (Iter 45 Change 6).
- * Admins default to "All Locations — Consolidated" and may pick any location.
- * Everyone else is restricted to their assigned location(s); if they have exactly
- * one, it's auto-selected and the picker is disabled. */
+/** Which branch a screen shows.
+ * Admins start with "All branches" and may pick any.
+ * Everyone else sees their own branches; with only one, it is chosen for them. */
 export function useLocationScope(storageKey) {
   const { user, isAdmin } = useAuth();
   const key = storageKey && user ? `${storageKey}_${user.id}` : null;
@@ -39,7 +37,7 @@ export function useLocationScope(storageKey) {
   }, [locationId, key, ready]);
 
   const singleLocation = !isAdmin && locations.length === 1;
-  const locationLabel = !locationId ? 'All Locations — Consolidated' : (locations.find(l => l.id === locationId)?.name || 'Selected Location');
+  const locationLabel = !locationId ? 'All branches' : (locations.find(l => l.id === locationId)?.name || 'One branch');
 
   return { locations, locationId, setLocationId, locationLabel, isAdmin, singleLocation, ready };
 }
@@ -50,11 +48,10 @@ export function LocationScopeSelect({ scope, testIdPrefix = 'location-scope', cl
   return (
     <Select value={locationId || ALL_VALUE} onValueChange={(v) => setLocationId(v === ALL_VALUE ? '' : v)} disabled={singleLocation}>
       <SelectTrigger className={`${className} bg-white`} data-testid={`${testIdPrefix}-select`}>
-        <MapPin className="h-3.5 w-3.5 mr-1 text-slate-400 shrink-0" />
         <SelectValue />
       </SelectTrigger>
       <SelectContent>
-        {isAdmin && <SelectItem value={ALL_VALUE}>All Locations — Consolidated</SelectItem>}
+        {isAdmin && <SelectItem value={ALL_VALUE}>All branches</SelectItem>}
         {locations.map(l => <SelectItem key={l.id} value={l.id}>{l.name}</SelectItem>)}
       </SelectContent>
     </Select>

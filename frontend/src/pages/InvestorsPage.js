@@ -16,16 +16,18 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '
 import BusinessView, { PeriodPicker, inr, inrShort } from '../components/investor/BusinessView';
 
 import { confirmAction } from '../components/kit/confirm';
+import { MODES, modeLabel } from '../components/accounts/bits';
 import { localDate } from '../lib/format';
 const inputCls = 'h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm outline-none focus:border-emerald-400';
 const when = (iso) => (iso ? new Date(iso).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : 'Never');
 const today = () => localDate();
 const EMPTY = { name: '', email: '', phone: '', organisation: '', share_pct: '', committed_amount: '', notes: '', active: true, password: '', sections: null };
 
+/** Easy to read out, hard to guess: three words and four digits, from the browser's own random source. */
 function tempPassword() {
-  const words = ['solar', 'river', 'mango', 'cloud', 'rocket', 'garden', 'sunny', 'tiger', 'lotus', 'amber'];
-  const pick = () => words[Math.floor(Math.random() * words.length)];
-  return `${pick()}-${pick()}-${Math.floor(100 + Math.random() * 900)}`;
+  const words = ['solar', 'river', 'mango', 'cloud', 'rocket', 'garden', 'sunny', 'tiger', 'lotus', 'amber', 'copper', 'meadow', 'pepper', 'harbour', 'violet', 'summit', 'candle', 'basket', 'monsoon', 'jasmine', 'pebble', 'lantern', 'orchid', 'temple', 'saffron', 'bamboo', 'marble', 'feather', 'cotton', 'breeze', 'walnut', 'silver'];
+  const n = crypto.getRandomValues(new Uint32Array(4));
+  return `${words[n[0] % 32]}-${words[n[1] % 32]}-${words[n[2] % 32]}-${1000 + (n[3] % 9000)}`;
 }
 
 function Field({ label, hint, children }) {
@@ -100,7 +102,7 @@ function InvestorForm({ meta, initial, onSaved, onCancel }) {
 
 function Ledger({ meta, investor, onChanged }) {
   const [data, setData] = useState(null);
-  const [f, setF] = useState({ type: 'investment', amount: '', date: today(), mode: '', reference: '', note: '' });
+  const [f, setF] = useState({ type: 'investment', amount: '', date: today(), mode: 'bank', reference: '', note: '' });
   const [busy, setBusy] = useState(false);
   const load = useCallback(() => investorsAPI.ledger(investor.id).then((r) => setData(r.data)), [investor.id]);
   useEffect(() => { load(); }, [load]);
@@ -133,7 +135,7 @@ function Ledger({ meta, investor, onChanged }) {
         <div className="grid grid-cols-2 gap-2">
           <input type="number" min="1" placeholder="Amount ₹" value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} className={inputCls} data-testid="ledger-amount" />
           <input type="date" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} className={inputCls} data-testid="ledger-date" />
-          <input placeholder="Mode (bank, UPI…)" value={f.mode} onChange={(e) => setF({ ...f, mode: e.target.value })} className={inputCls} />
+          <select value={f.mode} onChange={(e) => setF({ ...f, mode: e.target.value })} aria-label="How was it paid?" className={inputCls} data-testid="ledger-mode">{MODES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
           <input placeholder="Reference / UTR" value={f.reference} onChange={(e) => setF({ ...f, reference: e.target.value })} className={inputCls} />
         </div>
         <input placeholder="Note (shown to the investor)" value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} className={inputCls} />
@@ -144,7 +146,7 @@ function Ledger({ meta, investor, onChanged }) {
         {data.entries.map((e) => (
           <li key={e.id} className="flex items-center gap-3 px-3 py-2 text-sm">
             <span className={`h-2 w-2 shrink-0 rounded-full ${e.type === 'investment' ? 'bg-[#2a78d6]' : 'bg-[#eb6834]'}`} />
-            <span className="min-w-0 flex-1"><span className="block text-slate-800">{e.type_label} · <b className="tabular-nums">{inr(e.amount)}</b></span><span className="block truncate text-[11px] text-slate-500">{e.date}{e.mode ? ` · ${e.mode}` : ''}{e.reference ? ` · ${e.reference}` : ''}{e.note ? ` · ${e.note}` : ''}</span></span>
+            <span className="min-w-0 flex-1"><span className="block text-slate-800">{e.type_label}, <b className="tabular-nums">{inr(e.amount)}</b></span><span className="block truncate text-[11px] text-slate-500">{e.date}{e.mode ? `, ${modeLabel(e.mode)}` : ''}{e.reference ? `, ${e.reference}` : ''}{e.note ? `, ${e.note}` : ''}</span></span>
             <button type="button" onClick={() => remove(e)} className="rounded p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600" aria-label="Remove entry"><Trash2 className="h-4 w-4" /></button>
           </li>
         ))}
@@ -166,7 +168,7 @@ function InvestorSheet({ meta, investor, onClose, onChanged, onPreview }) {
       <SheetContent side="right" className="w-full overflow-y-auto sm:max-w-lg" data-testid="investor-sheet">
         <SheetHeader className="text-left">
           <SheetTitle className="font-['Outfit']">{investor.name}</SheetTitle>
-          <SheetDescription>{investor.email}{investor.organisation ? ` · ${investor.organisation}` : ''}</SheetDescription>
+          <SheetDescription>{investor.email}{investor.organisation ? `, ${investor.organisation}` : ''}</SheetDescription>
         </SheetHeader>
         <div className="mt-4 flex gap-2">
           <Button onClick={() => onPreview(investor)} variant="outline" className="flex-1 gap-1.5" data-testid="inv-preview"><Eye className="h-4 w-4" />See what they see</Button>
@@ -259,7 +261,7 @@ function InvestorsTab({ meta }) {
                     <p><span className="block text-slate-500">Paid out</span><b className="text-slate-900">{inrShort(r.money.payouts)}</b></p>
                     <p><span className="block text-slate-500">Share</span><b className="text-slate-900">{r.share_pct ? `${r.share_pct}%` : '—'}</b></p>
                   </div>
-                  <p className="mt-2 text-[11px] text-slate-500">Sees {Object.values(r.sections).filter(Boolean).length} of {meta.sections.length} sections · last sign-in {when(r.last_login_at)}</p>
+                  <p className="mt-2 text-[11px] text-slate-500">Sees {Object.values(r.sections).filter(Boolean).length} of {meta.sections.length} sections, last sign-in {when(r.last_login_at)}</p>
                 </button>
               </li>
             ))}
@@ -302,7 +304,7 @@ function InvestorsTab({ meta }) {
         <div className="fixed inset-0 z-[60] overflow-y-auto bg-slate-50" role="dialog" aria-label={`What ${preview.investor.name} sees`} data-testid="investor-preview">
           <div className="sticky top-0 z-10 flex items-center gap-3 border-b border-amber-200 bg-amber-50 px-4 py-2.5">
             <Eye className="h-4 w-4 shrink-0 text-amber-700" />
-            <p className="min-w-0 flex-1 truncate text-sm text-amber-900">Preview — exactly what <b>{preview.investor.name}</b> sees</p>
+            <p className="min-w-0 flex-1 truncate text-sm text-amber-900">Preview: exactly what <b>{preview.investor.name}</b> sees</p>
             <Button size="sm" variant="outline" onClick={() => { const inv = preview.investor; setPreview(null); setOpen(ov.rows.find((r) => r.id === inv.id) || inv); }} className="h-8 gap-1" data-testid="preview-close"><X className="h-4 w-4" />Close</Button>
           </div>
           <div className="mx-auto max-w-6xl space-y-4 px-4 py-5">

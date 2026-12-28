@@ -109,14 +109,14 @@ export default function PermissionsPage() {
       const r = await permissionsAPI.updateRole(role, draft[role]);
       setSaved((x) => ({ ...x, [role]: r.data.permissions }));
       setDraft((x) => ({ ...x, [role]: r.data.permissions }));
-      toast.success(`${ROLES.find((x) => x.key === role).label} permissions saved — they apply straight away`);
+      toast.success(`${ROLES.find((x) => x.key === role).label} permissions saved. They apply straight away`);
       reloadPerms?.();
     } catch (e) { toast.error(formatApiErrorDetail(e.response?.data?.detail) || 'Could not save'); } finally { setSaving(false); }
   };
   const recommended = () => {
     if (!catalog?.recommended?.[role]) return;
     setDraft((d) => ({ ...d, [role]: { ...d[role], ...JSON.parse(JSON.stringify(catalog.recommended[role])) } }));
-    toast('Recommended settings loaded — press Save to keep them');
+    toast('Recommended settings loaded. Press Save to keep them');
   };
 
   if (!catalog) return <div className="flex justify-center p-10"><Loader2 className="h-6 w-6 animate-spin text-slate-400" /></div>;
@@ -125,7 +125,7 @@ export default function PermissionsPage() {
     <div className="mx-auto max-w-4xl space-y-5 p-4 pb-28 sm:p-6 sm:pb-28" data-testid="permissions-page">
       <div>
         <h1 className="flex items-center gap-2 font-['Outfit'] text-2xl font-bold text-slate-900" data-testid="permissions-title"><Shield className="h-6 w-6 text-emerald-600" />Permissions</h1>
-        <p className="mt-1 text-sm text-slate-500">Choose what each role can open and do. Switch a page off and it leaves that role’s menu, its address stops opening and the app refuses the action — no matter how someone tries.</p>
+        <p className="mt-1 text-sm text-slate-500">Choose what each role can open and do. Switch a page off and it leaves that role’s menu, its address stops opening and the app refuses the action. No matter how someone tries.</p>
       </div>
 
       <div className="grid grid-cols-3 gap-2" role="tablist" aria-label="Role">

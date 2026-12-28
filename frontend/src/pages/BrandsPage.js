@@ -194,7 +194,7 @@ function RenewalChip({ tm }) {
   if (!tm.renewal_due) return null;
   const d = tm.days_to_renewal;
   const tone = d < 0 ? 'red' : d <= 60 ? 'amber' : 'slate';
-  return <Chip tone={tone}>{d < 0 ? `Renewal ${-d} days late` : `Renew by ${fmtDate(tm.renewal_due)} · ${d} days`}</Chip>;
+  return <Chip tone={tone}>{d < 0 ? `Renewal ${-d} days late` : `Renew by ${fmtDate(tm.renewal_due)}, ${d} days`}</Chip>;
 }
 
 // ───────────────────────── brand sheet ─────────────────────────
@@ -251,12 +251,12 @@ function BrandSheet({ brandId, onOpenChange, onChanged, canEdit, isAdmin }) {
                     b.kind !== 'own' && ['Agreement', [b.agreement?.start_date && fmtDate(b.agreement.start_date), b.agreement?.end_date && fmtDate(b.agreement.end_date)].filter(Boolean).join(' – ')],
                     b.kind !== 'own' && ['Territory', b.agreement?.territory], b.kind !== 'own' && ['Our margin', b.agreement?.margin_pct != null && `${b.agreement.margin_pct}%`],
                     b.kind !== 'own' && ['Yearly target', b.agreement?.target_amount && inr(b.agreement.target_amount)], b.kind !== 'own' && ['Credit days', b.agreement?.credit_days],
-                    b.kind !== 'own' && ['Contact', [b.contact?.person, b.contact?.company, b.contact?.phone, b.contact?.email].filter(Boolean).join(' · ')],
+                    b.kind !== 'own' && ['Contact', [b.contact?.person, b.contact?.company, b.contact?.phone, b.contact?.email].filter(Boolean).join(', ')],
                     ['Website listing', onWebsite(b) && b.active !== false ? 'Shown under “Brands we deal with”' : 'Not on the website'],
                     ['Notes', b.notes]].filter((r) => r && r[1]).map(([k, v]) => (
                     <div key={k} className="flex gap-3 px-3 py-2"><dt className="w-28 shrink-0 text-slate-500">{k}</dt><dd className="min-w-0 flex-1 text-slate-900">{v}</dd></div>
                   ))}
-                  {b.trademarks.length > 0 && <div className="flex gap-3 px-3 py-2"><dt className="w-28 shrink-0 text-slate-500">Trademarks</dt><dd className="flex flex-wrap gap-1">{b.trademarks.map((t) => <Chip key={t.id} tone={TM_TONE[t.status] || 'blue'}>{t.mark} · {statusLabel(t.status)}</Chip>)}</dd></div>}
+                  {b.trademarks.length > 0 && <div className="flex gap-3 px-3 py-2"><dt className="w-28 shrink-0 text-slate-500">Trademarks</dt><dd className="flex flex-wrap gap-1">{b.trademarks.map((t) => <Chip key={t.id} tone={TM_TONE[t.status] || 'blue'}>{t.mark}, {statusLabel(t.status)}</Chip>)}</dd></div>}
                 </dl>
                 <div className="flex flex-wrap gap-2">
                   {canEdit && <Button variant="outline" className="gap-1.5" onClick={() => setEditing(true)} data-testid="brand-edit"><Pencil className="h-4 w-4" />Edit</Button>}
@@ -266,11 +266,11 @@ function BrandSheet({ brandId, onOpenChange, onChanged, canEdit, isAdmin }) {
             ))}
             {tab === 'trademarks' && (
               <div className="space-y-2" data-testid="brand-trademarks">
-                {b.trademarks.length === 0 && <Empty icon={Stamp} title="No trademarks yet" text="Add the marks you have filed or plan to file — with classes, numbers and the renewal date." />}
+                {b.trademarks.length === 0 && <Empty icon={Stamp} title="No trademarks yet" text="Add the marks you have filed or plan to file, with classes, numbers and the renewal date." />}
                 {b.trademarks.map((t) => (
                   <div key={t.id} className="rounded-xl border border-slate-200 p-3" data-testid={`tm-row-${t.id}`}>
                     <div className="flex flex-wrap items-center gap-2"><p className="font-medium text-slate-900">{t.mark}</p><Chip tone={TM_TONE[t.status] || 'blue'}>{statusLabel(t.status)}</Chip><RenewalChip tm={t} /></div>
-                    <p className="mt-0.5 text-xs text-slate-500">Class {t.classes.join(', ') || '—'} · {t.application_number ? `Appl. ${t.application_number}` : 'not filed yet'}{t.registration_number ? ` · Reg. ${t.registration_number}` : ''}{t.filing_date ? ` · filed ${fmtDate(t.filing_date)}` : ''}{t.office ? ` · ${t.office}` : ''}</p>
+                    <p className="mt-0.5 text-xs text-slate-500">Class {t.classes.join(', ') || '—'}, {t.application_number ? `Appl. ${t.application_number}` : 'not filed yet'}{t.registration_number ? `, Reg. ${t.registration_number}` : ''}{t.filing_date ? `, filed ${fmtDate(t.filing_date)}` : ''}{t.office ? `, ${t.office}` : ''}</p>
                     {t.next_action && <p className="mt-1 text-xs text-amber-900"><AlertTriangle className="mr-1 inline h-3.5 w-3.5" />{t.next_action}{t.next_action_date ? ` by ${fmtDate(t.next_action_date)}` : ''}</p>}
                     {(t.documents || []).length > 0 && <div className="mt-1 flex flex-wrap gap-2">{t.documents.map((d) => <a key={d} href={uploadAPI.getFileUrl(d)} target="_blank" rel="noreferrer" className="text-xs text-emerald-700 underline">{d.split('/').pop()}</a>)}</div>}
                     {canEdit && <div className="mt-2 flex gap-1.5"><Button size="sm" variant="outline" className="h-8 gap-1 text-xs" onClick={() => setTm(t)}><Pencil className="h-3.5 w-3.5" />Edit</Button>
@@ -309,7 +309,7 @@ function BrandSheet({ brandId, onOpenChange, onChanged, canEdit, isAdmin }) {
                   <ul className="divide-y divide-slate-100 rounded-xl border border-slate-200">
                     {b.items.map((i) => (
                       <li key={i.id} className="flex items-center gap-2 px-3 py-2 text-sm" data-testid={`brand-item-${i.id}`}>
-                        <span className="min-w-0 flex-1"><span className="block truncate text-slate-900">{i.name}</span><span className="text-[11px] text-slate-500">{i.sku_code} · {i.quantity} in stock · {inr(i.unit_price)}</span></span>
+                        <span className="min-w-0 flex-1"><span className="block truncate text-slate-900">{i.name}</span><span className="text-[11px] text-slate-500">{i.sku_code}, {i.quantity} in stock, {inr(i.unit_price)}</span></span>
                         {canEdit && <button type="button" onClick={() => unlink(i)} className="text-xs text-slate-400 hover:text-rose-600" aria-label={`Unlink ${i.name}`}>Unlink</button>}
                       </li>
                     ))}
@@ -374,7 +374,7 @@ function BrandReport({ onOpen }) {
           <Tile label="No brand set" value={inrShort(rep.totals.unbranded_sales)} sub="sales of items without a brand" tone={rep.totals.unbranded_sales > 0 ? 'warn' : undefined} testid="brand-kpi-unbranded" />
         </Tiles>
         <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
-          <Card title="Sales by brand" sub="Counter, online and project sales — top 10" testid="brand-chart-sales">
+          <Card title="Sales by brand" sub="Counter, online and project sales, top 10" testid="brand-chart-sales">
             {bars.length ? (
               <ResponsiveContainer width="100%" height={Math.max(180, bars.length * 34 + 50)}>
                 <BarChart data={bars} layout="vertical" margin={{ top: 4, right: 12, left: 4, bottom: 0 }} barCategoryGap={6}>
@@ -390,7 +390,7 @@ function BrandReport({ onOpen }) {
               </ResponsiveContainer>
             ) : <p className="py-10 text-center text-xs text-slate-400">No sales of branded items in this period</p>}
           </Card>
-          <Card title="Month by month" sub={focusRow ? `${focusRow.name} — sales by channel` : 'Sales by channel'} testid="brand-chart-trend"
+          <Card title="Month by month" sub={focusRow ? `${focusRow.name}. Sales by channel` : 'Sales by channel'} testid="brand-chart-trend"
             action={branded.length > 1 && <div className="w-40"><Select value={focusRow?.brand_id || ''} onValueChange={setFocus}><SelectTrigger className="h-9" aria-label="Brand" data-testid="brand-trend-pick"><SelectValue /></SelectTrigger>
               <SelectContent>{branded.map((r) => <SelectItem key={r.brand_id} value={r.brand_id}>{r.name}</SelectItem>)}</SelectContent></Select></div>}>
             {focusRow && focusRow.sales > 0 ? (
@@ -419,7 +419,7 @@ function BrandReport({ onOpen }) {
                   <td className="p-2 text-right tabular-nums">{inr(r.sales)}</td>
                   <td className="p-2 text-right tabular-nums">{r.share_pct}%</td>
                   <td className="p-2 text-right tabular-nums">{r.target_pct != null ? `${r.target_pct}%` : '—'}</td>
-                  <td className="p-2 text-right tabular-nums">{r.projects || '—'}{r.project_kw ? ` · ${r.project_kw} kW` : ''}</td>
+                  <td className="p-2 text-right tabular-nums">{r.projects || '—'}{r.project_kw ? `, ${r.project_kw} kW` : ''}</td>
                   <td className="p-2 text-right tabular-nums">{r.purchased_value ? inr(r.purchased_value) : '—'}</td>
                   <td className="p-2 text-right tabular-nums">{r.stock_value ? inr(r.stock_value) : '—'}</td>
                   <td className="p-2 text-right tabular-nums">{r.margin ? inr(r.margin) : '—'}</td>
@@ -499,8 +499,8 @@ export default function BrandsPage() {
               <li key={t.id}>
                 <button type="button" onClick={() => setOpen(t.brand_id)} className="w-full rounded-xl border border-slate-200 bg-white p-3 text-left">
                   <div className="flex flex-wrap items-center gap-1.5"><span className="font-medium text-slate-900">{t.mark}</span><Chip tone={TM_TONE[t.status] || 'blue'}>{statusLabel(t.status)}</Chip></div>
-                  <p className="mt-0.5 text-xs text-slate-500">{t.brand_name} · class {t.classes.join(', ') || '—'}{t.application_number ? ` · no. ${t.application_number}` : ''}</p>
-                  <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs"><RenewalChip tm={t} />{t.next_action && <span className="text-slate-700">{t.next_action}{t.next_action_date ? ` · ${fmtDate(t.next_action_date)}` : ''}</span>}</div>
+                  <p className="mt-0.5 text-xs text-slate-500">{t.brand_name}, class {t.classes.join(', ') || '—'}{t.application_number ? `, no. ${t.application_number}` : ''}</p>
+                  <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs"><RenewalChip tm={t} />{t.next_action && <span className="text-slate-700">{t.next_action}{t.next_action_date ? `, ${fmtDate(t.next_action_date)}` : ''}</span>}</div>
                 </button>
               </li>))}</ul>
             <div className="hidden overflow-x-auto rounded-xl border border-slate-200 bg-white sm:block" data-testid="trademarks-table">
@@ -510,7 +510,7 @@ export default function BrandsPage() {
                   <tr key={t.id} className="cursor-pointer hover:bg-slate-50" onClick={() => setOpen(t.brand_id)}>
                     <td className="p-2 font-medium text-slate-900">{t.mark}</td><td className="p-2">{t.brand_name}</td><td className="p-2">{t.classes.join(', ')}</td>
                     <td className="p-2"><Chip tone={TM_TONE[t.status] || 'blue'}>{statusLabel(t.status)}</Chip></td><td className="p-2 text-xs">{t.application_number || '—'}</td>
-                    <td className="p-2"><RenewalChip tm={t} /></td><td className="p-2 text-xs">{t.next_action ? `${t.next_action}${t.next_action_date ? ` · ${fmtDate(t.next_action_date)}` : ''}` : '—'}</td>
+                    <td className="p-2"><RenewalChip tm={t} /></td><td className="p-2 text-xs">{t.next_action ? `${t.next_action}${t.next_action_date ? `, ${fmtDate(t.next_action_date)}` : ''}` : '—'}</td>
                   </tr>))}</tbody>
               </table>
             </div>

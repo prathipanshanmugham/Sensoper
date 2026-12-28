@@ -18,7 +18,7 @@ const TYPE = { 'on-grid': 'On-grid', 'off-grid': 'Off-grid', hybrid: 'Hybrid', '
 const TICKET_STATUS = { open: ['Received', 'bg-sky-50 text-sky-700'], assigned: ['Technician assigned', 'bg-indigo-50 text-indigo-700'], in_progress: ['Being worked on', 'bg-amber-50 text-amber-800'],
   pending_customer: ['Waiting for you', 'bg-orange-50 text-orange-700'], resolved: ['Resolved', 'bg-emerald-50 text-emerald-700'], closed: ['Closed', 'bg-slate-100 text-slate-600'], reopened: ['Reopened', 'bg-amber-50 text-amber-800'] };
 // A plain-text reason only: a validation error (a list) must never reach the screen as an object
-const errText = (e, fallback) => { const d = e?.response?.data?.detail; return typeof d === 'string' && d.trim() ? d : (e?.response ? fallback : 'No internet connection — try again.'); };
+const errText = (e, fallback) => { const d = e?.response?.data?.detail; return typeof d === 'string' && d.trim() ? d : (e?.response ? fallback : 'No internet connection. Try again.'); };
 
 function Card({ title, icon: I, children, testid, right }) {
   return (
@@ -60,7 +60,7 @@ function Verify({ token, hello, onDone }) {
       <div className="w-full max-w-sm rounded-3xl border border-slate-200 bg-white p-6 shadow-xl" data-testid="portal-verify">
         <img src={co.logo_url || LOGO_URL} alt={co.name || 'Sensoper'} className="mx-auto h-14 w-auto object-contain" onError={(e) => { e.currentTarget.src = LOGO_URL; }} />
         <h1 className="mt-5 text-center font-['Outfit'] text-2xl font-bold text-slate-900">Your solar dashboard</h1>
-        <p className="mt-1 text-center text-sm text-slate-500">Savings, breakeven, CO₂ saved, service and offers — all in one place.</p>
+        <p className="mt-1 text-center text-sm text-slate-500">Savings, breakeven, CO₂ saved, service and offers. All in one place.</p>
         <form onSubmit={submit} className="mt-6 space-y-3">
           <label className="block text-sm font-medium text-slate-700" htmlFor="portal-phone">Your mobile number{hello?.phone_hint ? <span className="font-normal text-slate-500"> (ends in {hello.phone_hint.slice(-2)})</span> : null}</label>
           <div className="flex h-12 items-center rounded-xl border border-slate-200 px-3 focus-within:border-emerald-400 focus-within:ring-2 focus-within:ring-emerald-100">
@@ -101,7 +101,7 @@ function RaiseTicket({ token, categories, onRaised }) {
             className={`rounded-full border px-3 py-1.5 text-xs font-medium ${cat === c.value ? 'border-emerald-600 bg-emerald-600 text-white' : 'border-slate-200 bg-white text-slate-700'}`} data-testid={`portal-cat-${c.value}`}>{c.label}</button>
         ))}
       </div>
-      <textarea value={text} onChange={(e) => setText(e.target.value)} rows={3} maxLength={2000} placeholder="Tell us what's happening — e.g. the inverter shows an error, or generation is lower than usual."
+      <textarea value={text} onChange={(e) => setText(e.target.value)} rows={3} maxLength={2000} placeholder="Tell us what's happening. E.g. the inverter shows an error, or generation is lower than usual."
         className="w-full rounded-xl border border-slate-200 px-3 py-2 text-[15px] outline-none focus:border-emerald-400 focus:ring-2 focus:ring-emerald-100" data-testid="portal-ticket-text" />
       {msg && <p className={`rounded-lg px-3 py-2 text-sm ${msg.ok ? 'bg-emerald-50 text-emerald-800' : 'bg-rose-50 text-rose-700'}`} data-testid="portal-ticket-msg">{msg.text}</p>}
       <button type="submit" disabled={busy || text.trim().length < 5} className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-slate-900 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-50" data-testid="portal-ticket-send">
@@ -181,7 +181,7 @@ function Dashboard({ token, d, reload, onLogout }) {
                   {j.done ? <Check className="h-3.5 w-3.5" /> : j.active ? <Clock className="h-3 w-3" /> : <span className="h-1.5 w-1.5 rounded-full bg-slate-300" />}
                 </span>
                 <p className={`text-sm font-medium ${j.done ? 'text-slate-900' : j.active ? 'text-amber-800' : 'text-slate-400'}`}>{j.label}</p>
-                {(j.date || j.detail) && <p className="text-xs text-slate-500">{[j.detail, j.date && fmtDate(j.date)].filter(Boolean).join(' · ')}</p>}
+                {(j.date || j.detail) && <p className="text-xs text-slate-500">{[j.detail, j.date && fmtDate(j.date)].filter(Boolean).join(', ')}</p>}
               </li>
             ))}
           </ol>
@@ -200,7 +200,7 @@ function Dashboard({ token, d, reload, onLogout }) {
               {m.price > 0 && <div className="text-right"><p className="text-xs text-slate-500">{m.balance > 0 ? 'Balance' : 'Fully paid'}</p><p className={`font-['Outfit'] text-xl font-bold ${m.balance > 0 ? 'text-amber-700' : 'text-emerald-700'}`} data-testid="portal-balance">{m.balance > 0 ? inr(m.balance) : '✓'}</p></div>}
             </div>
             {m.price > 0 && <div className="mt-2 h-2 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full bg-emerald-500" style={{ width: `${m.paid_pct || 0}%` }} /></div>}
-            {m.price > 0 && <p className="mt-1 text-[11px] text-slate-500">Total {inr(m.price)}{m.subsidy > 0 ? ` after ${inr(m.subsidy)} subsidy` : ''}</p>}
+            {m.price > 0 && <p className="mt-1 text-[11px] text-slate-500">Total {inr(m.price)}{m.subsidy > 0 ? (m.subsidy_to === 'company' ? ` after the ${inr(m.subsidy)} the scheme pays us` : `. The ${inr(m.subsidy)} government subsidy comes to your own bank account after the plant is switched on, so it costs you ${inr(m.net_cost)}.`) : ''}</p>}
             {m.payments.length > 0 && (
               <ul className="mt-3 divide-y divide-slate-100 text-sm">{m.payments.map((p, i) => <li key={i} className="flex justify-between py-1.5"><span className="text-slate-600">{fmtDate(p.date)}{p.method ? <span className="ml-1 text-xs text-slate-400">{payMethod(p.method)}</span> : null}</span><span className="font-medium tabular-nums text-slate-900">{inr(p.amount)}</span></li>)}</ul>
             )}
@@ -210,11 +210,11 @@ function Dashboard({ token, d, reload, onLogout }) {
         <Card title="Service & warranty" icon={ShieldCheck} testid="portal-amc">
           {d.amc ? (
             <div className="space-y-1 text-sm text-slate-700">
-              <p><span className="font-semibold capitalize text-slate-900">{(d.amc.contract_type || 'AMC').replace('-', ' ')}</span> maintenance plan · valid till <span className="font-medium">{fmtDate(d.amc.end_date)}</span></p>
+              <p><span className="font-semibold capitalize text-slate-900">{(d.amc.contract_type || 'AMC').replace('-', ' ')}</span> maintenance plan, valid till <span className="font-medium">{fmtDate(d.amc.end_date)}</span></p>
               {d.amc.next_visit && <p className="flex items-center gap-1.5 text-emerald-800"><CalendarCheck className="h-4 w-4" />Next service visit: <span className="font-semibold">{fmtDate(d.amc.next_visit)}</span></p>}
-              {d.amc.last_visit && <p className="text-xs text-slate-500">Last visit: {fmtDate(d.amc.last_visit)}{d.amc.visits_per_year ? ` · ${d.amc.visits_per_year} visits a year` : ''}</p>}
+              {d.amc.last_visit && <p className="text-xs text-slate-500">Last visit: {fmtDate(d.amc.last_visit)}{d.amc.visits_per_year ? `, ${d.amc.visits_per_year} visits a year` : ''}</p>}
             </div>
-          ) : <p className="text-sm text-slate-600">No maintenance plan yet. Regular cleaning and checks keep generation high — ask us about an AMC.</p>}
+          ) : <p className="text-sm text-slate-600">No maintenance plan yet. Regular cleaning and checks keep generation high. Ask us about an AMC.</p>}
           {co.warranty_headline && <p className="mt-3 rounded-xl bg-slate-50 px-3 py-2 text-xs text-slate-600"><ShieldCheck className="mr-1 inline h-3.5 w-3.5 text-emerald-600" />{co.warranty_headline}</p>}
         </Card>
 
@@ -250,7 +250,7 @@ function Dashboard({ token, d, reload, onLogout }) {
                   <li key={t.id} className="py-2.5">
                     <div className="flex items-center justify-between gap-2"><p className="text-sm font-medium text-slate-900">{t.category}</p><span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${cls}`}>{label}</span></div>
                     <p className="line-clamp-2 text-xs text-slate-500">{t.description}</p>
-                    <p className="mt-0.5 text-[11px] text-slate-400">{t.number} · {fmtDate(t.created_at)}{t.last_update ? ` · ${t.last_update}` : ''}</p>
+                    <p className="mt-0.5 text-[11px] text-slate-400">{t.number}, {fmtDate(t.created_at)}{t.last_update ? `, ${t.last_update}` : ''}</p>
                   </li>
                 ); })}
               </ul>

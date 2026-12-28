@@ -1,247 +1,98 @@
-import { useState, useEffect, useCallback } from 'react';
-import { deliveriesAPI, projectsAPI, actionRequestsAPI } from '../utils/api';
-import { useAuth } from '../contexts/AuthContext';
-import { Button } from '../components/ui/button';
-import { Input } from '../components/ui/input';
-import { Label } from '../components/ui/label';
-import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui/select';
-import { Badge } from '../components/ui/badge';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription } from '../components/ui/dialog';
-import { Loader2, Plus, Truck, CheckCircle2, X, Save, Pencil, Ban, AlertTriangle, Trash2 } from 'lucide-react';
-import HardDeleteButton from '../components/HardDeleteButton';
-import Can from '../components/Can';
-import { useLiveRefresh } from '../lib/liveSync';
-
-import { errText } from '../components/kit/PageBits';
+/* Deliveries: goods sent to sites and customers, until they arrive. */
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { CheckCircle2, ChevronRight, Pencil, Plus, Search, Truck, XCircle } from 'lucide-react';
 import { toast } from 'sonner';
+import { actionRequestsAPI, deliveriesAPI, inventoryAPI, projectsAPI } from '../utils/api';
+import { useAuth } from '../contexts/AuthContext';
+import Can from '../components/Can';
+import HardDeleteButton from '../components/HardDeleteButton';
+import { Button } from '../components/ui/button';
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '../components/ui/sheet';
+import { Card, Chip, Empty, Loading, PageHeader, PillTabs, box, errText, fmtDate } from '../components/kit/PageBits';
 import { confirmAction } from '../components/kit/confirm';
-export default function DeliveryOutboundPage() {
-  const { isAdmin, isManager } = useAuth();
-  const [deliveries, setDeliveries] = useState([]);
-  const [projects, setProjects] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [showForm, setShowForm] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [form, setForm] = useState({ project_id: '', customer_name: '', customer_address: '', customer_contact: '', items: [{ name: '', qty: '' }], transporter_name: '', vehicle_number: '', driver_contact: '', dispatch_date: '', delivery_date: '', distance_km: '', notes: '' });
-  const [editDelivery, setEditDelivery] = useState(null);
-  const [cancelTarget, setCancelTarget] = useState(null);
-  const [pendingApprovals, setPendingApprovals] = useState([]);
-  const [actionError, setActionError] = useState('');
-  const canManage = isAdmin || isManager;
+import { useLiveRefresh } from '../lib/liveSync';
+import { qty } from '../components/stock/ItemPicker';
+import DeliveryForm from '../components/deliveries/DeliveryForm';
 
-  const fetch = useCallback(async () => {
-    try {
-      const [dRes, pRes] = await Promise.all([deliveriesAPI.list(), projectsAPI.getAll()]);
-      setDeliveries(dRes.data); setProjects(pRes.data);
-    } catch (err) { console.error(err); } finally { setLoading(false); }
-  }, []);
-  useEffect(() => { fetch(); }, [fetch]);
+const D = { day: 'numeric', month: 'short', year: '2-digit' };
+const STATE = { dispatched: ['On the way', 'amber'], delivered: ['Arrived', 'green'], cancelled: ['Cancelled', 'slate'] };
+const TABS = [['dispatched', 'On the way'], ['delivered', 'Arrived'], ['cancelled', 'Cancelled']];
 
-  const fetchApprovals = useCallback(async () => {
-    if (!canManage) return;
-    try { const r = await actionRequestsAPI.list({ status: 'pending', resource_type: 'delivery' }); setPendingApprovals(r.data || []); } catch { /* noop */ }
-  }, [canManage]);
-  useEffect(() => { fetchApprovals(); }, [fetchApprovals]);
-  useLiveRefresh(['deliveries', 'action-requests', 'projects'], () => { fetch(); fetchApprovals(); });
-
-  const handleApproveCancel = async (id) => {
-    try { await actionRequestsAPI.approve(id); await fetchApprovals(); await fetch(); }
-    catch (e) { toast.error(errText(e, 'Could not approve')); }
-  };
-  const handleRejectCancel = async (id) => {
-    try { await actionRequestsAPI.reject(id); await fetchApprovals(); }
-    catch (e) { toast.error(errText(e, 'Could not reject')); }
-  };
-
-  const addItem = () => setForm(p => ({...p, items: [...p.items, { name: '', qty: '' }]}));
-  const updateItem = (i, k, v) => setForm(p => { const items = [...p.items]; items[i] = {...items[i], [k]: v}; return {...p, items}; });
-
-  const handleCreate = async () => {
-    if (!form.customer_name.trim()) { toast.error('Enter the customer name'); return; }
-    const named = form.items.filter(i => i.name.trim());
-    if (!named.length) { toast.error('Add at least one item'); return; }
-    if (named.some(i => !(parseFloat(i.qty) > 0))) { toast.error('Every item needs a quantity of more than 0'); return; }
-    setSaving(true);
-    try {
-      const items = named.map(i => ({ name: i.name.trim(), qty: parseFloat(i.qty) }));
-      await deliveriesAPI.create({...form, items, distance_km: parseFloat(form.distance_km) || 0});
-      setShowForm(false); setForm({ project_id: '', customer_name: '', customer_address: '', customer_contact: '', items: [{ name: '', qty: '' }], transporter_name: '', vehicle_number: '', driver_contact: '', dispatch_date: '', delivery_date: '', distance_km: '', notes: '' }); await fetch();
-      toast.success('Delivery created');
-    } catch (err) { toast.error(errText(err, 'Could not create the delivery')); } finally { setSaving(false); }
-  };
-
-  const openEditDelivery = (d) => {
-    setEditDelivery({ id: d.id, items: (d.items || []).map(i => ({...i})), transporter_name: d.transporter_name || '', vehicle_number: d.vehicle_number || '', driver_contact: d.driver_contact || '', dispatch_date: d.dispatch_date || '', delivery_date: d.delivery_date || '', notes: d.notes || '' });
-    setActionError('');
-  };
-  const updEditItem = (i, k, v) => setEditDelivery(p => { const items = [...p.items]; items[i] = {...items[i], [k]: v}; return {...p, items}; });
-  const saveEditDelivery = async () => {
-    if (!editDelivery) return;
-    setSaving(true); setActionError('');
-    try {
-      const { id, ...rest } = editDelivery;
-      const named = rest.items.filter(i => String(i.name || '').trim());
-      if (!named.length || named.some(i => !(parseFloat(i.qty) > 0))) { setActionError('Every item needs a name and a quantity of more than 0'); setSaving(false); return; }
-      // keep the rest of each line (inventory link, unit) — only the name and quantity are edited here
-      const items = named.map(i => ({ ...i, name: String(i.name).trim(), qty: parseFloat(i.qty) }));
-      const r = await deliveriesAPI.edit(id, { ...rest, items });
-      if (r.data.status === 'needs_confirmation') {
-        if (await confirmAction(r.data.message)) await deliveriesAPI.edit(id, { ...rest, items, confirm_reconciliation_impact: true });
-        else { setSaving(false); return; }
-      }
-      setEditDelivery(null); await fetch();
-    } catch (err) { setActionError(errText(err, 'Could not save changes')); } finally { setSaving(false); }
-  };
-
-  const confirmCancelDelivery = async () => {
-    if (!cancelTarget) return;
-    setSaving(true); setActionError('');
-    try {
-      const r = await deliveriesAPI.cancel(cancelTarget.id);
-      if (r.data.status === 'pending_approval') { setActionError(r.data.message); }
-      else { setCancelTarget(null); await fetch(); }
-    } catch (err) { setActionError(errText(err, 'Could not cancel this delivery')); } finally { setSaving(false); }
-  };
-
-  if (loading) return <div className="flex items-center justify-center min-h-[60vh]"><Loader2 className="h-8 w-8 animate-spin text-emerald-600" /></div>;
-
+function DeliverySheet({ d, onClose, onEdit, onChanged }) {
+  const { can, isAdmin, isManager } = useAuth();
+  const [busy, setBusy] = useState(false);
+  if (!d) return null;
+  const act = async (fn) => { setBusy(true); try { const r = await fn(); toast.success(r.data.message); onChanged(); } catch (e) { toast.error(errText(e)); } finally { setBusy(false); } };
+  const cancel = async () => { if (await confirmAction({ title: `Cancel ${d.number || 'this delivery'}?`, message: d.stock_taken ? 'The goods go back into stock.' : 'It never arrived. Stock doesn’t change.', confirmLabel: 'Cancel the delivery', cancelLabel: 'Keep it', tone: 'danger' })) act(() => deliveriesAPI.cancel(d.id)); };
+  const [label, tone] = STATE[d.status] || [d.status, 'slate'];
   return (
-    <div className="py-6 px-4">
-      <div className="max-w-6xl mx-auto">
-        <div className="flex items-center justify-between mb-6">
-          <div><h1 className="text-2xl font-bold font-['Outfit'] text-slate-900" data-testid="delivery-title">Delivery Outbound</h1><p className="text-sm text-slate-500">Track material dispatches to customers/projects</p></div>
-          <Can module="module_delivery_outbound" action="create"><Button onClick={() => setShowForm(true)} className="gap-2 bg-emerald-600 hover:bg-emerald-700 text-white" data-testid="new-delivery-btn"><Plus className="h-4 w-4" />New Delivery</Button></Can>
-        </div>
-
-        {/* Pending cancellation approvals (admin/manager) */}
-        {pendingApprovals.length > 0 && (
-          <Card className="border-amber-200 bg-amber-50/50 mb-4" data-testid="pending-delivery-approvals">
-            <CardHeader className="py-3"><CardTitle className="text-sm text-amber-800">Pending Cancellation Approvals ({pendingApprovals.length})</CardTitle></CardHeader>
-            <CardContent className="p-4 pt-0 space-y-2">
-              {pendingApprovals.map(req => (
-                <div key={req.id} className="flex items-center justify-between rounded border border-amber-200 bg-white p-2.5" data-testid={`delivery-approval-req-${req.id}`}>
-                  <div className="text-xs">
-                    <p className="font-medium text-slate-800">{req.snapshot?.customer_name} — requested by {req.requested_by_name}</p>
-                  </div>
-                  <div className="flex gap-1.5 shrink-0">
-                    <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => handleRejectCancel(req.id)} data-testid={`reject-delivery-approval-${req.id}`}>Reject</Button>
-                    <Button size="sm" className="h-7 text-xs bg-emerald-600 text-white" onClick={() => handleApproveCancel(req.id)} data-testid={`approve-delivery-approval-${req.id}`}>Approve</Button>
-                  </div>
-                </div>
-              ))}
-            </CardContent>
-          </Card>
-        )}
-
-        {showForm && (
-          <Card className="border-emerald-200 mb-4" data-testid="delivery-form">
-            <CardHeader className="py-3"><CardTitle className="text-base">New Delivery</CardTitle></CardHeader>
-            <CardContent className="p-4 space-y-3">
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                <div className="space-y-1"><Label className="text-xs">Project (Optional)</Label>
-                  <Select value={form.project_id} onValueChange={(v) => setForm(p => ({...p, project_id: v}))}><SelectTrigger className="h-9" data-testid="del-project"><SelectValue placeholder="Link project..." /></SelectTrigger><SelectContent>{projects.map(p => <SelectItem key={p.id} value={p.id}>{p.customer?.name || p.id.slice(-6)}</SelectItem>)}</SelectContent></Select>
-                </div>
-                <div className="space-y-1"><Label className="text-xs">Customer Name *</Label><Input value={form.customer_name} onChange={(e) => setForm(p => ({...p, customer_name: e.target.value}))} className="h-9" data-testid="del-customer" /></div>
-                <div className="space-y-1"><Label className="text-xs">Contact</Label><Input value={form.customer_contact} onChange={(e) => setForm(p => ({...p, customer_contact: e.target.value}))} className="h-9" data-testid="del-contact" /></div>
-                <div className="space-y-1"><Label className="text-xs">Address</Label><Input value={form.customer_address} onChange={(e) => setForm(p => ({...p, customer_address: e.target.value}))} className="h-9" data-testid="del-address" /></div>
-                <div className="space-y-1"><Label className="text-xs">Transporter</Label><Input value={form.transporter_name} onChange={(e) => setForm(p => ({...p, transporter_name: e.target.value}))} className="h-9" data-testid="del-transporter" /></div>
-                <div className="space-y-1"><Label className="text-xs">Vehicle No.</Label><Input value={form.vehicle_number} onChange={(e) => setForm(p => ({...p, vehicle_number: e.target.value}))} className="h-9" data-testid="del-vehicle" /></div>
-                <div className="space-y-1"><Label className="text-xs">Dispatch Date</Label><Input type="date" value={form.dispatch_date} onChange={(e) => setForm(p => ({...p, dispatch_date: e.target.value}))} className="h-9" data-testid="del-dispatch" /></div>
-                <div className="space-y-1"><Label className="text-xs">Delivery Date</Label><Input type="date" value={form.delivery_date} onChange={(e) => setForm(p => ({...p, delivery_date: e.target.value}))} className="h-9" data-testid="del-deliver" /></div>
-                <div className="space-y-1"><Label className="text-xs">Distance (km)</Label><Input type="number" value={form.distance_km} onChange={(e) => setForm(p => ({...p, distance_km: e.target.value}))} className="h-9" data-testid="del-distance" /></div>
-              </div>
-              <div className="space-y-2">
-                <Label className="text-xs font-semibold">Items</Label>
-                {form.items.map((item, i) => (
-                  <div key={`del-item-${i}`} className="grid grid-cols-3 gap-2">
-                    <Input value={item.name} onChange={(e) => updateItem(i, 'name', e.target.value)} placeholder="Item" className="h-9 col-span-2" data-testid={`del-item-${i}`} />
-                    <Input type="number" value={item.qty} onChange={(e) => updateItem(i, 'qty', e.target.value)} placeholder="Qty" className="h-9" data-testid={`del-qty-${i}`} />
-                  </div>
-                ))}
-                <Button variant="outline" size="sm" onClick={addItem} className="h-8 text-xs"><Plus className="h-3.5 w-3.5 mr-1" />Add Item</Button>
-              </div>
-              <div className="flex gap-2 justify-end">
-                <Button variant="outline" size="sm" onClick={() => setShowForm(false)}><X className="h-4 w-4 mr-1" />Cancel</Button>
-                <Button size="sm" onClick={handleCreate} disabled={saving} className="bg-emerald-600 text-white" data-testid="save-delivery-btn">{saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4 mr-1" />}Create</Button>
-              </div>
-            </CardContent>
-          </Card>
-        )}
-
-        <div className="space-y-3" data-testid="delivery-list">
-          {deliveries.map(d => (
-            <Card key={d.id} className="border-slate-200" data-testid={`delivery-${d.id}`}>
-              <CardContent className="p-4">
-                <div className="flex items-start justify-between">
-                  <div>
-                    <div className="flex items-center gap-2"><h3 className="font-semibold">{d.customer_name}</h3><Badge className={`text-[10px] ${d.status === 'delivered' ? 'bg-emerald-100 text-emerald-700' : 'bg-blue-100 text-blue-700'}`}>{d.status}</Badge></div>
-                    <p className="text-xs text-slate-500 mt-1">{d.items?.length || 0} items | {d.dispatch_date || 'No date'}{d.distance_km ? ` | ${d.distance_km} km` : ''}</p>
-                    {d.transporter_name && <p className="text-xs text-slate-400 mt-1"><Truck className="inline h-3 w-3 mr-1" />{d.transporter_name} | {d.vehicle_number}</p>}
-                  </div>
-                  <div className="flex gap-1.5 shrink-0">
-                    {d.status === 'dispatched' && <Button size="sm" variant="outline" className="h-7 text-xs gap-1" onClick={async () => { await deliveriesAPI.complete(d.id); fetch(); }} data-testid={`complete-${d.id}`}><CheckCircle2 className="h-3.5 w-3.5" />Mark Delivered</Button>}
-                    {(d.status === 'dispatched' || d.status === 'delivered') && (
-                      <Button size="sm" variant="outline" className="h-7 text-xs gap-1 text-blue-600 border-blue-200" onClick={() => openEditDelivery(d)} data-testid={`edit-delivery-${d.id}`}><Pencil className="h-3.5 w-3.5" />Edit</Button>
-                    )}
-                    {d.status === 'dispatched' && (
-                      <Button size="sm" variant="outline" className="h-7 text-xs gap-1 text-rose-600 border-rose-200" onClick={() => { setCancelTarget(d); setActionError(''); }} data-testid={`cancel-delivery-${d.id}`}><Ban className="h-3.5 w-3.5" />Cancel</Button>
-                    )}
-                    {(isAdmin || isManager) && <HardDeleteButton type="delivery" id={d.id} label="Hard Delete" onDeleted={fetch} testid={`hard-delete-delivery-${d.id}`} />}
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
-          ))}
-          {deliveries.length === 0 && <p className="text-sm text-slate-400 text-center py-8">No deliveries found</p>}
-        </div>
-      </div>
-
-      {/* Edit Delivery Dialog */}
-      <Dialog open={!!editDelivery} onOpenChange={(v) => !v && setEditDelivery(null)}>
-        <DialogContent className="sm:max-w-lg" data-testid="edit-delivery-dialog">
-          <DialogHeader><DialogTitle className="flex items-center gap-2"><Pencil className="h-5 w-5 text-blue-600" />Edit Delivery</DialogTitle></DialogHeader>
-          {editDelivery && (
-            <div className="space-y-3">
-              <div className="grid grid-cols-2 gap-2">
-                <Input placeholder="Transporter" value={editDelivery.transporter_name} onChange={e => setEditDelivery(p => ({...p, transporter_name: e.target.value}))} className="h-9" data-testid="edit-del-transporter" />
-                <Input placeholder="Vehicle No." value={editDelivery.vehicle_number} onChange={e => setEditDelivery(p => ({...p, vehicle_number: e.target.value}))} className="h-9" data-testid="edit-del-vehicle" />
-                <Input type="date" value={editDelivery.dispatch_date} onChange={e => setEditDelivery(p => ({...p, dispatch_date: e.target.value}))} className="h-9" />
-                <Input type="date" value={editDelivery.delivery_date} onChange={e => setEditDelivery(p => ({...p, delivery_date: e.target.value}))} className="h-9" />
-              </div>
-              <div className="space-y-1.5">
-                <Label className="text-xs font-semibold">Items</Label>
-                {editDelivery.items.map((item, i) => (
-                  <div key={i} className="grid grid-cols-3 gap-2">
-                    <Input value={item.name} onChange={(e) => updEditItem(i, 'name', e.target.value)} className="h-9 col-span-2" data-testid={`edit-del-item-${i}`} />
-                    <Input type="number" value={item.qty} onChange={(e) => updEditItem(i, 'qty', e.target.value)} className="h-9" data-testid={`edit-del-qty-${i}`} />
-                  </div>
-                ))}
-              </div>
-              {actionError && <p className="text-xs text-rose-600 flex items-center gap-1" data-testid="edit-delivery-error"><AlertTriangle className="h-3.5 w-3.5 shrink-0" />{actionError}</p>}
-            </div>
-          )}
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setEditDelivery(null)}>Cancel</Button>
-            <Button onClick={saveEditDelivery} disabled={saving} className="bg-blue-600 hover:bg-blue-700 text-white" data-testid="save-delivery-edit-btn">{saving ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Save Changes'}</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      {/* Cancel Delivery Confirmation */}
-      <Dialog open={!!cancelTarget} onOpenChange={(v) => !v && setCancelTarget(null)}>
-        <DialogContent data-testid="cancel-delivery-dialog">
-          <DialogHeader><DialogTitle className="flex items-center gap-2 text-rose-700"><Trash2 className="h-5 w-5" />Cancel This Delivery?</DialogTitle><DialogDescription>Voids a dispatched-but-not-delivered outbound.</DialogDescription></DialogHeader>
-          <div className="space-y-1 text-sm">
-            <p>Customer: <strong>{cancelTarget?.customer_name}</strong></p>
-            {actionError && <p className="text-xs text-rose-600 flex items-center gap-1 mt-2" data-testid="cancel-delivery-error"><AlertTriangle className="h-3.5 w-3.5 shrink-0" />{actionError}</p>}
+    <Sheet open onOpenChange={(o) => !o && onClose()}>
+      <SheetContent side="right" className="w-full overflow-y-auto sm:max-w-lg" data-testid="delivery-sheet">
+        <SheetHeader className="text-left"><SheetTitle className="flex flex-wrap items-center gap-2 pr-6 font-['Outfit']">{d.customer_name}<Chip tone={tone}>{label}</Chip></SheetTitle><SheetDescription className="text-xs">{[d.number, `sent ${fmtDate(d.dispatch_date || d.created_at, D)}`, d.status === 'delivered' && d.delivery_date && `arrived ${fmtDate(d.delivery_date, D)}`, d.customer_contact].filter(Boolean).join(', ')}</SheetDescription></SheetHeader>
+        <div className="mt-4 space-y-5">
+          <ul className="divide-y divide-slate-100 text-sm">{(d.items || []).map((i, n) => <li key={n} className="flex justify-between gap-3 py-2"><span className="min-w-0 text-slate-900">{i.name}{!i.inventory_item_id && <span className="block text-xs text-slate-500">Not from stock</span>}</span><span className="shrink-0 font-medium tabular-nums">{qty(i.qty)}</span></li>)}</ul>
+          <p className="text-sm text-slate-600">{d.stock_taken ? (d.status === 'cancelled' ? 'The goods went back into stock.' : 'Taken out of stock when it was sent.') : 'It didn’t change the stock.'}</p>
+          <div className="flex flex-wrap gap-2">
+            {d.status === 'dispatched' && can('module_delivery_outbound', 'edit') && <Button className="h-10 bg-emerald-600 text-white hover:bg-emerald-700" disabled={busy} onClick={() => act(() => deliveriesAPI.complete(d.id))} data-testid={`complete-${d.id}`}><CheckCircle2 className="mr-1.5 h-4 w-4" />It arrived</Button>}
+            {(d.status === 'dispatched' ? can('module_delivery_outbound', 'edit') : d.status === 'delivered' && isAdmin) && <Button variant="outline" className="h-10" onClick={() => onEdit(d)} data-testid={`edit-delivery-${d.id}`}><Pencil className="mr-1.5 h-4 w-4" />Change</Button>}
+            {d.status === 'dispatched' && <Button variant="ghost" className="h-10 text-rose-700" disabled={busy} onClick={cancel} data-testid={`cancel-delivery-${d.id}`}><XCircle className="mr-1.5 h-4 w-4" />Cancel delivery</Button>}
+            {(isAdmin || isManager) && <HardDeleteButton type="delivery" id={d.id} onDeleted={() => { onChanged(); onClose(); }} testid={`hard-delete-delivery-${d.id}`} />}
           </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setCancelTarget(null)}>Back</Button>
-            <Button onClick={confirmCancelDelivery} disabled={saving} className="bg-rose-600 hover:bg-rose-700 text-white" data-testid="confirm-cancel-delivery-btn">{saving ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Cancel Delivery'}</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+          <dl className="space-y-1 text-sm text-slate-600">
+            {d.project_id && <p><Link className="text-emerald-700 hover:underline" to={`/dashboard/projects/${d.project_id}?tab=work`}>Open the project</Link></p>}
+            {d.customer_address && <p>{d.customer_address}</p>}
+            {(d.transporter_name || d.vehicle_number || d.driver_contact) && <p>{[d.transporter_name, d.vehicle_number, d.driver_contact && `driver ${d.driver_contact}`, d.distance_km > 0 && `${qty(d.distance_km)} km`].filter(Boolean).join(', ')}</p>}
+            {d.notes && <p>{d.notes}</p>}
+            <p className="text-xs text-slate-500">Sent by {d.created_by_name || 'someone'}{d.completed_by ? `, arrival noted by ${d.completed_by}` : ''}{d.cancelled_by ? `, cancelled by ${d.cancelled_by}` : ''}{d.edited_by ? `, last changed by ${d.edited_by}${d.post_delivery_edit_reason ? ` (${d.post_delivery_edit_reason})` : ''}` : ''}</p>
+          </dl>
+        </div>
+      </SheetContent>
+    </Sheet>
+  );
+}
+
+export default function DeliveryOutboundPage() {
+  const { user } = useAuth();
+  const boss = ['admin', 'manager'].includes(user?.role);
+  const [sp, setSp] = useSearchParams();
+  const [rows, setRows] = useState(null);
+  const [projects, setProjects] = useState([]);
+  const [items, setItems] = useState([]);
+  const [asked, setAsked] = useState([]);         // staff asked to cancel one
+  const [tab, setTab] = useState('dispatched');
+  const [find, setFind] = useState('');
+  const [form, setForm] = useState(null);         // { delivery } to change one, {} for a new one
+  const setParam = useCallback((k, v) => { const n = new URLSearchParams(window.location.search); if (v) n.set(k, v); else n.delete(k); setSp(n, { replace: true }); }, [setSp]);
+  const load = useCallback(() => deliveriesAPI.list().then((r) => setRows(r.data || [])).catch((e) => { toast.error(errText(e, 'Could not load the deliveries')); setRows((x) => x || []); }), []);
+  const loadItems = useCallback(() => inventoryAPI.getItems().then((r) => setItems(r.data || [])).catch(() => {}), []);
+  const loadAsked = useCallback(() => { if (boss) actionRequestsAPI.list({ status: 'pending', resource_type: 'delivery' }).then((r) => setAsked(r.data || [])).catch(() => {}); }, [boss]);
+  useEffect(() => { load(); loadItems(); loadAsked(); projectsAPI.getAll().then((r) => setProjects(r.data || [])).catch(() => {}); }, [load, loadItems, loadAsked]);
+  useLiveRefresh(['deliveries', 'action-requests', 'inventory'], () => { load(); loadItems(); loadAsked(); });
+  const start = sp.get('project');                // "Send goods" on a project
+  useEffect(() => { if (start) setForm({ project: start }); }, [start]);
+  const list = useMemo(() => { const q = find.trim().toLowerCase(); return (rows || []).filter((d) => d.status === tab && (!q || `${d.customer_name} ${d.number || ''} ${d.vehicle_number || ''} ${(d.items || []).map((i) => i.name).join(' ')}`.toLowerCase().includes(q))); }, [rows, tab, find]);
+  const open = (rows || []).find((d) => d.id === sp.get('delivery')) || null;
+  const decide = async (r, yes) => { try { const x = await (yes ? actionRequestsAPI.approve(r.id) : actionRequestsAPI.reject(r.id)); toast.success(x.data.message); loadAsked(); load(); } catch (e) { toast.error(errText(e)); } };
+  if (!rows) return <Loading />;
+  const count = (k) => rows.filter((d) => d.status === k).length;
+  return (
+    <div className="mx-auto max-w-6xl space-y-4 px-4 py-5" data-testid="deliveries-page">
+      <PageHeader icon={Truck} title="Deliveries"><Can module="module_delivery_outbound" action="create"><Button onClick={() => setForm({})} className="h-11 flex-1 bg-emerald-600 px-5 text-white hover:bg-emerald-700 sm:flex-none" data-testid="new-delivery-btn"><Plus className="mr-1.5 h-4 w-4" />Send goods</Button></Can></PageHeader>
+      {asked.map((r) => <div key={r.id} className="flex flex-wrap items-center gap-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-sm text-amber-950" data-testid={`delivery-approval-req-${r.id}`}><p className="min-w-0 flex-1">{r.requested_by_name} asks to cancel the delivery {r.snapshot?.number || ''} to {r.snapshot?.customer_name}</p><Button variant="outline" className="h-9" onClick={() => decide(r, false)}>Keep it</Button><Button className="h-9" onClick={() => decide(r, true)}>Cancel the delivery</Button></div>)}
+      <div className="flex flex-wrap items-center gap-3">
+        <PillTabs tabs={TABS.map(([k, l]) => [k, count(k) && k !== 'cancelled' ? `${l} (${count(k)})` : l])} value={tab} onChange={setTab} label="Deliveries" testid="delivery-tab" />
+        <div className="relative min-w-[12rem] flex-1"><Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" /><input value={find} onChange={(e) => setFind(e.target.value)} placeholder="Customer, vehicle or item" aria-label="Find a delivery" className={box('pl-9')} /></div>
+      </div>
+      {list.length === 0 ? <Empty icon={Truck} title={find ? 'No delivery matches' : tab === 'dispatched' ? 'Nothing is on the way' : 'None yet'} text={find || tab !== 'dispatched' ? undefined : 'Press Send goods when material leaves for a site. It comes out of stock by itself.'} /> : (
+        <Card className="!p-0" testid="delivery-list"><ul className="divide-y divide-slate-100">{list.map((d) => (
+          <li key={d.id}><button type="button" onClick={() => setParam('delivery', d.id)} className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-slate-50" data-testid={`delivery-${d.id}`}>
+            <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium text-slate-900">{d.customer_name}</span><span className="block truncate text-xs text-slate-500">{(d.items || []).map((i) => `${qty(i.qty)} ${i.name}`).join(', ')}</span></span>
+            <span className="shrink-0 text-right text-xs text-slate-500">{d.number && <span className="block text-sm text-slate-700">{d.number}</span>}{fmtDate(d.dispatch_date || d.created_at, D)}</span><ChevronRight className="h-4 w-4 shrink-0 text-slate-300" />
+          </button></li>))}</ul></Card>
+      )}
+      <DeliverySheet d={open} onClose={() => setParam('delivery', null)} onEdit={(delivery) => setForm({ delivery })} onChanged={() => { load(); loadItems(); }} />
+      <DeliveryForm open={!!form} delivery={form?.delivery || null} project={form?.project || ''} projects={projects} items={items} onClose={() => { setForm(null); if (start) setParam('project', null); }} onSaved={(id) => { load(); loadItems(); setParam('delivery', id); }} />
     </div>
   );
 }

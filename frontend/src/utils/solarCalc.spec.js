@@ -1,8 +1,8 @@
 /**
- * Worked-example regression for the client-side engine — same three cases as
- * backend/tests/test_iter48_calculator.py. Run:  node frontend/src/utils/solarCalc.spec.js
+ * Worked examples for the client-side engine. Run:  node frontend/src/utils/solarCalc.spec.js
+ * (backend/tests/test_calculator_mirror.py checks that the server's engine gives the same numbers.)
  */
-import { computeQuick, customItem } from './solarCalc.js';
+import { computeQuick, customItem, pmSuryaGharReference } from './solarCalc.js';
 
 const config = { default_specific_yield: 4.6, cost_per_kwp: { 'on-grid': 55000, hybrid: 75000, 'off-grid': 95000 },
   system_life_years: 25, panel_degradation_pct_per_year: 0.7, battery_unit_kwh: 5, default_tariff_per_unit: 8,
@@ -21,7 +21,9 @@ const svc = Object.fromEntries(['structure', 'cabling', 'installation'].flatMap(
 const withGst = (it) => ({ ...it, gst_percentage: 12 });
 const a = computeQuick({ system_type: 'on-grid', customer_type: 'residential', monthly_eb_bill: 3000, tariff_per_unit: 8, subsidy: 78000, overrides: svc }, config, withGst(panel540), withGst(inv3));
 eq('A units', a.monthly_eb_units, 375); eq('A kW', a.system_size_kw, 3); eq('A panels', a.panel_count, 6);
-eq('A total', a.total_cost, 192150); eq('A net', a.net_cost, 114150); eq('A annual saving', a.annual_saving, 36000); eq('A payback', a.payback_years, 3.2);
+// goods 1,26,150 at 12% = 15,138 and services 66,000 at 18% = 11,880 → GST 27,018; the customer's cost is with GST, after subsidy
+eq('A total', a.total_cost, 192150); eq('A GST', a.total_gst, 27018); eq('A price', a.total_incl_gst, 219168);
+eq('A net', a.net_cost, 141168); eq('A annual saving', a.annual_saving, 36000); eq('A payback', a.payback_years, 3.9);
 eq('A warnings', a.warnings, []);
 
 const b = computeQuick({ system_type: 'on-grid', customer_type: 'commercial', monthly_eb_units: 1500, tariff_per_unit: 9, subsidy: 0, overrides: { system_size_kw: 10 } }, config, panel550, inv10);
@@ -64,6 +66,16 @@ eq('Typed-in inverter priced as entered', [cust.lines.inverter.amount, cust.line
 eq('Typed-in inverter: no margin issue', cust.pricing_issues.filter(m => m.includes('Growatt')), []);
 eq('Typed-in without GST asks for it', computeQuick({ ...base, inverter_mode: 'custom' }, config, withGst(panel540), customItem({ name: 'X', unit_price: 1000 }, 'inverter')).pricing_issues.some(m => m.includes('enter it above')), true);
 eq('Typed-in without a price is ignored', customItem({ name: 'X' }, 'panel'), null);
+
+// PM Surya Ghar: per kW, part of a kW in proportion (MNRE guideline examples: 1.5 kW → 45,000, 2.5 kW → 69,000)
+eq('Subsidy by size', [0.5, 1, 1.5, 2, 2.5, 3, 6].map(k => pmSuryaGharReference(k, config)), [15000, 30000, 45000, 60000, 69000, 78000, 78000]);
+const sub = (extra, panel = withGst(panel540)) => computeQuick({ system_type: 'on-grid', customer_type: 'residential', monthly_eb_units: 300, tariff_per_unit: 8, overrides: { system_size_kw: 2, ...svc }, ...extra }, config, panel, withGst(inv3)).warnings.filter(w => w.field === 'subsidy').map(w => w.message);
+eq('Too much subsidy for the size', sub({ subsidy: 78000 })[0].startsWith('PM Surya Ghar pays ₹60,000 for 2 kW'), true);
+eq('Right subsidy: no warning', sub({ subsidy: 60000 }), []);
+eq('Non-DCR panel with a subsidy', sub({ subsidy: 60000 }, { ...withGst(panel540), name: 'Avada 720 W NDCR' }).length, 1);
+eq('Subsidy on a commercial job', sub({ subsidy: 60000, customer_type: 'commercial' }), ['PM Surya Ghar is only for homes. Check this customer gets a subsidy.']);
+const wrong = computeQuick({ ...base, overrides: { ...base.overrides, structure_margin_pct: 24900 } }, config, withGst(panel540), withGst(inv3));
+eq('An amount typed as a margin % is refused', [wrong.lines.structure.margin_pct, wrong.pricing_issues.some(m => m.startsWith("Structure: margin 24900%"))], [null, true]);
 
 console.log(failed ? `\n${failed} FAILED` : '\nALL PASS');
 process.exit(failed ? 1 : 0);

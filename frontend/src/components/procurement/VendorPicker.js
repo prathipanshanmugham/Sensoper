@@ -27,7 +27,7 @@ export function useVendorChoices(enabled = true) {
 }
 
 export const vendorLine = (v) => [v.category && cap(v.category), v.district, v.rating ? `${v.rating}★` : null,
-  v.credit_days ? `${v.credit_days} days credit` : null].filter(Boolean).join(' · ');
+  v.credit_days ? `${v.credit_days} days credit` : null].filter(Boolean).join(', ');
 
 function QuickVendorDialog({ name, onOpenChange, onSaved }) {
   const [f, setF] = useState(null);

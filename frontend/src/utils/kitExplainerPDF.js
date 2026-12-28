@@ -6,6 +6,7 @@
 import autoTable from 'jspdf-autotable';
 import { buildKitSalesBreakdown, buildKitPresentation } from './kitQuotationPDF';
 import { createBrandDoc, drawHeader, drawFooters, ensureSpace, sectionTitle, inr, fmtDate, INK, MUTED, LINE, PAPER } from './pdfBrand';
+import { priceRows } from './priceParts';
 
 const pctLabel = (v) => (v === null || v === undefined ? 'MISSING' : `${v}%`);
 const signed = (v) => `${v >= 0 ? '+' : '−'} ${inr(Math.abs(v))}`;
@@ -62,7 +63,7 @@ export async function generateKitExplainerPDF(project, companyProfile, config, a
   doc.setFont(FONT, 'bold'); doc.setFontSize(16); doc.setTextColor(...INK); doc.text(`Kit Explainer — ${pres.systemLine.name}`, m, y); y += 7;
   doc.setFont(FONT, 'normal'); doc.setFontSize(9); doc.setTextColor(...MUTED);
   doc.text(`${refNo} · ${project.customer?.name || '—'} · ${fmtDate()} · prepared by ${extra.preparedBy || '—'}`, m, y); y += 4;
-  doc.text(`Customer-facing kit price: ${inr(pres.totals.netPayable)} (incl. GST${pres.totals.subsidy > 0 ? `, after ${inr(pres.totals.subsidy)} subsidy` : ''}). Cash rounding: nearest ₹${sb.config.step}, ${sb.config.mode}.`, m, y); y += 8;
+  doc.text(`Customer-facing kit price: ${inr(pres.parts.price)} (incl. GST)${pres.parts.subsidy > 0 ? `, ${inr(pres.parts.net)} after the ${inr(pres.parts.subsidy)} subsidy` : ''}. The total is rounded to ₹${sb.config.step}.`, m, y); y += 8;
 
   if (sb.missingLines.length) {
     y = ensureSpace(doc, ctx, y, 16, subtitle);
@@ -89,24 +90,21 @@ export async function generateKitExplainerPDF(project, companyProfile, config, a
   // 3. Add-on groups
   sb.groups.forEach(g => {
     y = ensureSpace(doc, ctx, y, 40, subtitle);
-    y = sectionTitle(doc, ctx, y, `Add-on group: ${g.name}`, [g.optional_priced_separately ? 'Optional — priced separately' : 'Included in total', g.show_on_pdf ? 'shown on customer PDF' : 'hidden on customer PDF'].join(' · '));
+    y = sectionTitle(doc, ctx, y, `Add-on group: ${g.name}`, g.show_on_pdf ? 'In the total, shown to the customer' : 'In the total, not shown to the customer by name');
     autoTable(doc, { ...tableOpts(y), body: lineRows(g.lines) });
     y = doc.lastAutoTable.finalY + 6;
   });
 
   // 4. Totals & margin story
   y = ensureSpace(doc, ctx, y, 70, subtitle);
-  y = sectionTitle(doc, ctx, y, 'How the customer price is built', 'Cost → margin → GST → subsidy → rounding');
+  y = sectionTitle(doc, ctx, y, 'How the customer price is built', 'Cost, margin, GST and rounding, then the subsidy');
   const t = sb.totals;
   const rows = [
     ['Total cost (all lines)', inr(t.rawCost)],
     ['Margin added', `${signed(t.netMarginRupees)}  (${t.netMarginPct.toFixed(1)}% on cost)`],
     ['Selling price (ex-GST)', inr(t.rawWithMargin)],
     ['GST (sum of every line\u2019s own rate)', `${inr(t.gst)}  (effective ${t.gstPct}%)`],
-    ...(t.subsidy > 0 ? [['Less subsidy', `− ${inr(t.subsidy)}`]] : []),
-    ['Exact payable', inr(t.netExact)],
-    [`Round off (nearest ₹${sb.config.step}, ${sb.config.mode})`, signed(t.roundingImpact)],
-    [{ content: 'CUSTOMER PAYS', styles: { fontStyle: 'bold', fontSize: 10.5 } }, { content: inr(t.netPayable), styles: { fontStyle: 'bold', fontSize: 10.5, halign: 'right' } }],
+    ...priceRows(pres.parts, inr, (label, value) => [{ content: label, styles: { fontStyle: 'bold', fontSize: 10.5 } }, { content: value, styles: { fontStyle: 'bold', fontSize: 10.5, halign: 'right' } }], false),
   ];
   autoTable(doc, { startY: y, margin: { left: W / 2 - 10, right: m }, theme: 'plain', styles: { font: FONT, fontSize: 9, cellPadding: 2.2, textColor: INK }, columnStyles: { 1: { halign: 'right', cellWidth: 50 } }, body: rows,
     didDrawPage: () => { drawHeader(doc, ctx, subtitle); watermark(doc, ctx); } });

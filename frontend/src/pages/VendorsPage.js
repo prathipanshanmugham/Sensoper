@@ -58,13 +58,13 @@ function RateDialog({ vendor, po, onOpenChange, onSaved }) {
   const ready = r.quality && r.delivery && r.price && r.service;
   const save = async () => {
     setSaving(true);
-    try { await vendorsAPI.rate(vendor.id, { ...r, po_id: po?.id || null }); toast.success('Thanks — rating saved'); onSaved(); onOpenChange(false); }
+    try { await vendorsAPI.rate(vendor.id, { ...r, po_id: po?.id || null }); toast.success('Rating saved'); onSaved(); onOpenChange(false); }
     catch (e) { toast.error(errText(e, 'Could not save')); } finally { setSaving(false); }
   };
   return (
     <Dialog open={!!vendor} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-sm" data-testid="vendor-rate-dialog">
-        <DialogHeader><DialogTitle>Rate {vendor?.name}</DialogTitle><DialogDescription>{po ? `Order ${po.po_number || ''} · ${fmtDate(po.date)}` : 'How did they do on recent orders?'}</DialogDescription></DialogHeader>
+        <DialogHeader><DialogTitle>Rate {vendor?.name}</DialogTitle><DialogDescription>{po ? `Order ${po.po_number || ''}, ${fmtDate(po.date)}` : 'How did they do on recent orders?'}</DialogDescription></DialogHeader>
         <div className="space-y-1">
           <StarInput label="Quality of material" value={r.quality} onChange={(v) => setR({ ...r, quality: v })} testid="rate-quality" />
           <StarInput label="On-time delivery" value={r.delivery} onChange={(v) => setR({ ...r, delivery: v })} testid="rate-delivery" />
@@ -98,14 +98,14 @@ function VendorSheet({ vendorId, onOpenChange, canEdit, isAdmin, onChanged }) {
           <div className="space-y-4">
             <SheetHeader className="space-y-1 text-left">
               <SheetTitle className="flex flex-wrap items-center gap-2">{v.name}{v.preferred && <Chip tone="green">Preferred</Chip>}{v.blocked && <Chip tone="red">Blocked</Chip>}</SheetTitle>
-              <SheetDescription>{[v.category, v.district, v.payment_terms, v.credit_days != null && `${v.credit_days} days credit`].filter(Boolean).join(' · ')}</SheetDescription>
+              <SheetDescription>{[v.category, v.district, v.payment_terms, v.credit_days != null && `${v.credit_days} days credit`].filter(Boolean).join(', ')}</SheetDescription>
               {v.blocked && <p className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-800"><Ban className="mr-1 inline h-4 w-4" />{v.blocked_reason}</p>}
               <div className="pt-1"><Stars value={sc.rating.overall} count={sc.rating.count} size="lg" /></div>
             </SheetHeader>
             <PillTabs value={tab} onChange={setTab} testid="vendor-tab" tabs={[['score', 'Scorecard'], ['ratings', `Ratings (${sc.rating.count})`], ['orders', 'Orders'], ['prices', 'Prices']]} />
             {tab === 'score' && (
               <div className="grid grid-cols-2 gap-2" data-testid="vendor-scorecard">
-                <Tile label="Spend · 12 months" value={inrShort(sc.spend_12m)} sub={`${inrShort(sc.spend)} all time`} />
+                <Tile label="Spend, 12 months" value={inrShort(sc.spend_12m)} sub={`${inrShort(sc.spend)} all time`} />
                 <Tile label="Orders" value={sc.orders} sub={`${sc.orders_12m} in 12 months`} />
                 <Tile label="On time" value={sc.on_time_pct != null ? `${sc.on_time_pct}%` : '—'} sub={sc.avg_delay_days != null ? `late by ${sc.avg_delay_days} days on average` : 'no arrival dates yet'} tone={sc.on_time_pct != null && sc.on_time_pct < 70 ? 'warn' : undefined} />
                 <Tile label="QC passed" value={sc.qc_pass_pct != null ? `${sc.qc_pass_pct}%` : '—'} sub="of checked deliveries" tone={sc.qc_pass_pct != null && sc.qc_pass_pct < 90 ? 'warn' : undefined} />
@@ -119,8 +119,8 @@ function VendorSheet({ vendorId, onOpenChange, canEdit, isAdmin, onChanged }) {
                 {canEdit && <Button variant="outline" className="w-full gap-1.5" onClick={() => setRate({ vendor: v })} data-testid="vendor-rate"><Star className="h-4 w-4" />Rate this vendor</Button>}
                 {sc.ratings.length === 0 ? <p className="py-6 text-center text-sm text-slate-500">No ratings yet</p> : sc.ratings.map((r) => (
                   <div key={r.id} className="rounded-xl border border-slate-200 p-3 text-sm">
-                    <div className="flex items-center justify-between gap-2"><Stars value={(r.quality + r.delivery + r.price + r.service) / 4} /><span className="text-[11px] text-slate-500">{r.by} · {fmtDate(r.at)}</span></div>
-                    <p className="mt-1 text-xs text-slate-500">Quality {r.quality} · Delivery {r.delivery} · Price {r.price} · Service {r.service}</p>
+                    <div className="flex items-center justify-between gap-2"><Stars value={(r.quality + r.delivery + r.price + r.service) / 4} /><span className="text-[11px] text-slate-500">{r.by}, {fmtDate(r.at)}</span></div>
+                    <p className="mt-1 text-xs text-slate-500">Quality {r.quality}, Delivery {r.delivery}, Price {r.price}, Service {r.service}</p>
                     {r.comment && <p className="mt-1 text-slate-700">“{r.comment}”</p>}
                     {isAdmin && <button type="button" onClick={() => removeRating(r.id)} className="mt-1 text-[11px] text-slate-400 hover:text-rose-600">Remove</button>}
                   </div>
@@ -132,8 +132,8 @@ function VendorSheet({ vendorId, onOpenChange, canEdit, isAdmin, onChanged }) {
                 <ul className="divide-y divide-slate-100 rounded-xl border border-slate-200" data-testid="vendor-orders">
                   {pos.purchase_orders.map((po) => (
                     <li key={po.id} className="flex items-center gap-2 px-3 py-2 text-sm">
-                      <span className="min-w-0 flex-1"><span className="block font-medium text-slate-900">{po.po_number || 'PO'} · {inr(po.total)}</span>
-                        <span className="text-[11px] text-slate-500">{fmtDate(po.date)} · {po.items_count} items · {po.status}{po.late_days != null ? ` · ${po.late_days > 0 ? `${po.late_days} days late` : 'on time'}` : ''}{po.qc ? ` · QC ${po.qc}` : ''}</span></span>
+                      <span className="min-w-0 flex-1"><span className="block font-medium text-slate-900">{po.po_number || 'PO'}, {inr(po.total)}</span>
+                        <span className="text-[11px] text-slate-500">{fmtDate(po.date)}, {po.items_count} items, {po.status}{po.late_days != null ? `, ${po.late_days > 0 ? `${po.late_days} days late` : 'on time'}` : ''}{po.qc ? `, QC ${po.qc}` : ''}</span></span>
                       {canEdit && !po.rated && ['completed', 'qc_done', 'arrived'].includes(po.status) && <Button size="sm" variant="outline" className="h-8 gap-1 text-xs" onClick={() => setRate({ vendor: v, po })}><Star className="h-3.5 w-3.5" />Rate</Button>}
                       {po.rated && <Chip tone="green">Rated</Chip>}
                     </li>
@@ -142,7 +142,7 @@ function VendorSheet({ vendorId, onOpenChange, canEdit, isAdmin, onChanged }) {
               )
             )}
             {tab === 'prices' && (
-              !sc.prices.length ? <p className="py-6 text-center text-sm text-slate-500">No prices yet — they come from purchase orders.</p> : (
+              !sc.prices.length ? <p className="py-6 text-center text-sm text-slate-500">No prices yet. They come from purchase orders.</p> : (
                 <div className="overflow-x-auto rounded-xl border border-slate-200" data-testid="vendor-prices">
                   <table className="w-full text-sm"><thead className="bg-slate-50 text-xs text-slate-500"><tr><th className="p-2 text-left font-medium">Item</th><th className="p-2 text-right font-medium">Their last price</th><th className="p-2 text-right font-medium">Best anyone</th></tr></thead>
                     <tbody className="divide-y divide-slate-100">{sc.prices.map((p, i) => (
@@ -221,7 +221,7 @@ export default function VendorsPage() {
   return (
     <div className="px-4 py-5 sm:py-6" data-testid="vendors-page">
       <div className="mx-auto max-w-7xl space-y-4">
-        <PageHeader icon={Store} title="Vendors" sub="Suppliers with tags, ratings and a scorecard — so every purchase goes to the right one">
+        <PageHeader icon={Store} title="Vendors" sub="Suppliers with tags, ratings and a scorecard, so every purchase goes to the right one">
           <Can module="module_vendors" action="create"><Button onClick={openCreate} className="h-10 gap-2 bg-emerald-600 text-white hover:bg-emerald-700" data-testid="new-vendor-btn"><Plus className="h-4 w-4" />New vendor</Button></Can>
         </PageHeader>
 
@@ -267,10 +267,10 @@ export default function VendorsPage() {
                   {v.phone && <a href={`tel:${v.phone}`} className="flex items-center gap-1 hover:text-emerald-700"><Phone className="h-3 w-3" />{v.phone}</a>}
                   {v.email && <p className="flex items-center gap-1 truncate"><Mail className="h-3 w-3" />{v.email}</p>}
                   {v.gstin && <p className="flex items-center gap-1"><Receipt className="h-3 w-3" />{v.gstin}</p>}
-                  {(v.district || v.state) && <p data-testid={`vendor-location-${v.id}`}>{[v.district, v.state].filter(Boolean).join(', ')}{v.credit_days != null ? ` · ${v.credit_days} days credit` : ''}</p>}
+                  {(v.district || v.state) && <p data-testid={`vendor-location-${v.id}`}>{[v.district, v.state].filter(Boolean).join(', ')}{v.credit_days != null ? `, ${v.credit_days} days credit` : ''}</p>}
                 </div>
                 <div className="mt-auto flex items-center justify-between gap-2 border-t border-slate-100 pt-2 text-xs">
-                  <span className="font-medium text-emerald-700">{inr(v.business_value)}<span className="font-normal text-slate-400"> · {v.orders} order{v.orders === 1 ? '' : 's'}</span></span>
+                  <span className="font-medium text-emerald-700">{inr(v.business_value)}<span className="font-normal text-slate-400">, {v.orders} order{v.orders === 1 ? '' : 's'}</span></span>
                   <span className="text-slate-500">{v.on_time_pct != null ? `${v.on_time_pct}% on time` : v.last_order_date ? `Last ${fmtDate(v.last_order_date)}` : 'No orders'}</span>
                 </div>
                 <Button variant="outline" size="sm" className="mt-2 h-9 w-full text-xs" onClick={() => setOpenId(v.id)} data-testid={`vendor-po-history-${v.id}`}>Scorecard, ratings & orders</Button>

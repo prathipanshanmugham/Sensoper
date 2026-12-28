@@ -28,12 +28,12 @@ export function PersonPaySheet({ personId, people, canEdit, onOpenChange, onChan
           <div className="space-y-4">
             <SheetHeader className="space-y-1 text-left">
               <SheetTitle>{d.name}</SheetTitle>
-              <SheetDescription>{[d.designation, d.department, d.employee_code, d.joining_date && `joined ${fmtDate(d.joining_date)}`].filter(Boolean).join(' · ')}</SheetDescription>
+              <SheetDescription>{[d.designation, d.department, d.employee_code, d.joining_date && `joined ${fmtDate(d.joining_date)}`].filter(Boolean).join(', ')}</SheetDescription>
             </SheetHeader>
             <Tiles>
               <Tile label="Gross / month" value={inr(d.structure?.gross || 0)} sub={d.structure ? `from ${monthLabel(d.structure.effective_from, true)}` : 'not set'} />
               <Tile label="Take-home" value={d.estimate ? inr(d.estimate.net) : '—'} sub="a normal month" tone={d.estimate ? 'good' : undefined} />
-              <Tile label={`Paid in ${d.fy}`} value={inr(d.ytd?.net || 0)} sub={`TDS ${inr(d.ytd?.tds || 0)} · PF ${inr(d.ytd?.pf_ee || 0)}`} />
+              <Tile label={`Paid in ${d.fy}`} value={inr(d.ytd?.net || 0)} sub={`TDS ${inr(d.ytd?.tds || 0)}, PF ${inr(d.ytd?.pf_ee || 0)}`} />
               <Tile label="Gratuity today" value={d.gratuity.eligible ? inr(d.gratuity.amount) : 'Not yet'} sub={`${d.gratuity.service} of service`} />
             </Tiles>
             <Card title="Salary" sub={d.structure ? `In force from ${monthLabel(d.structure.effective_from)}` : 'No salary set yet'}
@@ -48,7 +48,7 @@ export function PersonPaySheet({ personId, people, canEdit, onOpenChange, onChan
                 <details className="mt-3 text-sm"><summary className="cursor-pointer text-xs font-medium text-emerald-700">Salary history ({d.history.length})</summary>
                   <ul className="mt-2 divide-y divide-slate-100">{d.history.map((h) => (
                     <li key={h.effective_from} className="flex items-center justify-between gap-2 py-1.5">
-                      <span><b>{monthLabel(h.effective_from)}</b> · {inr(h.gross)}{h.note && <span className="text-xs text-slate-500"> · {h.note}</span>}<span className="block text-[11px] text-slate-400">by {h.by}</span></span>
+                      <span><b>{monthLabel(h.effective_from)}</b>, {inr(h.gross)}{h.note && <span className="text-xs text-slate-500">, {h.note}</span>}<span className="block text-[11px] text-slate-400">by {h.by}</span></span>
                       {canEdit && h === latest && <Button variant="ghost" size="icon" className="h-8 w-8" aria-label="Remove this revision"
                         onClick={async () => { try { await payrollAPI.dropSalary(d.id, h.effective_from); toast.success('Removed'); changed(); } catch (e) { toast.error(errText(e)); } }}><Trash2 className="h-3.5 w-3.5" /></Button>}
                     </li>))}</ul></details>)}
@@ -57,20 +57,20 @@ export function PersonPaySheet({ personId, people, canEdit, onOpenChange, onChan
               <dl className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-sm">
                 {[['UAN', d.profile.uan], ['ESI number', d.profile.esi_number], ['PAN', d.profile.pan], ['Paid by', d.profile.pay_mode === 'bank' ? `${d.profile.bank_name || 'Bank'} ${d.profile.account_masked || ''}` : d.profile.pay_mode],
                   ['IFSC', d.profile.ifsc], ['TDS', { estimate: 'Worked out', fixed: `${inr(d.profile.tds_fixed)} a month`, none: 'None' }[d.profile.tds_mode]],
-                  ['PF', d.profile.pf_applicable ? (d.profile.pf_full_wages ? 'Yes — on full wages' : 'Yes') : 'No'], ['ESI', { auto: 'By pay', yes: 'Always', no: 'Never' }[d.profile.esi_applicable]]].map(([k, v]) => (
+                  ['PF', d.profile.pf_applicable ? (d.profile.pf_full_wages ? 'Yes, on full wages' : 'Yes') : 'No'], ['ESI', { auto: 'By pay', yes: 'Always', no: 'Never' }[d.profile.esi_applicable]]].map(([k, v]) => (
                   <div key={k} className="min-w-0"><dt className="text-[11px] text-slate-500">{k}</dt><dd className="truncate text-slate-900">{v || <span className="text-amber-700">not set</span>}</dd></div>))}
               </dl>
             </Card>
-            <Card title="Insurance" sub={d.insurance.length ? undefined : 'Not on any policy — add them from the Insurance tab'}>
+            <Card title="Insurance" sub={d.insurance.length ? undefined : 'Not on any policy. Add them under Insurance.'}>
               <ul className="space-y-2 text-sm">{d.insurance.map((p) => (
                 <li key={p.id} className="rounded-lg bg-slate-50 p-2"><p className="font-medium text-slate-900"><ShieldCheck className="mr-1 inline h-4 w-4 text-emerald-600" />{p.name}</p>
-                  <p className="text-xs text-slate-600">{[p.insurer, p.member && COVER[p.member.cover], p.member?.member_number, `till ${fmtDate(p.end_date)}`].filter(Boolean).join(' · ')}</p>
+                  <p className="text-xs text-slate-600">{[p.insurer, p.member && COVER[p.member.cover], p.member?.member_number, `till ${fmtDate(p.end_date)}`].filter(Boolean).join(', ')}</p>
                   {p.member?.dependants?.length > 0 && <p className="text-[11px] text-slate-500">Covers {p.member.dependants.map((x) => `${x.name} (${x.relation})`).join(', ')}</p>}
                   {p.claims.length > 0 && <p className="text-[11px] text-slate-500">{p.claims.length} claim{p.claims.length > 1 ? 's' : ''}</p>}</li>))}</ul>
             </Card>
             <Card title="Salary advances" action={canEdit && <Button size="sm" variant="outline" className="h-8 gap-1" onClick={() => setDlg('advance')} data-testid="pay-person-advance"><HandCoins className="h-3.5 w-3.5" />Give</Button>}>
               {d.advances.length === 0 ? <p className="text-xs text-slate-400">None</p> : <ul className="divide-y divide-slate-100 text-sm">{d.advances.map((a) => (
-                <li key={a.id} className="flex items-center justify-between gap-2 py-1.5"><span>{inr(a.amount)} on {fmtDate(a.given_on)}<span className="block text-[11px] text-slate-500">{inr(a.monthly)} a month from {monthLabel(a.start_month, true)}{a.reason ? ` · ${a.reason}` : ''}</span></span>
+                <li key={a.id} className="flex items-center justify-between gap-2 py-1.5"><span>{inr(a.amount)} on {fmtDate(a.given_on)}<span className="block text-[11px] text-slate-500">{inr(a.monthly)} a month from {monthLabel(a.start_month, true)}{a.reason ? `, ${a.reason}` : ''}</span></span>
                   <Chip tone={a.status === 'closed' ? 'green' : 'amber'}>{a.status === 'closed' ? 'Paid back' : `${inr(a.balance)} left`}</Chip></li>))}</ul>}
             </Card>
             {d.extras.length > 0 && (
@@ -81,7 +81,7 @@ export function PersonPaySheet({ personId, people, canEdit, onOpenChange, onChan
               </Card>)}
             <Card title="Payslips">
               {d.payslips.length === 0 ? <p className="text-xs text-slate-400">None yet</p> : <ul className="divide-y divide-slate-100 text-sm">{d.payslips.map((s) => (
-                <li key={s.month} className="flex items-center justify-between gap-2 py-1.5"><span>{monthLabel(s.month)} · <b>{inr(s.net)}</b></span>
+                <li key={s.month} className="flex items-center justify-between gap-2 py-1.5"><span>{monthLabel(s.month)}, <b>{inr(s.net)}</b></span>
                   <Button variant="ghost" size="sm" className="h-8 gap-1" onClick={() => openPdf(payrollAPI.payslip(s.month, d.id), `payslip-${s.month}.pdf`)}><FileText className="h-3.5 w-3.5" />Payslip</Button></li>))}</ul>}
             </Card>
           </div>)}
@@ -111,8 +111,8 @@ export default function PaySalaries({ people, reload, canEdit }) {
       <ul className="space-y-2 md:hidden">{shown.map((p) => (
         <li key={p.id}><button type="button" onClick={() => setOpen(p.id)} className="w-full rounded-xl border border-slate-200 bg-white p-3 text-left" data-testid={`pay-row-${p.id}`}>
           <div className="flex items-start justify-between gap-2">
-            <div className="min-w-0"><p className="truncate font-medium text-slate-900">{p.name}</p><p className="truncate text-xs text-slate-600">{[p.designation, p.department].filter(Boolean).join(' · ') || '—'}</p></div>
-            <div className="shrink-0 text-right"><p className="font-semibold tabular-nums text-slate-900">{p.gross ? inr(p.gross) : '—'}</p><p className="text-[11px] text-slate-500">{p.net != null ? `${inr(p.net)} take-home` : ''}</p></div>
+            <div className="min-w-0"><p className="truncate font-medium text-slate-900">{p.name}</p><p className="truncate text-xs text-slate-600">{[p.designation, p.department].filter(Boolean).join(', ') || ''}</p></div>
+            <div className="shrink-0 text-right"><p className="font-semibold tabular-nums text-slate-900">{p.gross ? inr(p.gross) : ''}</p><p className="text-[11px] text-slate-500">{p.net != null ? `${inr(p.net)} take-home` : ''}</p></div>
           </div>
           <div className="mt-1.5 flex flex-wrap gap-1">{p.pf && <Chip tone="blue">PF</Chip>}{p.esi && <Chip tone="violet">ESI</Chip>}{p.insurance.length > 0 && <Chip tone="green">Insured</Chip>}
             {p.advance_balance > 0 && <Chip>{inr(p.advance_balance)} advance</Chip>}{!p.on_payroll && <Chip>Not on payroll</Chip>}{p.missing.map((m) => <Chip key={m} tone="amber">{MISSING[m]}</Chip>)}</div>
@@ -122,7 +122,7 @@ export default function PaySalaries({ people, reload, canEdit }) {
           <thead className="bg-slate-50 text-xs text-slate-500"><tr>{['Name', 'Department', 'Gross / month', 'Take-home', 'Cost to company', 'Covered', 'Needs'].map((h, i) => <th key={h} className={`p-2 font-medium ${i >= 2 && i <= 4 ? 'text-right' : 'text-left'}`}>{h}</th>)}</tr></thead>
           <tbody className="divide-y divide-slate-100">{shown.map((p) => (
             <tr key={p.id} className="cursor-pointer hover:bg-emerald-50/40" onClick={() => setOpen(p.id)} data-testid={`pay-trow-${p.id}`}>
-              <td className="p-2"><span className="font-medium text-slate-900">{p.name}</span><span className="block text-[11px] text-slate-500">{[p.employee_code, p.designation].filter(Boolean).join(' · ')}</span></td>
+              <td className="p-2"><span className="font-medium text-slate-900">{p.name}</span><span className="block text-[11px] text-slate-500">{[p.employee_code, p.designation].filter(Boolean).join(', ')}</span></td>
               <td className="p-2 text-xs">{p.department || '—'}</td>
               <td className="p-2 text-right tabular-nums">{p.gross ? inr(p.gross) : <span className="text-slate-400">—</span>}</td>
               <td className="p-2 text-right tabular-nums">{p.net != null ? inr(p.net) : '—'}</td>

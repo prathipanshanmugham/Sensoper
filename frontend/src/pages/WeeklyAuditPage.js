@@ -1,118 +1,121 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+/* Weekly site audits: what was wrong on the walk-through, who fixes it and by when. The first point starts the week's audit; a week
+ * with nothing to note is closed with one tap. */
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { CheckCircle2, ClipboardList, Download, ListChecks, Plus, Undo2 } from 'lucide-react';
+import { toast } from 'sonner';
 import { auditsAPI, usersAPI } from '../utils/api';
 import { useAuth } from '../contexts/AuthContext';
 import { Button } from '../components/ui/button';
-import { Input } from '../components/ui/input';
-import { Badge } from '../components/ui/badge';
-import { toast } from 'sonner';
-import { Loader2, Plus, CheckCircle2, AlertTriangle, Clock, FileDown, Undo2, X } from 'lucide-react';
 import Can from '../components/Can';
+import { addDaysISO, Card, Chip, Empty, errText, Field, fmtDate, inputCls, Loading, PageHeader, PillTabs, todayISO } from '../components/kit/PageBits';
+import { FormDialog, FormSheet } from '../components/kit/FormDialog';
+import { Choice, Group } from '../components/accounts/bits';
 
-import { errText } from '../components/kit/PageBits';
-import { localDate } from '../lib/format';
-/** Iter 57 — Weekly Audit rebuilt around the walk-through: one status board (open / overdue / resolved), a 4-field quick
- *  point entry (what · severity · owner · by when), reusable templates, PDF export in place. */
-const SEV = [['low', 'Low', 'bg-slate-100 text-slate-700 border-slate-300'], ['medium', 'Medium', 'bg-amber-100 text-amber-800 border-amber-300'], ['high', 'High', 'bg-red-100 text-red-800 border-red-300']];
-const plusDays = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return localDate(d); };
+const SEVERITY = [['low', 'Low'], ['medium', 'Medium'], ['high', 'High']];
+const TONE = { low: 'slate', medium: 'amber', high: 'red' };
+const fresh = () => ({ description: '', severity: 'medium', owner_id: '', fix_deadline: addDaysISO(todayISO(), 7) });
+
+const weekLine = (w) => {
+  if (!w) return 'This week’s walk-through hasn’t been noted yet.';
+  if (!w.issues.length) return w.done ? `This week: done by ${w.auditor_name}, nothing was wrong.` : 'This week’s walk-through hasn’t been noted yet.';
+  return w.done ? `This week: all ${w.issues.length} points are fixed.` : `This week: ${w.issues.length} point${w.issues.length === 1 ? '' : 's'}, ${w.issues.length - w.open} fixed.`;
+};
 
 export default function WeeklyAuditPage() {
-  const { user, isAdmin, isManager } = useAuth();
-  const [audits, setAudits] = useState([]);
-  const [week, setWeek] = useState(null);
+  const { can } = useAuth();
+  const [audits, setAudits] = useState(null);
   const [templates, setTemplates] = useState([]);
-  const [users, setUsers] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [view, setView] = useState('open');
-  const [p, setP] = useState({ description: '', severity: 'medium', owner_name: '', fix_deadline: plusDays(7) });
-  const [newTpl, setNewTpl] = useState('');
+  const [people, setPeople] = useState([]);
+  const [tab, setTab] = useState('open');
+  const [form, setForm] = useState(null);
+  const [usual, setUsual] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const mayAdd = can('module_audits', 'create'), mayFix = can('module_audits', 'edit');
 
   const load = useCallback(async () => {
-    try {
-      const [a, w, t] = await Promise.all([auditsAPI.list(), auditsAPI.thisWeek(), auditsAPI.templates()]);
-      setAudits(a.data); setWeek(w.data); setTemplates(t.data.templates);
-      if (isAdmin || isManager) usersAPI.directory().then(r => setUsers(r.data || [])).catch(() => {});
-    } catch (e) { toast.error(errText(e, 'Could not load audits')); }
-    finally { setLoading(false); }
-  }, [isAdmin, isManager]);
+    try { const [a, t] = await Promise.all([auditsAPI.list(), auditsAPI.templates()]); setAudits(a.data); setTemplates(t.data.templates); }
+    catch (e) { toast.error(errText(e, 'Could not load the audits')); setAudits([]); }
+  }, []);
   useEffect(() => { load(); }, [load]);
+  useEffect(() => { if (mayAdd) usersAPI.directory().then((r) => setPeople(r.data || [])).catch(() => {}); }, [mayAdd]);
 
-  const today = localDate();
-  const points = useMemo(() => audits.flatMap(a => (a.issues || []).map((is, idx) => {
-    const st = is.status === 'resolved' ? 'resolved' : (is.fix_deadline && is.fix_deadline < today ? 'overdue' : 'open');
-    return { ...is, idx, audit_id: a.id, audit_title: a.title, st };
-  })), [audits, today]);
-  const counts = { open: points.filter(x => x.st === 'open').length, overdue: points.filter(x => x.st === 'overdue').length, resolved: points.filter(x => x.st === 'resolved').length };
-  const shown = points.filter(x => view === 'all' ? true : x.st === view).sort((a, b) => (a.fix_deadline || '9').localeCompare(b.fix_deadline || '9'));
+  const today = todayISO();
+  const points = useMemo(() => (audits || []).flatMap((a) => (a.issues || []).map((p, idx) => ({ ...p, idx, audit: a.id, week: a.title.replace('Weekly Audit ', 'Week '),
+    state: p.status === 'resolved' ? 'fixed' : p.fix_deadline && p.fix_deadline < today ? 'late' : 'open' }))), [audits, today]);
+  const count = (k) => points.filter((p) => p.state === k).length;
+  const shown = points.filter((p) => tab === 'all' || p.state === tab).sort((a, b) => (tab === 'fixed' ? String(b.resolved_at || '').localeCompare(String(a.resolved_at || '')) : String(a.fix_deadline || '9').localeCompare(String(b.fix_deadline || '9'))));
+  const week = (audits || []).find((a) => a.this_week);
 
-  const addPoint = async () => {
-    if (!p.description.trim() || !week) return;
-    setSaving(true);
-    try { await auditsAPI.addIssue(week.id, { ...p, owner_name: p.owner_name || user?.name || '' }); setP(q => ({ ...q, description: '' })); toast.success('Point added'); await load(); }
-    catch (e) { toast.error(errText(e, 'Could not add')); }
-    finally { setSaving(false); }
+  const act = async (fn, done) => {
+    setBusy(true);
+    try { await fn(); if (done) toast.success(done); await load(); return true; } catch (e) { toast.error(errText(e, 'Could not save')); return false; } finally { setBusy(false); }
   };
-  const setStatus = async (pt, status) => { try { await auditsAPI.setPointStatus(pt.audit_id, pt.idx, status); await load(); } catch (e) { toast.error(errText(e, 'Failed')); } };
-  const saveTemplates = async (next) => { try { const r = await auditsAPI.saveTemplates(next); setTemplates(r.data.templates); } catch (e) { toast.error(errText(e, 'Failed')); } };
-
-  const exportPdf = async () => {
-    const { default: jsPDF } = await import('jspdf'); const { default: autoTable } = await import('jspdf-autotable');
-    const doc = new jsPDF();
-    doc.setFontSize(14); doc.text(`Weekly Audit — ${week?.title || ''}`, 14, 16);
-    doc.setFontSize(9); doc.text(`Generated ${today} · Open ${counts.open} · Overdue ${counts.overdue} · Resolved ${counts.resolved}`, 14, 22);
-    autoTable(doc, { startY: 27, head: [['#', 'Point', 'Severity', 'Owner', 'By when', 'Status', 'Week']], body: points.map((x, i) => [i + 1, x.description, x.severity, x.owner_name || '', x.fix_deadline || '', x.st, x.audit_title]), styles: { fontSize: 8 } });
-    doc.save(`weekly-audit-${today}.pdf`);
+  const add = async () => {
+    if (!form.description.trim()) { toast.error('Write what is wrong'); return; }
+    if (await act(() => auditsAPI.addPoint(form), 'Point added')) { setForm(null); setTab(form.fix_deadline < today ? 'late' : 'open'); }
+  };
+  const pdf = async () => {
+    const [{ default: jsPDF }, { default: autoTable }] = await Promise.all([import('jspdf'), import('jspdf-autotable')]);
+    const doc = new jsPDF({ compress: true });
+    doc.setFontSize(14); doc.text('Weekly audits', 14, 16);
+    doc.setFontSize(9); doc.text(`${fmtDate(today)}. Open ${count('open')}, late ${count('late')}, fixed ${count('fixed')}.`, 14, 22);
+    autoTable(doc, { startY: 27, head: [['Point', 'How bad', 'Who fixes it', 'By', 'State', 'Week']], styles: { fontSize: 8 }, headStyles: { fillColor: [5, 150, 105] },
+      body: points.map((p) => [p.description, p.severity, p.owner_name || '', p.fix_deadline ? fmtDate(p.fix_deadline) : '', p.state, p.week.replace('Week ', '')]) });
+    doc.save(`Weekly-audits-${today}.pdf`);
   };
 
-  if (loading) return <div className="flex items-center justify-center min-h-[60vh]"><Loader2 className="h-8 w-8 animate-spin text-emerald-600" /></div>;
-
+  if (!audits) return <Loading />;
   return (
-    <div className="p-3 sm:p-6 max-w-4xl mx-auto space-y-4" data-testid="weekly-audit-page">
-      <div className="flex items-center justify-between flex-wrap gap-2">
-        <div><h1 className="text-2xl font-bold font-['Outfit']">Weekly Audit</h1><p className="text-sm text-slate-500">{week?.title} · auditor {week?.auditor_name}</p></div>
-        <Can module="module_audits" action="export"><Button variant="outline" size="sm" onClick={exportPdf} className="gap-1" data-testid="audit-export-pdf"><FileDown className="h-4 w-4" />Export PDF</Button></Can>
-      </div>
+    <div className="mx-auto max-w-4xl space-y-4 p-4 sm:p-6" data-testid="weekly-audit-page">
+      <PageHeader icon={ClipboardList} title="Weekly audits" sub={weekLine(week)}>
+        {mayAdd && <Button className="h-11 flex-1 gap-1.5 bg-emerald-600 text-white hover:bg-emerald-700 sm:flex-none" onClick={() => setForm(fresh())} data-testid="audit-add"><Plus className="h-4 w-4" />Add a point</Button>}
+        {mayAdd && !week?.issues?.length && !week?.done && <Button variant="outline" className="h-11 flex-1 gap-1.5 sm:flex-none" disabled={busy} onClick={() => act(auditsAPI.nothingWrong, 'This week’s audit is done')} data-testid="audit-nothing-wrong"><CheckCircle2 className="h-4 w-4" />Nothing wrong</Button>}
+        {points.length > 0 && <Can module="module_audits" action="export"><Button variant="outline" className="h-11 w-11 p-0" onClick={pdf} aria-label="Download as PDF" data-testid="audit-export-pdf"><Download className="h-4 w-4" /></Button></Can>}
+      </PageHeader>
 
-      <div className="rounded-xl border-2 border-emerald-200 bg-emerald-50/40 p-3 space-y-2" data-testid="audit-quick-entry">
-        <div className="flex flex-wrap gap-1.5" data-testid="audit-templates">
-          {templates.map(t => <button key={t} type="button" onClick={() => setP(q => ({ ...q, description: t }))} className={`px-2.5 py-1.5 rounded-full border text-xs ${p.description === t ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white border-slate-300 text-slate-700'}`} data-testid={`audit-template-${t.split(':')[0].replace(/\s+/g, '-')}`}>{t}</button>)}
-          {(isAdmin || isManager) && (
-            <span className="inline-flex items-center gap-1"><Input value={newTpl} onChange={e => setNewTpl(e.target.value)} placeholder="+ template" className="h-7 w-36 text-xs" data-testid="audit-template-new" />
-              <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" disabled={!newTpl.trim()} onClick={() => { saveTemplates([...templates, newTpl.trim()]); setNewTpl(''); }} data-testid="audit-template-add">Add</Button></span>
+      <PillTabs testid="audit-tab" value={tab} onChange={setTab} tabs={[['open', `Open ${count('open')}`], ['late', 'Late', count('late')], ['fixed', `Fixed ${count('fixed')}`], ['all', 'All']]} />
+
+      {shown.length === 0 ? (
+        <Empty icon={ListChecks} title={{ open: 'Nothing is open', late: 'Nothing is late', fixed: 'Nothing has been fixed yet', all: 'No points yet' }[tab]} text={points.length ? '' : 'Walk through the site or store once a week and note what is wrong: a missing harness, a wrong stock count, a loose cable.'} />
+      ) : (
+        <Card className="!p-0">
+          <ul className="divide-y divide-slate-100" data-testid="audit-list">
+            {shown.map((p) => (
+              <li key={`${p.audit}-${p.idx}`} className="flex items-start gap-3 px-4 py-3" data-testid={`audit-point-${p.audit}-${p.idx}`}>
+                <div className="min-w-0 flex-1">
+                  <p className={`text-sm font-medium ${p.state === 'fixed' ? 'text-slate-500' : 'text-slate-900'}`}>{p.description}</p>
+                  <p className="mt-0.5 text-xs text-slate-500">{p.state === 'fixed' ? `Fixed ${p.resolved_at ? fmtDate(p.resolved_at) : ''}${p.resolved_by ? ` by ${p.resolved_by}` : ''}` : `${p.owner_name || 'Nobody'}, by ${fmtDate(p.fix_deadline)}`}</p>
+                  <div className="mt-1.5 flex flex-wrap gap-1.5"><Chip tone={TONE[p.severity] || 'slate'}>{(SEVERITY.find(([k]) => k === p.severity) || [0, p.severity])[1]}</Chip>{p.state === 'late' && <Chip tone="red">Late</Chip>}<Chip>{p.week}</Chip></div>
+                </div>
+                {mayFix && (p.state === 'fixed'
+                  ? <Button variant="ghost" className="h-11 shrink-0 gap-1.5 px-3 text-slate-600" disabled={busy} onClick={() => act(() => auditsAPI.setPointStatus(p.audit, p.idx, 'open'), 'Open again')} data-testid={`audit-reopen-${p.audit}-${p.idx}`}><Undo2 className="h-4 w-4" />Undo</Button>
+                  : <Button variant="outline" className="h-11 shrink-0 gap-1.5 border-emerald-200 px-3 text-emerald-800 hover:bg-emerald-50" disabled={busy} onClick={() => act(() => auditsAPI.setPointStatus(p.audit, p.idx, 'resolved'), 'Marked as fixed')} data-testid={`audit-resolve-${p.audit}-${p.idx}`}><CheckCircle2 className="h-4 w-4" />Fixed</Button>)}
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
+
+      {form && (
+        <FormSheet open onClose={() => setForm(null)} title="What is wrong?" save="Add the point" busy={busy} onSave={add} testid="audit-form">
+          {templates.length > 0 && (
+            <div className="flex flex-wrap gap-1.5" data-testid="audit-templates">
+              {templates.map((t) => <button key={t} type="button" onClick={() => setForm({ ...form, description: t })} className={`rounded-full border px-3 py-2 text-xs ${form.description === t ? 'border-emerald-600 bg-emerald-50 text-emerald-900' : 'border-slate-200 text-slate-700'}`}>{t}</button>)}
+              {mayFix && <button type="button" onClick={() => setUsual(templates.join('\n'))} className="rounded-full px-3 py-2 text-xs font-medium text-emerald-700 underline" data-testid="audit-usual-edit">Change this list</button>}
+            </div>
           )}
-        </div>
-        <Input value={p.description} onChange={e => setP(q => ({ ...q, description: e.target.value }))} onKeyDown={e => e.key === 'Enter' && addPoint()} placeholder="What's wrong? (pick a template above or type)" className="h-12 text-base bg-white" data-testid="audit-point-desc" />
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="flex gap-1">{SEV.map(([v, l, cls]) => <button key={v} type="button" onClick={() => setP(q => ({ ...q, severity: v }))} className={`px-3 py-2 rounded-full border text-xs font-medium ${p.severity === v ? cls + ' ring-2 ring-offset-1 ring-slate-400' : 'bg-white border-slate-200 text-slate-500'}`} data-testid={`audit-sev-${v}`}>{l}</button>)}</div>
-          {users.length > 0 ? (
-            <select value={p.owner_name} onChange={e => setP(q => ({ ...q, owner_name: e.target.value }))} className="h-10 rounded-md border border-slate-300 bg-white px-2 text-sm" data-testid="audit-owner"><option value="">Owner: me</option>{users.map(u => <option key={u.id} value={u.name}>{u.name}</option>)}</select>
-          ) : <Input value={p.owner_name} onChange={e => setP(q => ({ ...q, owner_name: e.target.value }))} placeholder="Owner (blank = me)" className="h-10 w-40 bg-white" data-testid="audit-owner" />}
-          <Input type="date" value={p.fix_deadline} onChange={e => setP(q => ({ ...q, fix_deadline: e.target.value }))} className="h-10 w-40 bg-white" data-testid="audit-deadline" />
-          <Button onClick={addPoint} disabled={!p.description.trim() || saving} className="h-10 ml-auto bg-emerald-600 hover:bg-emerald-700 text-white gap-1" data-testid="audit-add-point">{saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}Add point</Button>
-        </div>
-      </div>
-
-      <div className="grid grid-cols-4 gap-2" data-testid="audit-board-tabs">
-        {[['open', 'Open', Clock, 'text-sky-700'], ['overdue', 'Overdue', AlertTriangle, 'text-red-700'], ['resolved', 'Resolved', CheckCircle2, 'text-emerald-700'], ['all', 'All', null, 'text-slate-700']].map(([k, l, I, c]) => (
-          <button key={k} type="button" onClick={() => setView(k)} className={`rounded-xl border p-2.5 text-left ${view === k ? 'border-slate-900 bg-white shadow-sm' : 'border-slate-200 bg-slate-50'}`} data-testid={`audit-board-${k}`}>
-            <p className={`text-[11px] flex items-center gap-1 ${c}`}>{I && <I className="h-3.5 w-3.5" />}{l}</p>
-            <p className="text-2xl font-bold text-slate-900" data-testid={`audit-count-${k}`}>{k === 'all' ? points.length : counts[k]}</p>
-          </button>
-        ))}
-      </div>
-
-      <ul className="divide-y divide-slate-100 rounded-xl border border-slate-200 bg-white" data-testid="audit-board-list">
-        {shown.length === 0 ? <li className="py-10 text-center text-sm text-slate-400" data-testid="audit-board-empty">{view === 'open' ? 'Nothing open — nice.' : `No ${view} points.`}</li> : shown.map(x => (
-          <li key={`${x.audit_id}-${x.idx}`} className="px-3 py-2.5 flex items-center gap-3" data-testid={`audit-point-${x.audit_id}-${x.idx}`}>
-            <Badge className={`${SEV.find(s => s[0] === x.severity)?.[2] || ''} hover:bg-inherit text-[10px] shrink-0`}>{x.severity}</Badge>
-            <div className="flex-1 min-w-0"><p className={`text-sm font-medium truncate ${x.st === 'resolved' ? 'line-through text-slate-400' : 'text-slate-900'}`}>{x.description}</p>
-              <p className="text-[11px] text-slate-500">{x.owner_name || '—'} · by {x.fix_deadline || '—'}{x.st === 'overdue' ? <span className="text-red-600 font-medium"> · overdue</span> : ''}{x.st === 'resolved' && x.resolved_by ? ` · resolved by ${x.resolved_by}` : ''} · {x.audit_title}</p></div>
-            {x.st === 'resolved' ? <Button size="sm" variant="ghost" className="h-8 text-xs" onClick={() => setStatus(x, 'open')} data-testid={`audit-reopen-${x.audit_id}-${x.idx}`}><Undo2 className="h-3.5 w-3.5 mr-1" />Reopen</Button>
-              : <Button size="sm" className="h-8 text-xs bg-emerald-600 hover:bg-emerald-700 text-white" onClick={() => setStatus(x, 'resolved')} data-testid={`audit-resolve-${x.audit_id}-${x.idx}`}><CheckCircle2 className="h-3.5 w-3.5 mr-1" />Resolve</Button>}
-          </li>
-        ))}
-      </ul>
-      {(isAdmin || isManager) && templates.length > 0 && <p className="text-[11px] text-slate-400">Templates: click a chip to remove — {templates.map(t => <button key={t} type="button" className="underline mr-2" onClick={() => saveTemplates(templates.filter(x => x !== t))} data-testid={`audit-template-remove-${t.split(':')[0].replace(/\s+/g, '-')}`}>{t.split(':')[0]}<X className="inline h-3 w-3" /></button>)}</p>}
+          <Field label="What is wrong"><textarea rows={3} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} className={`${inputCls} h-auto py-2`} placeholder="Which place, and what you saw" data-testid="audit-description" /></Field>
+          <Group label="How bad is it?"><Choice options={SEVERITY} value={form.severity} onChange={(v) => setForm({ ...form, severity: v })} testid="audit-severity" /></Group>
+          <Field label="Who fixes it" hint="They get a note, and a reminder on the day."><select value={form.owner_id} onChange={(e) => setForm({ ...form, owner_id: e.target.value })} className={inputCls} data-testid="audit-owner"><option value="">Me</option>{people.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</select></Field>
+          <Field label="Fixed by"><input type="date" value={form.fix_deadline} onChange={(e) => setForm({ ...form, fix_deadline: e.target.value })} className={inputCls} data-testid="audit-deadline" /></Field>
+        </FormSheet>
+      )}
+      {usual != null && (
+        <FormDialog open onClose={() => setUsual(null)} title="The usual points" text="One on each line. They show as buttons when you add a point." busy={busy} testid="audit-usual"
+          onSave={async () => { if (await act(() => auditsAPI.saveTemplates(usual.split('\n')), 'List saved')) setUsual(null); }}>
+          <textarea rows={10} value={usual} onChange={(e) => setUsual(e.target.value)} className={`${inputCls} h-auto py-2`} aria-label="The usual points" data-testid="audit-usual-text" />
+        </FormDialog>
+      )}
     </div>
   );
 }

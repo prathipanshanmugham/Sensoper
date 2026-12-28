@@ -1,126 +1,124 @@
-import { useState, useEffect, useCallback } from 'react';
-import { returnsAPI } from '../utils/api';
-import { useAuth } from '../contexts/AuthContext';
+/* Brand returns: goods sent back to the maker or vendor, and what they did about it. */
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Loader2, Plus, Trash2, Undo2 } from 'lucide-react';
 import { toast } from 'sonner';
-import { Button } from '../components/ui/button';
-import { Input } from '../components/ui/input';
-import { Label } from '../components/ui/label';
-import { Card, CardContent } from '../components/ui/card';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui/select';
-import { Badge } from '../components/ui/badge';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../components/ui/dialog';
-import { Textarea } from '../components/ui/textarea';
-import { Loader2, Plus, X, Save, CheckCircle2, Undo2, Trash2, Clock } from 'lucide-react';
+import { inventoryAPI, projectsAPI, returnsAPI } from '../utils/api';
+import { useAuth } from '../contexts/AuthContext';
 import Can from '../components/Can';
+import { Button } from '../components/ui/button';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../components/ui/dialog';
+import { Card, Chip, Empty, Field, Loading, PageHeader, PillTabs, errText, fmtDate, inputCls } from '../components/kit/PageBits';
+import { askReason } from '../components/kit/confirm';
+import { useLiveRefresh } from '../lib/liveSync';
+import { AmountInput, Choice, Group, MODES, money, num } from '../components/accounts/bits';
+import ItemPicker, { qty } from '../components/stock/ItemPicker';
+import VendorPicker, { useVendorChoices } from '../components/procurement/VendorPicker';
 
-import { errText } from '../components/kit/PageBits';
-export default function BrandReturnsPage() {
-  const { isAdmin } = useAuth();
-  const [returns, setReturns] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [showForm, setShowForm] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [form, setForm] = useState({ project_id: '', supplier_name: '', item_name: '', quantity: '', reason: 'damage', notes: '' });
-  const [del, setDel] = useState(null);
-  const [delReason, setDelReason] = useState('');
-  const [deleting, setDeleting] = useState(false);
+const REASONS = [['damage', 'Damaged'], ['defect', 'Doesn’t work'], ['warranty', 'Warranty claim'], ['wrong_item', 'Wrong item'], ['excess', 'Too many']];
+const reasonLabel = (r) => (REASONS.find(([k]) => k === r) || [r, r])[1];
+const DONE = [['replaced', 'Replaced'], ['repaired', 'Repaired'], ['refunded', 'Money back'], ['credit_note', 'Credit note'], ['refused', 'They refused']];
 
-  const fetch = useCallback(async () => {
-    try { const res = await returnsAPI.list(); setReturns(res.data); }
-    catch (err) { console.error(err); } finally { setLoading(false); }
-  }, []);
-  useEffect(() => { fetch(); }, [fetch]);
-
-  const confirmDelete = async () => {
-    if (delReason.trim().length < 3) { toast.error('Please give a reason (at least 3 characters)'); return; }
-    setDeleting(true);
+function NewReturn({ open, items, projects, onClose, onDone }) {
+  const [vendors, , setVendors] = useVendorChoices(open);
+  const [f, setF] = useState({});
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { if (open) setF({ item: null, name: '', quantity: '', reason: 'damage', vendor_id: '', supplier_name: '', project_id: '', from: 'stock', notes: '' }); }, [open]);
+  const set = (k) => (v) => setF((x) => ({ ...x, [k]: v?.target ? v.target.value : v }));
+  const chosen = f.item?.name || f.name;
+  const save = async () => {
+    if (!chosen) { toast.error('Choose what is going back'); return; }
+    if (!(num(f.quantity) > 0)) { toast.error('Enter how many'); return; }
+    if (f.item && f.from === 'stock' && num(f.quantity) > f.item.quantity) { toast.error(`Only ${qty(f.item.quantity)} in stock. If they came from a site, choose “From a site”.`); return; }
+    setBusy(true);
     try {
-      const r = await returnsAPI.remove(del.id, delReason.trim());
-      toast[r.data.status === 'deleted' ? 'success' : 'info'](r.data.message);
-      setDel(null); setDelReason(''); await fetch();
-    } catch (e) { toast.error(errText(e, 'Delete failed')); }
-    finally { setDeleting(false); }
+      await returnsAPI.create({ item_name: chosen, inventory_item_id: f.item?.id || null, quantity: num(f.quantity), reason: f.reason, supplier_name: f.supplier_name || '', project_id: f.from === 'site' ? f.project_id : '', from_stock: !!f.item && f.from === 'stock', notes: f.notes });
+      toast.success(f.item && f.from === 'stock' ? 'Saved, and taken out of stock' : 'Saved'); onDone(); onClose();
+    } catch (e) { toast.error(errText(e, 'Could not save the return')); } finally { setBusy(false); }
   };
-
-  const handleCreate = async () => {
-    if (!form.item_name.trim()) { toast.error('Enter the item being returned'); return; }
-    if (!(parseFloat(form.quantity) > 0)) { toast.error('Enter a quantity of more than 0'); return; }
-    setSaving(true);
-    try { await returnsAPI.create({...form, item_name: form.item_name.trim(), quantity: parseFloat(form.quantity)}); setShowForm(false); setForm({ project_id: '', supplier_name: '', item_name: '', quantity: '', reason: 'damage', notes: '' }); await fetch(); toast.success('Return recorded'); }
-    catch (err) { toast.error(errText(err, 'Could not record the return')); } finally { setSaving(false); }
-  };
-
-  const totalPending = returns.filter(r => r.status === 'pending').length;
-  const totalCompleted = returns.filter(r => r.status === 'completed').length;
-
-  if (loading) return <div className="flex items-center justify-center min-h-[60vh]"><Loader2 className="h-8 w-8 animate-spin text-emerald-600" /></div>;
-
   return (
-    <div className="py-6 px-4">
-      <div className="max-w-5xl mx-auto">
-        <div className="flex items-center justify-between mb-6">
-          <div><h1 className="text-2xl font-bold font-['Outfit'] text-slate-900" data-testid="returns-title">Brand Returns</h1><p className="text-sm text-slate-500">Track returned materials (damaged/unused/defective)</p></div>
-          <Can module="module_returns" action="create"><Button onClick={() => setShowForm(true)} className="gap-2 bg-emerald-600 hover:bg-emerald-700 text-white" data-testid="new-return-btn"><Plus className="h-4 w-4" />New Return</Button></Can>
+    <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="flex max-h-[92dvh] max-w-lg flex-col gap-0 p-0" data-testid="return-form" onOpenAutoFocus={(e) => e.preventDefault()}>
+        <DialogHeader className="border-b border-slate-100 px-5 pb-3 pt-5 text-left"><DialogTitle className="font-['Outfit']">Send something back</DialogTitle><DialogDescription className="sr-only">What goes back, why, and to whom</DialogDescription></DialogHeader>
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
+          {chosen ? <p className="flex items-center justify-between gap-3 rounded-lg bg-slate-50 px-3 py-2.5 text-sm"><span className="min-w-0"><b className="font-medium">{chosen}</b><span className="block text-xs text-slate-500">{f.item ? `${qty(f.item.quantity)} in stock` : 'Not in the stock list'}</span></span><button type="button" className="shrink-0 text-emerald-700" onClick={() => setF((x) => ({ ...x, item: null, name: '' }))}>Change</button></p>
+            : <ItemPicker items={items} onPick={set('item')} onType={set('name')} price={null} placeholder="What goes back? Name or code" testid="ret-item" />}
+          <Field label="How many? *"><input type="number" min="0" step="any" inputMode="decimal" value={f.quantity || ''} onChange={set('quantity')} className={inputCls} data-testid="ret-qty" /></Field>
+          <Group label="Why?"><Choice options={REASONS} value={f.reason} onChange={set('reason')} testid="ret-reason" label="Why is it going back" /></Group>
+          {f.item && <Group label="Where is it now?"><Choice options={[['stock', 'In our stock'], ['site', 'From a site']]} value={f.from} onChange={set('from')} testid="ret-from" label="Where is it now" /></Group>}
+          {(!f.item || f.from === 'site') && <Field label="Which project?"><select value={f.project_id || ''} onChange={(e) => setF((x) => ({ ...x, project_id: e.target.value, from: 'site' }))} className={inputCls} data-testid="ret-project"><option value="">None</option>{(projects || []).filter((p) => ['approved', 'completed'].includes(p.status)).map((p) => <option key={p.id} value={p.id}>{p.customer?.name || 'No name'}, {p.reference_number}</option>)}</select></Field>}
+          <div className="space-y-1"><p className="text-xs font-medium text-slate-700">Sent back to</p><VendorPicker value={f.vendor_id} vendors={vendors} testid="ret-vendor" onAdded={(v) => setVendors((l) => [...(l || []), v])} onChange={(id, v) => setF((x) => ({ ...x, vendor_id: id, supplier_name: v.name }))} /></div>
+          <Field label="Note"><input value={f.notes || ''} onChange={set('notes')} placeholder="Serial number, claim number" className={inputCls} data-testid="ret-notes" /></Field>
         </div>
+        <DialogFooter className="flex-row justify-end gap-2 border-t border-slate-100 px-5 py-3"><Button variant="outline" className="h-11" onClick={onClose}>Cancel</Button><Button className="h-11 bg-emerald-600 text-white hover:bg-emerald-700" disabled={busy} onClick={save} data-testid="save-return-btn">{busy && <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />}Save</Button></DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
 
-        <div className="grid grid-cols-2 gap-4 mb-6">
-          <Card className="border-amber-200 bg-amber-50"><CardContent className="p-4 text-center"><p className="text-2xl font-bold text-amber-700">{totalPending}</p><p className="text-xs text-amber-500">Pending</p></CardContent></Card>
-          <Card className="border-emerald-200 bg-emerald-50"><CardContent className="p-4 text-center"><p className="text-2xl font-bold text-emerald-700">{totalCompleted}</p><p className="text-xs text-emerald-500">Completed</p></CardContent></Card>
-        </div>
+function Answer({ ret, onClose, onDone }) {
+  const [f, setF] = useState({ outcome: '', amount: '', mode: 'bank', notes: '' });
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { setF({ outcome: '', amount: '', mode: 'bank', notes: '' }); }, [ret]);
+  if (!ret) return null;
+  const cash = ['refunded', 'credit_note'].includes(f.outcome);
+  const back = ret.stock_taken && ['replaced', 'repaired', 'refused'].includes(f.outcome);
+  const save = async () => {
+    if (!f.outcome) { toast.error('Say what they did'); return; }
+    if (f.outcome === 'refunded' && !(num(f.amount) > 0)) { toast.error('Enter how much came back'); return; }
+    setBusy(true);
+    try { toast.success((await returnsAPI.complete(ret.id, { outcome: f.outcome, amount: cash && f.amount !== '' ? num(f.amount) : null, mode: f.mode, notes: f.notes })).data.message); onDone(); onClose(); } catch (e) { toast.error(errText(e)); } finally { setBusy(false); }
+  };
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="max-w-md" data-testid="return-answer">
+        <DialogHeader className="text-left"><DialogTitle className="font-['Outfit']">What did {ret.supplier_name || 'they'} do?</DialogTitle><DialogDescription className="text-xs">{qty(ret.quantity)} {ret.item_name}</DialogDescription></DialogHeader>
+        <Choice options={DONE} value={f.outcome} onChange={(outcome) => setF((x) => ({ ...x, outcome }))} testid="ret-outcome" label="What did they do" />
+        {cash && <Field label={f.outcome === 'refunded' ? 'How much came back? *' : 'Credit note amount'}><AmountInput value={f.amount} onChange={(amount) => setF((x) => ({ ...x, amount }))} testid="ret-amount" /></Field>}
+        {f.outcome === 'refunded' && <Group label="Received by"><Choice options={MODES} value={f.mode} onChange={(mode) => setF((x) => ({ ...x, mode }))} testid="ret-mode" label="Received by" /></Group>}
+        {back && <p className="text-sm text-slate-600">{qty(ret.quantity)} go back into stock.</p>}
+        {f.outcome === 'refunded' && <p className="text-sm text-slate-600">It is added to money in, under Accounts.</p>}
+        <Field label="Note"><input value={f.notes} onChange={(e) => setF((x) => ({ ...x, notes: e.target.value }))} className={inputCls} /></Field>
+        <DialogFooter className="flex-row justify-end gap-2"><Button variant="outline" className="h-11" onClick={onClose}>Go back</Button><Button className="h-11" disabled={busy} onClick={save} data-testid="ret-answer-save">{busy && <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />}Save</Button></DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
 
-        {showForm && (
-          <Card className="border-emerald-200 mb-4" data-testid="return-form">
-            <CardContent className="p-4 space-y-3">
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                <div className="space-y-1"><Label className="text-xs">Item Name *</Label><Input value={form.item_name} onChange={(e) => setForm(p => ({...p, item_name: e.target.value}))} className="h-9" data-testid="ret-item" /></div>
-                <div className="space-y-1"><Label className="text-xs">Quantity *</Label><Input type="number" value={form.quantity} onChange={(e) => setForm(p => ({...p, quantity: e.target.value}))} className="h-9" data-testid="ret-qty" /></div>
-                <div className="space-y-1"><Label className="text-xs">Reason</Label>
-                  <Select value={form.reason} onValueChange={(v) => setForm(p => ({...p, reason: v}))}><SelectTrigger className="h-9" data-testid="ret-reason"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="damage">Damage</SelectItem><SelectItem value="excess">Excess</SelectItem><SelectItem value="defect">Defect</SelectItem></SelectContent></Select>
-                </div>
-                <div className="space-y-1"><Label className="text-xs">Supplier</Label><Input value={form.supplier_name} onChange={(e) => setForm(p => ({...p, supplier_name: e.target.value}))} className="h-9" data-testid="ret-supplier" /></div>
-                <div className="space-y-1"><Label className="text-xs">Notes</Label><Input value={form.notes} onChange={(e) => setForm(p => ({...p, notes: e.target.value}))} className="h-9" data-testid="ret-notes" /></div>
-              </div>
-              <div className="flex gap-2 justify-end">
-                <Button variant="outline" size="sm" onClick={() => setShowForm(false)}><X className="h-4 w-4 mr-1" />Cancel</Button>
-                <Button size="sm" onClick={handleCreate} disabled={saving} className="bg-emerald-600 text-white" data-testid="save-return-btn">{saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4 mr-1" />}Save</Button>
-              </div>
-            </CardContent>
-          </Card>
-        )}
-
-        <div className="space-y-3" data-testid="returns-list">
-          {returns.map(r => (
-            <Card key={r.id} className="border-slate-200" data-testid={`return-${r.id}`}>
-              <CardContent className="p-4 flex items-center justify-between">
-                <div>
-                  <div className="flex items-center gap-2"><Undo2 className="h-4 w-4 text-slate-400" /><h3 className="font-semibold">{r.item_name}</h3><Badge className={`text-[10px] ${r.status === 'pending' ? 'bg-amber-100 text-amber-700' : 'bg-emerald-100 text-emerald-700'}`}>{r.status}</Badge><Badge variant="outline" className="text-[10px]">{r.reason}</Badge></div>
-                  <p className="text-xs text-slate-500 mt-1">Qty: {r.quantity}{r.supplier_name ? ` | Supplier: ${r.supplier_name}` : ''} | {new Date(r.created_at).toLocaleDateString('en-IN')}</p>
-                </div>
-                <div className="flex items-center gap-2">
-                  {r.delete_pending && <Badge className="bg-amber-100 text-amber-700 text-[10px] gap-1" data-testid={`return-delete-pending-${r.id}`}><Clock className="h-3 w-3" />Deletion awaiting approval</Badge>}
-                  {r.status === 'pending' && <Button size="sm" variant="outline" className="h-7 text-xs gap-1" onClick={async () => { await returnsAPI.complete(r.id); fetch(); }} data-testid={`complete-return-${r.id}`}><CheckCircle2 className="h-3.5 w-3.5" />Complete</Button>}
-                  {!r.delete_pending && <Button size="sm" variant="ghost" className="h-7 text-xs gap-1 text-red-600 hover:text-red-700 hover:bg-red-50" onClick={() => { setDel(r); setDelReason(''); }} title={isAdmin ? 'Delete (snapshot kept in audit log)' : 'Request deletion — needs manager/admin approval'} data-testid={`delete-return-${r.id}`}><Trash2 className="h-3.5 w-3.5" />{isAdmin ? 'Delete' : 'Request delete'}</Button>}
-                </div>
-              </CardContent>
-            </Card>
-          ))}
-          {returns.length === 0 && <p className="text-sm text-slate-400 text-center py-8">No returns found</p>}
-        </div>
-
-        <Dialog open={!!del} onOpenChange={(v) => !v && setDel(null)}>
-          <DialogContent className="max-w-md" data-testid="return-delete-dialog">
-            <DialogHeader>
-              <DialogTitle>{isAdmin ? 'Delete return' : 'Request deletion'}: {del?.item_name} × {del?.quantity}</DialogTitle>
-              <DialogDescription>{isAdmin ? 'The record is removed immediately; a full snapshot is kept in the audit log.' : 'A manager or admin must approve before the record is removed. A full snapshot is kept in the audit log.'}</DialogDescription>
-            </DialogHeader>
-            <Textarea rows={3} value={delReason} onChange={(e) => setDelReason(e.target.value)} placeholder="Reason (required)" data-testid="return-delete-reason" />
-            <DialogFooter>
-              <Button variant="ghost" onClick={() => setDel(null)} disabled={deleting}>Cancel</Button>
-              <Button className="bg-red-600 hover:bg-red-700 text-white" onClick={confirmDelete} disabled={deleting || delReason.trim().length < 3} data-testid="return-delete-confirm">{deleting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4 mr-1" />}{isAdmin ? 'Delete' : 'Send request'}</Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
-      </div>
+export default function BrandReturnsPage() {
+  const { isAdmin, can } = useAuth();
+  const [rows, setRows] = useState(null);
+  const [items, setItems] = useState([]);
+  const [projects, setProjects] = useState([]);
+  const [tab, setTab] = useState('pending');
+  const [adding, setAdding] = useState(false);
+  const [answer, setAnswer] = useState(null);
+  const load = useCallback(() => returnsAPI.list().then((r) => setRows(r.data || [])).catch((e) => { toast.error(errText(e, 'Could not load the returns')); setRows((x) => x || []); }), []);
+  const loadItems = useCallback(() => inventoryAPI.getItems().then((r) => setItems(r.data || [])).catch(() => {}), []);
+  useEffect(() => { load(); loadItems(); projectsAPI.getAll().then((r) => setProjects(r.data || [])).catch(() => {}); }, [load, loadItems]);
+  useLiveRefresh(['returns', 'inventory', 'action-requests'], () => { load(); loadItems(); });
+  const list = useMemo(() => (rows || []).filter((r) => (r.status === 'pending') === (tab === 'pending')), [rows, tab]);
+  if (!rows) return <Loading />;
+  const waiting = rows.filter((r) => r.status === 'pending').length;
+  const remove = async (r) => {
+    const reason = await askReason({ title: isAdmin ? 'Delete this return?' : 'Ask to delete this return?', message: r.stock_taken && r.status === 'pending' ? `${qty(r.quantity)} ${r.item_name} go back into stock.` : 'A copy stays in the activity log.', confirmLabel: isAdmin ? 'Delete' : 'Ask' });
+    if (!reason) return;
+    try { toast.success((await returnsAPI.remove(r.id, reason)).data.message); load(); loadItems(); } catch (e) { toast.error(errText(e, 'Could not delete it')); }
+  };
+  return (
+    <div className="mx-auto max-w-5xl space-y-4 px-4 py-5" data-testid="returns-page">
+      <PageHeader icon={Undo2} title="Brand returns"><Can module="module_returns" action="create"><Button onClick={() => setAdding(true)} className="h-11 flex-1 bg-emerald-600 px-5 text-white hover:bg-emerald-700 sm:flex-none" data-testid="new-return-btn"><Plus className="mr-1.5 h-4 w-4" />Send something back</Button></Can></PageHeader>
+      <PillTabs tabs={[['pending', waiting ? `Waiting for them (${waiting})` : 'Waiting for them'], ['done', 'Settled']]} value={tab} onChange={setTab} label="Returns" testid="returns-tab" />
+      {list.length === 0 ? <Empty icon={Undo2} title={tab === 'pending' ? 'Nothing is waiting' : 'None settled yet'} text={tab === 'pending' ? 'Damaged, faulty or extra goods sent back to a vendor are listed here until they replace them or pay.' : undefined} /> : (
+        <Card className="!p-0" testid="returns-list"><ul className="divide-y divide-slate-100">{list.map((r) => (
+          <li key={r.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3" data-testid={`return-${r.id}`}>
+            <div className="min-w-[12rem] flex-1"><p className="text-sm font-medium text-slate-900">{qty(r.quantity)} {r.item_name}</p><p className="text-xs text-slate-500">{[reasonLabel(r.reason), r.supplier_name && `to ${r.supplier_name}`, fmtDate(r.created_at, { day: 'numeric', month: 'short', year: '2-digit' }), r.notes].filter(Boolean).join(', ')}</p></div>
+            {r.delete_pending ? <Chip tone="amber" testid={`return-delete-pending-${r.id}`}>Deletion asked</Chip> : r.status !== 'pending' && <Chip tone={r.outcome === 'refused' ? 'red' : 'green'}>{r.outcome_label || 'Settled'}{r.outcome_amount ? `, ${money(r.outcome_amount)}` : ''}</Chip>}
+            {r.status === 'pending' && can('module_returns', 'edit') && <Button variant="outline" className="h-10" onClick={() => setAnswer(r)} data-testid={`complete-return-${r.id}`}>They answered</Button>}
+            {!r.delete_pending && <Button variant="ghost" size="icon" className="h-10 w-10 text-slate-400 hover:text-rose-700" aria-label={`Delete the return of ${r.item_name}`} onClick={() => remove(r)} data-testid={`delete-return-${r.id}`}><Trash2 className="h-4 w-4" /></Button>}
+          </li>))}</ul></Card>
+      )}
+      <NewReturn open={adding} items={items} projects={projects} onClose={() => setAdding(false)} onDone={() => { load(); loadItems(); }} />
+      <Answer ret={answer} onClose={() => setAnswer(null)} onDone={() => { load(); loadItems(); }} />
     </div>
   );
 }

@@ -7,13 +7,14 @@ import { Input } from './ui/input';
 import { Loader2, Check, X, Pencil } from 'lucide-react';
 
 const FIELDS = [
-  { key: 'rounding_step', label: 'Round final totals to', line: 'Only the grand total of quotes, kits and invoices is rounded — never a line price.', type: 'select', opts: [[1, '₹1'], [10, '₹10'], [100, '₹100']] },
+  { key: 'rounding_step', label: 'Round final totals to', line: 'Only the grand total of quotes, kits and invoices is rounded. Never a line price.', type: 'select', opts: [[1, '₹1'], [10, '₹10'], [100, '₹100']] },
   { key: 'rounding_mode', label: 'Rounding direction', line: 'Nearest, always up, or always down.', type: 'select', opts: [['nearest', 'Nearest'], ['up', 'Always up'], ['down', 'Always down']] },
+  { key: 'credit_days', label: 'Days customers get to pay', line: 'A bill with no agreed date is late after this many days. Used for every due in Accounts and the CEO report.', type: 'number', step: 1 },
   { key: 'credit_interest_monthly_pct', label: 'Overdue credit interest (% per month)', line: 'What a slow-paying customer costs you on the Profit Leakage report; never billed to the customer.', type: 'number', step: 0.1 },
   { key: 'string_low_temp_default_c', label: 'Coldest design temperature (°C)', line: 'Coldest morning used to check a panel string stays under the inverter voltage limit.', type: 'number', step: 1 },
 ];
 
-/** Iter 60 — Company Defaults: four company-wide numbers, each edited in place with save / cancel. */
+/** Iter 60 — Company Defaults: five company-wide numbers, each edited in place with save / cancel. */
 export function CompanyDefaultsCard() {
   const [config, setConfig] = useState(null);
   const [edit, setEdit] = useState(null); // key being edited

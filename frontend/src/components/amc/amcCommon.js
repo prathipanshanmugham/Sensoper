@@ -1,12 +1,10 @@
-/* Shared bits for the AMC page: money format, the company AMC documents go out under (AMC settings → company),
- * and the system types used on contracts and quotes. */
+/* Shared by the maintenance pages: the company they go out under, the kinds of system, and how a contract is described. */
 import { useCallback, useEffect, useState } from 'react';
 import { amcAPI } from '../../utils/api';
 
-const LOGO = `${process.env.PUBLIC_URL}/logo.png`;
 export const inr = (v) => `₹${Math.round(Number(v) || 0).toLocaleString('en-IN')}`;
 
-/** The company profile on every AMC quote, report and the AMC page header (chosen in AMC settings). */
+/** The company profile on maintenance quotations and reports (chosen in the settings). */
 export function useAmcBrand() {
   const [brand, setBrand] = useState(null);
   const load = useCallback(() => amcAPI.brand().then((r) => setBrand(r.data)).catch(() => setBrand({ company_name: 'Sensoper Controls & Renewables' })), []);
@@ -14,27 +12,20 @@ export function useAmcBrand() {
   return { brand, reload: load };
 }
 
-function LogoBox({ src, alt, fallback }) {
-  const [bad, setBad] = useState(false);
-  if (!src || bad) return fallback;
-  return <img src={src} alt={alt} onError={() => setBad(true)} className="h-10 w-auto max-w-[130px] object-contain sm:max-w-[160px]" />;
-}
-
-/** Logo and name of the company AMC documents go out under. */
-export function BrandStrip({ brand }) {
-  const name = brand?.company_name || 'Sensoper';
-  return (
-    <div className="flex items-center gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3" data-testid="amc-brand-strip">
-      <LogoBox src={brand?.logo_base64 || brand?.logo_url || LOGO} alt={name} fallback={<span className="font-['Outfit'] text-sm font-bold text-emerald-700">{name}</span>} />
-      <p className="ml-auto text-right text-[11px] leading-tight text-slate-500">AMC documents go out as<br /><b className="text-slate-700">{name}</b></p>
-    </div>
-  );
-}
-
-/** System types on AMC contracts and quotes ("Others" asks what it is). */
-export const SYSTEM_TYPE_OPTIONS = [['on-grid', 'On-grid'], ['off-grid', 'Off-grid'], ['hybrid', 'Hybrid'], ['solar-pump', 'Solar pump'], ['others', 'Others']];
+/** Kinds of system on contracts and quotations ("Something else" asks what it is). */
+export const SYSTEM_TYPE_OPTIONS = [['on-grid', 'On-grid'], ['off-grid', 'Off-grid'], ['hybrid', 'Hybrid'], ['solar-pump', 'Solar pump'], ['others', 'Something else']];
 export const systemLabel = (row) => {
   if (!row) return '';
   if (row.system_type === 'others') return row.system_type_other || 'Other system';
   return (SYSTEM_TYPE_OPTIONS.find(([v]) => v === row.system_type) || [null, row.system_type || ''])[1];
+};
+export const plantOf = (c) => [c.system_capacity_kw ? `${c.system_capacity_kw} kW` : null, c.pump_hp ? `${c.pump_hp} HP` : null, systemLabel(c)].filter(Boolean).join(' ');
+
+export const COVER = [['comprehensive', 'Service and parts'], ['non-comprehensive', 'Service, parts charged'], ['labour-only', 'Labour only']];
+export const BILLING = [['annual', 'Once a year'], ['half-yearly', 'Every six months'], ['quarterly', 'Every three months'], ['monthly', 'Every month']];
+const TONE = { active: 'green', upcoming: 'blue', expired: 'red', renewed: 'slate', cancelled: 'slate' };
+/** The chip of a contract: what it is today, and how soon it ends. */
+export const stateOf = (c) => {
+  if (c.status === 'active' && !c.renewed && c.days_left != null && c.days_left <= 60) return [c.days_left === 0 ? 'Ends today' : `Ends in ${c.days_left} ${c.days_left === 1 ? 'day' : 'days'}`, 'amber'];
+  return [c.status === 'active' ? 'Running' : c.status_label || c.status, TONE[c.status] || 'slate'];
 };

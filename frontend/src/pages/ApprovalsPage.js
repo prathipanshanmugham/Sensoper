@@ -1,146 +1,68 @@
+/* Approvals: everything that waits for a yes or no, and what was decided. */
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowLeft, ClipboardCheck, Check, X, Loader2, Trash2, FileText, ShoppingCart, Undo2, ShieldAlert, History } from 'lucide-react';
+import { Check, ClipboardCheck, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
-import { useAuth } from '../contexts/AuthContext';
 import { inboxAPI } from '../utils/api';
+import { useAuth } from '../contexts/AuthContext';
 import { Button } from '../components/ui/button';
-import { Card, CardContent } from '../components/ui/card';
-import { Badge } from '../components/ui/badge';
-import { Textarea } from '../components/ui/textarea';
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '../components/ui/dialog';
+import { Card, Chip, Empty, Loading, PageHeader, PillTabs, box, errText } from '../components/kit/PageBits';
+import { askReason, confirmAction } from '../components/kit/confirm';
 import { useLiveRefresh } from '../lib/liveSync';
 
-import { errText } from '../components/kit/PageBits';
-const SOURCE_META = {
-  approval: { label: 'Deletion / change request', icon: ShieldAlert, color: 'bg-red-100 text-red-800' },
-  project_submission: { label: 'Project review', icon: FileText, color: 'bg-blue-100 text-blue-800' },
-  deletion_request: { label: 'Project deletion', icon: Trash2, color: 'bg-rose-100 text-rose-800' },
-  inbound_action: { label: 'Inbound reversal', icon: Undo2, color: 'bg-amber-100 text-amber-800' },
-  purchase_order: { label: 'Purchase order', icon: ShoppingCart, color: 'bg-emerald-100 text-emerald-800' },
-  action_request: { label: 'Record action', icon: Trash2, color: 'bg-slate-200 text-slate-800' },
-};
-const fmt = (iso) => (iso ? new Date(iso).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—');
+const KINDS = { project_submission: 'Quotations', purchase_order: 'Purchase orders', deletion_request: 'Project deletions', inbound_action: 'Receipts to take back', action_request: 'Cancel or delete', leave: 'Leave', approval: 'Other requests' };
+const when = (iso) => (iso ? new Date(iso).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : '');
+const undoes = (it) => ['deletion_request', 'inbound_action', 'action_request'].includes(it.source) || it.kind === 'deletion';
 
-/** Iter 53 — ONE inbox for every approval flow (generic engine, project reviews, project deletions, inbound reversals, POs). */
 export default function ApprovalsPage() {
-  const { isAdmin } = useAuth();
-  const [data, setData] = useState({ items: [], counts: {}, total: 0 });
-  const [history, setHistory] = useState([]);
-  const [tab, setTab] = useState('pending');
-  const [source, setSource] = useState('all');
-  const [loading, setLoading] = useState(true);
+  const { user } = useAuth();
+  const [data, setData] = useState(null);
+  const [past, setPast] = useState(null);
+  const [tab, setTab] = useState('now');
+  const [kind, setKind] = useState('');
   const [busy, setBusy] = useState('');
-  const [reject, setReject] = useState(null);
-  const [reason, setReason] = useState('');
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      if (tab === 'pending') { const r = await inboxAPI.list(source); setData(r.data); }
-      else { const r = await inboxAPI.history(); setHistory(r.data); }
-    } catch (e) { toast.error(errText(e, 'Failed to load approvals')); }
-    finally { setLoading(false); }
-  }, [tab, source]);
+  const load = useCallback(() => (tab === 'now' ? inboxAPI.list().then((r) => setData(r.data)) : inboxAPI.history().then((r) => setPast(r.data))).catch((e) => { toast.error(errText(e, 'Could not load the approvals')); setData((x) => x || { items: [] }); setPast((x) => x || []); }), [tab]);
   useEffect(() => { load(); }, [load]);
-  useLiveRefresh(['projects', 'approvals', 'purchases', 'inventory', 'deliveries', 'direct-sales', 'action-requests', 'investors'], load);
-
-  const approve = async (it) => {
+  useLiveRefresh(['approvals', 'projects', 'purchases', 'inventory', 'deliveries', 'sales', 'returns', 'action-requests'], load);
+  const yes = async (it) => {
+    const missing = it.source === 'project_submission' && user?.role === 'admin' ? it.data?.pricing_issues || [] : [];          // an admin may approve it as it is; the history keeps that
+    if (missing.length && !(await confirmAction({ title: 'Approve it although something is missing?', message: `${missing.join(' ')} This is noted in the history.`, confirmLabel: 'Approve anyway' }))) return;
+    if (undoes(it) && !(await confirmAction({ title: `${it.title}?`, message: it.description, confirmLabel: 'Yes, do it', tone: 'danger' }))) return;
     setBusy(it.id);
-    try { const r = await inboxAPI.approve(it.source, it.id); toast.success(r.data.result || 'Approved'); load(); }
-    catch (e) { toast.error(errText(e, 'Approve failed')); }
-    finally { setBusy(''); }
+    try { await inboxAPI.approve(it.source, it.id, missing.length ? { anyway: true } : {}); toast.success('Approved'); await load(); } catch (e) { toast.error(errText(e, 'Could not approve it')); } finally { setBusy(''); }
   };
-  const doReject = async () => {
-    setBusy(reject.id);
-    try { await inboxAPI.reject(reject.source, reject.id, reason || 'Rejected'); toast.success('Rejected'); setReject(null); setReason(''); load(); }
-    catch (e) { toast.error(errText(e, 'Reject failed')); }
-    finally { setBusy(''); }
+  const no = async (it) => {
+    const reason = await askReason({ title: `Say no to “${it.title}”?`, message: `${it.requested_by_name || 'They'} will see the reason.`, confirmLabel: 'Say no' });
+    if (!reason) return;
+    setBusy(it.id);
+    try { await inboxAPI.reject(it.source, it.id, reason); toast.success('Sent back'); await load(); } catch (e) { toast.error(errText(e, 'Could not send it back')); } finally { setBusy(''); }
   };
-  const canAct = (it) => it.approver_roles.includes(isAdmin ? 'admin' : 'manager');
-
+  const rows = (data?.items || []).filter((i) => !kind || i.source === kind), mine = rows.filter((i) => i.can_act), others = rows.filter((i) => !i.can_act);
+  const kinds = [...new Set((data?.items || []).map((i) => i.source))];
+  const Row = ({ it }) => (
+    <li className="flex flex-wrap items-start gap-x-4 gap-y-3 px-4 py-4" data-testid={`approval-item-${it.source}-${it.id}`}>
+      <div className="min-w-[14rem] flex-1"><p className="text-sm font-medium text-slate-900">{it.link ? <Link to={it.link} className="hover:underline">{it.title}</Link> : it.title}</p>
+        {it.description && <p className="mt-0.5 text-sm text-slate-600">{it.description}</p>}
+        <p className="mt-1 text-xs text-slate-500">Asked by {it.mine ? 'you' : it.requested_by_name || 'someone'}{it.requested_at ? `, ${when(it.requested_at)}` : ''}</p>
+        {it.data?.pricing_issues?.length > 0 && <p className="mt-1 text-xs text-amber-800" data-testid={`approval-pricing-issues-${it.id}`}>{it.data.pricing_issues[0]}{it.data.pricing_issues.length > 1 ? `, and ${it.data.pricing_issues.length - 1} more` : ''}. Open it before you approve.</p>}
+        {!it.can_act && <p className="mt-1 text-xs text-slate-500">{it.why_not}.</p>}</div>
+      {it.can_act && <div className="flex gap-2"><Button variant="outline" className="h-10" disabled={busy === it.id} onClick={() => no(it)} data-testid={`reject-${it.source}-${it.id}`}>Say no</Button><Button className="h-10 bg-emerald-600 text-white hover:bg-emerald-700" disabled={busy === it.id} onClick={() => yes(it)} data-testid={`approve-${it.source}-${it.id}`}>{busy === it.id ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : <Check className="mr-1.5 h-4 w-4" />}Approve</Button></div>}
+    </li>
+  );
   return (
-    <div className="p-4 max-w-6xl mx-auto space-y-4" data-testid="approvals-page">
-      <div className="flex items-center gap-3">
-        <Link to="/dashboard"><Button variant="ghost" size="icon"><ArrowLeft className="h-5 w-5" /></Button></Link>
-        <div>
-          <h1 className="text-2xl font-bold font-['Outfit'] flex items-center gap-2"><ClipboardCheck className="h-5 w-5 text-emerald-600" />Approvals Inbox</h1>
-          <p className="text-sm text-slate-500">Every request waiting on a decision — project reviews, deletions, inbound reversals and purchase orders — in one queue.</p>
-        </div>
-      </div>
-
-      <div className="flex flex-wrap gap-2 items-center">
-        <div className="flex gap-1 rounded-lg bg-slate-100 p-1">
-          <button type="button" onClick={() => setTab('pending')} className={`px-4 py-1.5 rounded-md text-sm font-medium ${tab === 'pending' ? 'bg-white shadow' : 'text-slate-500'}`} data-testid="approvals-tab-pending">Pending {data.total > 0 && <span className="ml-1 text-xs bg-red-500 text-white rounded-full px-1.5">{data.total}</span>}</button>
-          <button type="button" onClick={() => setTab('history')} className={`px-4 py-1.5 rounded-md text-sm font-medium ${tab === 'history' ? 'bg-white shadow' : 'text-slate-500'}`} data-testid="approvals-tab-history"><History className="inline h-3.5 w-3.5 mr-1" />History</button>
-        </div>
-        {tab === 'pending' && (
-          <div className="flex flex-wrap gap-1" data-testid="approvals-source-filter">
-            <FilterChip active={source === 'all'} onClick={() => setSource('all')} label="All" testid="approvals-source-all" />
-            {Object.entries(SOURCE_META).map(([k, m]) => <FilterChip key={k} active={source === k} onClick={() => setSource(k)} label={`${m.label}${data.counts[k] ? ` (${data.counts[k]})` : ''}`} testid={`approvals-source-${k}`} />)}
-          </div>
-        )}
-      </div>
-
-      {loading ? <div className="flex justify-center py-10"><Loader2 className="h-5 w-5 animate-spin text-emerald-600" /></div> : tab === 'pending' ? (
-        data.items.length === 0 ? <Card><CardContent className="py-12 text-center text-sm text-slate-400" data-testid="approvals-empty">Nothing waiting for approval.</CardContent></Card> : (
-          <div className="space-y-2">
-            {data.items.map(it => {
-              const m = SOURCE_META[it.source] || SOURCE_META.action_request; const Icon = m.icon;
-              return (
-                <Card key={`${it.source}-${it.id}`} data-testid={`approval-item-${it.source}-${it.id}`}>
-                  <CardContent className="p-4 flex flex-wrap items-start gap-3">
-                    <div className={`h-9 w-9 rounded-lg flex items-center justify-center ${m.color}`}><Icon className="h-4 w-4" /></div>
-                    <div className="flex-1 min-w-[220px]">
-                      <div className="flex flex-wrap items-center gap-2"><p className="font-semibold text-slate-900">{it.title}</p><Badge variant="outline" className="text-[10px]">{m.label}</Badge></div>
-                      <p className="text-sm text-slate-600 mt-0.5">{it.description}</p>
-                      <p className="text-xs text-slate-400 mt-1">Requested by {it.requested_by_name || '—'} · {fmt(it.requested_at)}</p>
-                      {it.data?.pricing_issues?.length > 0 && <p className="text-xs text-amber-700 mt-1" data-testid={`approval-pricing-issues-${it.id}`}>⚠ {it.data.pricing_issues.length} pricing line(s) missing GST% / margin%</p>}
-                    </div>
-                    <div className="flex gap-2">
-                      {canAct(it) ? (<>
-                        <Button size="sm" onClick={() => approve(it)} disabled={busy === it.id} className="bg-emerald-600 hover:bg-emerald-700 text-white" data-testid={`approve-${it.source}-${it.id}`}>{busy === it.id ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4 mr-1" />}Approve</Button>
-                        <Button size="sm" variant="outline" onClick={() => { setReject(it); setReason(''); }} disabled={busy === it.id} className="text-rose-700 border-rose-200" data-testid={`reject-${it.source}-${it.id}`}><X className="h-4 w-4 mr-1" />Reject</Button>
-                      </>) : <Badge variant="outline" className="text-xs text-slate-500">Admin approval required</Badge>}
-                    </div>
-                  </CardContent>
-                </Card>
-              );
-            })}
-          </div>
-        )
-      ) : (
-        <Card><CardContent className="p-0">
-          <table className="w-full text-sm">
-            <thead className="bg-slate-50 border-y border-slate-200 text-[11px] text-slate-500"><tr><th className="text-left px-3 py-2">Request</th><th className="text-left px-3 py-2">Type</th><th className="text-left px-3 py-2">Outcome</th><th className="text-left px-3 py-2">By</th><th className="text-left px-3 py-2">When</th><th className="text-left px-3 py-2">Reason</th></tr></thead>
-            <tbody className="divide-y divide-slate-100">
-              {history.map(h => (
-                <tr key={`${h.source}-${h.id}`} data-testid={`history-${h.source}-${h.id}`}>
-                  <td className="px-3 py-2 font-medium text-slate-800">{h.title}</td>
-                  <td className="px-3 py-2 text-xs text-slate-500">{SOURCE_META[h.source]?.label}</td>
-                  <td className="px-3 py-2"><Badge className={`${h.status === 'approved' ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'} hover:bg-inherit capitalize`}>{h.status}</Badge></td>
-                  <td className="px-3 py-2 text-slate-600">{h.resolved_by_name || '—'}</td>
-                  <td className="px-3 py-2 text-xs text-slate-500">{fmt(h.resolved_at)}</td>
-                  <td className="px-3 py-2 text-xs text-slate-500">{h.reason || '—'}</td>
-                </tr>
-              ))}
-              {history.length === 0 && <tr><td colSpan={6} className="px-3 py-8 text-center text-xs text-slate-400">No decisions yet</td></tr>}
-            </tbody>
-          </table>
-        </CardContent></Card>
+    <div className="mx-auto max-w-5xl space-y-4 px-4 py-5" data-testid="approvals-page">
+      <PageHeader icon={ClipboardCheck} title="Approvals" />
+      <div className="flex flex-wrap items-center gap-3"><PillTabs tabs={[['now', data?.to_decide ? `To decide (${data.to_decide})` : 'To decide'], ['past', 'Decided']]} value={tab} onChange={setTab} label="Approvals" testid="approvals-tab" />
+        {tab === 'now' && kinds.length > 1 && <select value={kind} onChange={(e) => setKind(e.target.value)} aria-label="Which requests" className={box('w-auto pr-8')} data-testid="approvals-kind"><option value="">Every kind</option>{kinds.map((k) => <option key={k} value={k}>{KINDS[k] || k}</option>)}</select>}</div>
+      {tab === 'now' ? (!data ? <Loading /> : <>
+        {mine.length ? <Card className="!p-0"><ul className="divide-y divide-slate-100">{mine.map((it) => <Row key={it.source + it.id} it={it} />)}</ul></Card> : <Empty icon={ClipboardCheck} title="Nothing waits for you" text={others.length ? undefined : 'Quotations, purchase orders and requests to delete or cancel something come here.'} />}
+        {others.length > 0 && <Card title="Waiting for someone else" className="!pb-0"><ul className="-mx-5 divide-y divide-slate-100">{others.map((it) => <Row key={it.source + it.id} it={it} />)}</ul></Card>}
+      </>) : !past ? <Loading /> : past.length === 0 ? <Empty icon={ClipboardCheck} title="Nothing decided yet" /> : (
+        <Card className="!p-0" testid="approvals-history"><ul className="divide-y divide-slate-100">{past.map((h) => (
+          <li key={h.source + h.id} className="flex items-start gap-3 px-4 py-3 text-sm" data-testid={`history-${h.source}-${h.id}`}>
+            <div className="min-w-0 flex-1"><p className="text-slate-900">{h.title}</p><p className="text-xs text-slate-500">{h.status === 'approved' ? 'Approved' : 'Refused'} by {h.resolved_by_name || 'someone'}{h.resolved_at ? `, ${when(h.resolved_at)}` : ''}{h.requested_by_name && !h.same_person ? `. Asked by ${h.requested_by_name}` : ''}{h.reason ? `. ${h.reason}` : ''}</p>{h.same_person && <p className="text-xs text-amber-800">{h.resolved_by_name === user?.name ? 'You asked for this and approved it yourself' : 'Asked for and approved by the same person'}</p>}</div>
+            <Chip tone={h.status === 'approved' ? 'green' : 'slate'}>{h.status === 'approved' ? 'Approved' : 'Refused'}</Chip></li>))}</ul></Card>
       )}
-
-      <Dialog open={!!reject} onOpenChange={(v) => !v && setReject(null)}>
-        <DialogContent className="max-w-md" data-testid="reject-dialog">
-          <DialogHeader><DialogTitle>Reject: {reject?.title}</DialogTitle></DialogHeader>
-          <Textarea rows={3} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Reason (shared with the requester)" data-testid="reject-reason-input" />
-          <DialogFooter><Button variant="ghost" onClick={() => setReject(null)}>Cancel</Button><Button className="bg-rose-600 hover:bg-rose-700 text-white" onClick={doReject} disabled={busy === reject?.id} data-testid="reject-confirm-btn">Reject</Button></DialogFooter>
-        </DialogContent>
-      </Dialog>
     </div>
   );
-}
-
-function FilterChip({ active, onClick, label, testid }) {
-  return <button type="button" onClick={onClick} className={`px-2.5 py-1 rounded-full text-xs border ${active ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-600 border-slate-200 hover:border-slate-400'}`} data-testid={testid}>{label}</button>;
 }

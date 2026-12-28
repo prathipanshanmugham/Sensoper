@@ -8,6 +8,7 @@
  * not just hue.
  */
 import jsPDF from 'jspdf';
+import autoTable from 'jspdf-autotable';
 import { loadUnicodeFont } from './pdfFont';
 
 export const INK = [15, 23, 42];        // slate-900
@@ -30,10 +31,10 @@ export const fmtDate = (d = new Date()) => new Date(d).toLocaleDateString('en-IN
 
 /** Create the document + brand context. Loads the Unicode font (₹) and the logo once. */
 export async function createBrandDoc(cp, apiUrl) {
-  const doc = new jsPDF();
+  const doc = new jsPDF({ compress: true });
   const FONT = await loadUnicodeFont(doc);
   let logo = null;
-  try { const r = await fetch(`${apiUrl}/api/company/logo-base64`); logo = (await r.json()).logo_base64 || null; } catch (e) { console.warn('pdfBrand: company logo unavailable, using text header', e); }
+  try { const r = await fetch(`${apiUrl}/api/company/logo-base64${cp?.id ? `?company_id=${cp.id}` : ''}`); logo = (await r.json()).logo_base64 || null; } catch (e) { console.warn('pdfBrand: company logo unavailable, using text header', e); }
   const W = doc.internal.pageSize.getWidth(), H = doc.internal.pageSize.getHeight(), m = 15;
   const ctx = { cp: cp || {}, FONT, logo, W, H, m, contentW: W - 2 * m,
     p: hexToRgb(cp?.primary_color, [74, 222, 64]), s: hexToRgb(cp?.secondary_color, [45, 155, 240]) };
@@ -67,7 +68,10 @@ export function drawFooters(doc, ctx, footerLeft, termsLabel, refNo) {
 /** Ensure `needed` mm remain; otherwise start a new branded page. Returns the y to draw at. */
 export function ensureSpace(doc, ctx, y, needed, subtitle) {
   if (y + needed <= ctx.H - 18) return y;
-  doc.addPage(); drawHeader(doc, ctx, subtitle); return 44;
+  const f = doc.getFont(), size = doc.getFontSize(), color = doc.getTextColor();
+  doc.addPage(); drawHeader(doc, ctx, subtitle);
+  doc.setFont(f.fontName, f.fontStyle); doc.setFontSize(size); doc.setTextColor(color);          // a list that runs over the page goes on as it was
+  return 44;
 }
 
 export function sectionTitle(doc, ctx, y, title, kicker) {
@@ -76,6 +80,21 @@ export function sectionTitle(doc, ctx, y, title, kicker) {
   doc.setFont(FONT, 'bold'); doc.setFontSize(13); doc.setTextColor(...INK); doc.text(title, m, y);
   doc.setFillColor(...p); doc.rect(m, y + 2, 14, 1.2, 'F');
   return y + 9;
+}
+
+/** autoTable's didParseCell: a heading stands over its numbers instead of over the other end of the column */
+export const headsLikeColumns = (styles) => (cell) => { const h = styles[cell.column.index]?.halign; if (cell.section === 'head' && h) cell.cell.styles.halign = h; };
+export const qtyText = (q) => (Number(q) % 1 === 0 ? String(Number(q)) : Number(q).toFixed(2).replace(/0+$/, ''));
+
+/** Where to pay: the company's account, when one is on its profile. Returns the new y. */
+export function drawBank(doc, ctx, y, subtitle) {
+  const { cp, FONT, W, m } = ctx, b = cp.bank_details || {};
+  const rows = [['Account name', b.account_name], ['Account no.', b.account_number], ['IFSC', b.ifsc_code], ['Bank', [b.bank_name, b.branch].filter(Boolean).join(', ')], ['UPI', b.upi_id]].filter(([, v]) => v);
+  if (!b.account_number && !b.upi_id) return y;
+  y = ensureSpace(doc, ctx, y, 12 + rows.length * 5, subtitle);
+  doc.setFont(FONT, 'bold'); doc.setFontSize(9); doc.setTextColor(...INK); doc.text('Payment details', m, y); y += 2;
+  autoTable(doc, { startY: y, margin: { left: m, right: W / 2 + 6 }, theme: 'plain', columnStyles: { 0: { textColor: MUTED, cellWidth: 26 } }, body: rows, styles: { font: FONT, fontSize: 8, cellPadding: 0.7, textColor: INK } });
+  return doc.lastAutoTable.finalY + 6;
 }
 
 export function paragraph(doc, ctx, y, text, { size = 9, color = INK, width } = {}) {
@@ -155,8 +174,9 @@ export function drawWhyUs(doc, ctx, y, { stats, certifications = [], warrantyHea
   const { cp, FONT, m, contentW, p } = ctx;
   const facts = [];
   if (stats?.years_in_business > 0) facts.push({ value: `${stats.years_in_business}+ yrs`, label: 'in solar business' });
-  if (stats?.installations_completed > 0) facts.push({ value: `${stats.installations_completed}`, label: 'installations completed' });
-  if (stats?.kwp_installed > 0) facts.push({ value: stats.kwp_installed >= 1000 ? `${(stats.kwp_installed / 1000).toFixed(1)} MW` : `${stats.kwp_installed} kW`, label: 'capacity installed to date' });
+  // only once there are enough of them in here to speak for the company: “3 installations” said the opposite
+  if (stats?.installations_completed >= 25) facts.push({ value: `${stats.installations_completed}`, label: 'installations completed' });
+  if (stats?.installations_completed >= 25 && stats?.kwp_installed > 0) facts.push({ value: stats.kwp_installed >= 1000 ? `${(stats.kwp_installed / 1000).toFixed(1)} MW` : `${stats.kwp_installed} kW`, label: 'capacity installed to date' });
   if (!facts.length && !certifications.length && !warrantyHeadline) return y;
   y = ensureSpace(doc, ctx, y, 60);
   y = sectionTitle(doc, ctx, y, `Why ${cp.company_name || 'us'}`, 'Backed by our record');
@@ -220,7 +240,7 @@ export function drawComparisonChart(doc, ctx, y, yearly, { netCost, lifetimeSavi
   doc.setLineDashPattern([], 0); doc.setLineWidth(1.4); doc.setDrawColor(21, 128, 61); doc.line(m, y0 + 17, m + 8, y0 + 17); doc.text(`With solar: ${inrCompact(last.with_solar)} including the system${netCost ? ` (${inr(netCost)})` : ''}`, m + 11, y0 + 18.5);
   y = y0 + 26;
   const saved = lifetimeSavings || (last.without_solar - last.with_solar);
-  if (saved > 0) { doc.setFillColor(...PAPER); doc.roundedRect(m, y, contentW, 11, 2, 2, 'F'); doc.setFont(FONT, 'bold'); doc.setFontSize(9.5); doc.setTextColor(...INK); doc.text(`Shaded area = ${inrCompact(saved)} kept in your pocket over ${yearly.length} years (0.7%/yr panel ageing included, no tariff increases assumed).`, m + 4, y + 7.2); y += 16; }
+  if (saved > 0) { doc.setFillColor(...PAPER); doc.roundedRect(m, y, contentW, 11, 2, 2, 'F'); doc.setFont(FONT, 'bold'); doc.setFontSize(8.6); doc.setTextColor(...INK); doc.text(`The shaded part is what stays with you: ${inrCompact(saved)} in ${yearly.length} years. Panel ageing is counted, a dearer tariff is not.`, m + 4, y + 7); y += 16; }
   return y + 2;
 }
 

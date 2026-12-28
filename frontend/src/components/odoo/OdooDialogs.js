@@ -4,7 +4,7 @@ import { toast } from 'sonner';
 import { Loader2, Search, Plus, X, ArrowRight } from 'lucide-react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '../ui/dialog';
 import { Button } from '../ui/button';
-import { Chip, Field, inputCls, errText, Loading } from '../kit/PageBits';
+import { Chip, Field, inputCls, errText, Loading, box } from '../kit/PageBits';
 import { odooAPI } from '../../utils/api';
 
 const STAGES = [['new', 'New'], ['contacted', 'Called'], ['site_visit', 'Site visit booked'], ['quoted', 'Quote sent'], ['won', 'Won'], ['lost', 'Not going ahead']];
@@ -42,7 +42,7 @@ export function FieldPicker({ model, value, onChange, exclude = [], max = 40 }) 
       <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 p-2">
         <label className="relative min-w-[160px] flex-1">
           <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-          <input value={q} onChange={(e) => setQ(e.target.value)} className={`${inputCls} h-9 pl-8`} placeholder="Find a field" aria-label="Find a field" />
+          <input value={q} onChange={(e) => setQ(e.target.value)} className={box('h-9 pl-8')} placeholder="Find a field" aria-label="Find a field" />
         </label>
         <label className="flex items-center gap-1.5 text-xs text-slate-600"><input type="checkbox" className="accent-emerald-600" checked={onlyCustom} onChange={(e) => setOnlyCustom(e.target.checked)} />Only custom fields</label>
         <span className="text-xs text-slate-500">{value.length} picked</span>
@@ -213,7 +213,7 @@ export function TableDialog({ table, onClose, onSaved }) {
     if (!fields.length) { toast.error('Pick at least one field'); return; }
     setBusy(true);
     const body = { label: label || model, model, fields, filters: filters.filter((f) => f.field), enabled: true };
-    try { const r = editing ? await odooAPI.editTable(table.key, body) : await odooAPI.addTable(body); toast.success(editing ? 'Saved' : `${body.label} added — press Sync now to bring it in`); onSaved(r.data); onClose(); }
+    try { const r = editing ? await odooAPI.editTable(table.key, body) : await odooAPI.addTable(body); toast.success(editing ? 'Saved' : `${body.label} added. Press Sync now to bring it in`); onSaved(r.data); onClose(); }
     catch (e) { toast.error(errText(e)); } finally { setBusy(false); }
   };
   return (
@@ -221,7 +221,7 @@ export function TableDialog({ table, onClose, onSaved }) {
       <DialogContent className="max-h-[92dvh] max-w-2xl overflow-y-auto" data-testid="table-dialog">
         <DialogHeader>
           <DialogTitle>{editing ? `Edit ${table.label}` : 'Add an Odoo table'}</DialogTitle>
-          <DialogDescription>Any Odoo table — a Studio model, a custom app, anything — copied into Sensoper to look through, search and download.</DialogDescription>
+          <DialogDescription>Any Odoo table, a Studio model or a custom app, copied into Sensoper to look through, search and download.</DialogDescription>
         </DialogHeader>
         <div className="space-y-4 text-sm">
           {!editing && !model && (
@@ -288,11 +288,11 @@ export function PreviewDialog({ title, data, onClose, onRun }) {
           <DialogTitle>Preview: {title}</DialogTitle>
           <DialogDescription>The first 25 Odoo records and what a sync would do with them, plus anything deleted or archived in Odoo that would come out of Sensoper. Nothing has been changed.</DialogDescription>
         </DialogHeader>
-        <p className="text-sm text-slate-700"><b>{totals.created}</b> new · <b>{totals.updated}</b> updated · {totals.unchanged} already the same{totals.kept ? ` · ${totals.kept} of your changes kept` : ''}
-          {totals.removed ? <> · <b>{totals.removed}</b> to remove (deleted or archived in Odoo)</> : ''}{totals.retired ? ` · ${totals.retired} kept but marked (used in Sensoper)` : ''}</p>
+        <p className="text-sm text-slate-700"><b>{totals.created}</b> new, <b>{totals.updated}</b> updated, {totals.unchanged} already the same{totals.kept ? `, ${totals.kept} of your changes kept` : ''}
+          {totals.removed ? <>, <b>{totals.removed}</b> to remove (deleted or archived in Odoo)</> : ''}{totals.retired ? `, ${totals.retired} kept but marked (used in Sensoper)` : ''}</p>
         {(data?.errors || []).length > 0 && <div className="rounded-md bg-rose-50 p-3 text-xs text-rose-800">{data.errors.map((e, i) => <p key={i}>{e.record ? `${e.record}: ` : ''}{e.message}</p>)}</div>}
         <ul className="divide-y divide-slate-100 rounded-lg border border-slate-200 text-sm">
-          {(data?.changes || []).length === 0 && <li className="px-3 py-6 text-center text-slate-500">Nothing to change — Sensoper already matches Odoo.</li>}
+          {(data?.changes || []).length === 0 && <li className="px-3 py-6 text-center text-slate-500">Nothing to change. Sensoper already matches Odoo.</li>}
           {(data?.changes || []).map((c, i) => (
             <li key={i} className="px-3 py-2">
               <p className="flex items-center gap-2"><Chip tone={ACTION_TONE[c.action]}>{{ created: 'New', updated: 'Update', removed: 'Remove', kept: 'Keep, mark removed' }[c.action] || 'Same'}</Chip><span className="truncate font-medium text-slate-900">{c.title}</span></p>
@@ -329,7 +329,7 @@ export function CatalogDialog({ onClose, onAdded }) {
     setBusy(true);
     try {
       const r = await odooAPI.addTables(pick);
-      toast.success(`${r.data.added.length} Odoo table${r.data.added.length === 1 ? '' : 's'} added — syncing them now`);
+      toast.success(`${r.data.added.length} Odoo table${r.data.added.length === 1 ? '' : 's'} added. Syncing them now`);
       onAdded(r.data);
       onClose();
     } catch (e) { toast.error(errText(e, 'Couldn’t add them')); } finally { setBusy(false); }
@@ -341,20 +341,20 @@ export function CatalogDialog({ onClose, onAdded }) {
       <DialogContent className="max-h-[92dvh] max-w-xl overflow-y-auto" data-testid="catalog-dialog">
         <DialogHeader>
           <DialogTitle>Bring in more of Odoo</DialogTitle>
-          <DialogDescription>Everything else your Odoo has — tick what to copy. Each one gets its own page here to search and download, and keeps itself up to date with the hourly sync.</DialogDescription>
+          <DialogDescription>Everything else your Odoo has. Tick what to copy. Each one gets its own page here to search and download, and keeps itself up to date with the hourly sync.</DialogDescription>
         </DialogHeader>
         {!data ? <Loading /> : free.length === 0 ? <p className="py-4 text-sm text-slate-600">Everything this Odoo user can read is already coming in.</p> : (
           <>
             <div className="flex items-center gap-3 text-xs">
               <button type="button" className="font-medium text-emerald-700 hover:underline" onClick={() => setPick(free.slice(0, data.room).map((t) => t.model))}>Tick all</button>
               <button type="button" className="font-medium text-slate-600 hover:underline" onClick={() => setPick([])}>Clear</button>
-              <span className="ml-auto text-slate-500">{pick.length} ticked · room for {data.room}</span>
+              <span className="ml-auto text-slate-500">{pick.length} ticked, room for {data.room}</span>
             </div>
             <ul className="divide-y divide-slate-100 rounded-lg border border-slate-200">
               {rows.map((t) => (
                 <li key={t.model} className="px-3">
                   <Check checked={t.added || pick.includes(t.model)} onChange={(v) => !t.added && setPick((p) => (v ? [...p, t.model] : p.filter((x) => x !== t.model)))} testid={`cat-${t.model}`}
-                    hint={`${t.model} · ${t.count.toLocaleString('en-IN')} record${t.count === 1 ? '' : 's'}${t.added ? ' · already coming in' : ''}`}>
+                    hint={`${t.model}, ${t.count.toLocaleString('en-IN')} record${t.count === 1 ? '' : 's'}${t.added ? ', already coming in' : ''}`}>
                     <span className={t.added ? 'text-slate-400' : ''}>{t.label}</span>{t.custom && <Chip tone="violet">Custom</Chip>}
                   </Check>
                 </li>

@@ -42,7 +42,7 @@ function Fields({ title, rows, compared, testid }) {
   const list = all ? rows : rows.slice(0, 40);
   return (
     <div className="mt-3" data-testid={testid}>
-      <p className="text-xs font-medium text-slate-700">{title} · {rows.length} value{rows.length === 1 ? '' : 's'}{compared ? ` · ${changed} changed` : ''}</p>
+      <p className="text-xs font-medium text-slate-700">{title}, {rows.length} value{rows.length === 1 ? '' : 's'}{compared ? `, ${changed} changed` : ''}</p>
       <ul className="mt-1 max-h-96 divide-y divide-slate-100 overflow-y-auto rounded-lg border border-slate-200 bg-white">
         {list.map((r) => (
           <li key={r.path} className={`px-3 py-2 text-xs ${r.changed ? 'bg-amber-50' : ''}`} data-testid="approval-field">
@@ -62,7 +62,7 @@ function Fields({ title, rows, compared, testid }) {
 }
 
 const STATUS = {
-  approved: ['You approved it. The AI runs it the next time it checks — tell it to go ahead if it’s waiting.', 'green', CheckCircle2],
+  approved: ['You approved it. The AI runs it the next time it checks. Tell it to go ahead if it’s waiting.', 'green', CheckCircle2],
   running: ['Running now.', 'green', Loader2],
   done: ['Done.', 'green', CheckCircle2],
   failed: ['It was approved but didn’t go through.', 'amber', AlertTriangle],
@@ -114,7 +114,7 @@ export default function AgentApprovalPage() {
       <div className="flex items-center gap-3">
         <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-amber-50"><Bot className="h-6 w-6 text-amber-600" /></span>
         <div className="min-w-0"><h1 className="font-['Outfit'] text-xl font-bold text-slate-900">{a.agent_name} asks for your approval</h1>
-          <p className="text-xs text-slate-500">Asked {ago(a.created_at)} · it works as {a.works_as}</p></div>
+          <p className="text-xs text-slate-500">Asked {ago(a.created_at)}, it works as {a.works_as}</p></div>
       </div>
 
       <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950" data-testid="approval-what">
@@ -145,7 +145,7 @@ export default function AgentApprovalPage() {
 
       {a.revealed && Object.keys(a.revealed).length > 0 && (
         <div className="mt-4 space-y-2" data-testid="approval-revealed">
-          <p className="text-sm font-medium text-slate-900">New password — for you, not for the AI</p>
+          <p className="text-sm font-medium text-slate-900">New password, for you, not for the AI</p>
           {Object.entries(a.revealed).map(([k, v]) => <CopyBox key={k} label={k.replace(/_/g, ' ')} text={v} />)}
           <p className="text-[11px] text-slate-500">Give it to the customer. They are asked to change it when they first sign in.</p>
         </div>

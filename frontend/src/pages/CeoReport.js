@@ -10,18 +10,18 @@ import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tool
 import { Download, Loader2, ArrowUpRight, ArrowDownRight, Minus, Table2, LineChart as LineIcon, PieChart, ChevronRight } from 'lucide-react';
 import { Button } from '../components/ui/button';
 import { errText } from '../components/kit/PageBits';
+import { statusLabel } from '../components/project/bits';
 import { reportsAPI, companyAPI } from '../utils/api';
 import { useLocationScope, LocationScopeSelect } from '../components/LocationScope';
 import { generateCeoSummaryPDF } from '../utils/ceoSummaryPDF';
 
-// reference palette (light): categorical slots 1–3, ordinal blue ramp, chrome
+// reference palette (light): four categorical slots, ordinal blue ramp, chrome
 export const VIZ = {
-  s1: '#257de0', s2: '#f47230', s3: '#00b894', ramp: ['#84b9f3', '#338ced', '#1b64be', '#0e3d7e'], ramp5: ['#84b9f3', '#519ced', '#257de0', '#1b64be', '#0e3d7e'],
+  s1: '#257de0', s2: '#f47230', s3: '#00b894', s4: '#c2388f', ramp: ['#84b9f3', '#338ced', '#1b64be', '#0e3d7e'], ramp5: ['#84b9f3', '#519ced', '#257de0', '#1b64be', '#0e3d7e'],
   grid: '#e7e7e7', axis: '#c2c2c2', ink2: '#666666', up: '#006c10', down: '#b42318',
 };
 const PERIODS = [['this_month', 'This month'], ['last_month', 'Last month'], ['this_quarter', 'This quarter'], ['this_fy', 'This year (FY)'], ['last_fy', 'Last year'], ['custom', 'Pick dates']];
-const MODE = { cash: 'Cash', upi: 'UPI', bank: 'Bank', bank_transfer: 'Bank', card: 'Card', cheque: 'Cheque', emi: 'EMI', other: 'Other' };
-const STAGE = { draft: 'Draft', submitted: 'Waiting approval', approved: 'Approved', in_progress: 'Installing', completed: 'Completed', rejected: 'Rejected' };
+const MIX = { sales: VIZ.s1, projects: VIZ.s2, online: VIZ.s3, amc: VIZ.s4 };
 
 const rupees = (v) => `₹${Math.round(v || 0).toLocaleString('en-IN')}`;
 export const compact = (v) => {
@@ -140,12 +140,14 @@ export default function CeoReport({ embedded = false }) {
   useEffect(() => { load(); }, [load]);
   useEffect(() => { try { localStorage.setItem('sensoper.ceo.period', period); } catch { /* optional */ } }, [period]);
 
+  const narrow = typeof window !== 'undefined' && window.innerWidth < 640;       // the names are in the legend; there is no room beside the lines
   const trend = data?.trend || [];
   const lastIdx = trend.length - 1;
   const h = data?.headline;
   const against = data?.period?.prev_label || 'before';
   const mixTotal = useMemo(() => (data?.mix || []).reduce((n, m) => n + m.value, 0), [data]);
-  const margin = h && h.revenue.value > 0 ? Math.round((h.gross_profit.value / h.revenue.value) * 1000) / 10 : null;
+  const gp = h?.gross_profit;
+  const todo = data ? [...(data.approvals > 0 ? [{ text: `${data.approvals} ${data.approvals === 1 ? 'request waits' : 'requests wait'} for your approval.`, link: '/dashboard/approvals' }] : []), ...(data.checks || [])] : [];
 
   const pdf = async () => {
     setPdfBusy(true);
@@ -191,7 +193,7 @@ export default function CeoReport({ embedded = false }) {
         </div>
       ) : (
         <div className={`space-y-4 transition-opacity ${loading ? 'opacity-60' : ''}`}>
-          <p className="text-sm text-slate-600"><b className="font-medium text-slate-900">{data.period.label}</b> · compared with {against}{scope.locationId ? ` · ${scope.locationLabel}` : ''}</p>
+          <p className="text-sm text-slate-600"><b className="font-medium text-slate-900">{data.period.label}</b>{scope.locationId ? `, ${scope.locationLabel}` : ''}, compared with {against}</p>
 
           {/* the one big number: revenue, with its 12 months */}
           <section className="grid gap-4 rounded-xl border border-slate-200 bg-white p-4 sm:p-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]" data-testid="ceo-hero">
@@ -224,19 +226,29 @@ export default function CeoReport({ embedded = false }) {
             </div>
           </section>
 
-          <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
-            <Stat label="Money received" value={compact(h.received.value)} to="/dashboard/credits" testid="ceo-received"><Delta cur={h.received.value} prev={h.received.prev} against="before" /></Stat>
-            <Stat label={margin != null ? `Gross profit · ${margin}% of revenue` : 'Gross profit'} value={compact(h.gross_profit.value)} testid="ceo-profit">
-              <Delta cur={h.gross_profit.value} prev={h.gross_profit.prev} against="before" />
+          <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
+            <Stat label="Money received" value={compact(h.received.value)} to="/dashboard/credits?section=in" testid="ceo-received"><Delta cur={h.received.value} prev={h.received.prev} against="before" /></Stat>
+            <Stat label={gp.margin_pct != null ? `Gross profit, ${gp.margin_pct}%` : 'Gross profit'} value={gp.known > 0 || gp.value ? compact(gp.value) : '—'} testid="ceo-profit">
+              {gp.unknown > 0 ? <span className="text-xs text-slate-500">On the {compact(gp.known)} of sales whose cost is known</span> : <Delta cur={gp.value} prev={gp.prev} against="before" />}
             </Stat>
-            <Stat label="Spent" value={compact(h.spent.value)} to="/dashboard/credits?section=expenses" testid="ceo-spent"><Delta cur={h.spent.value} prev={h.spent.prev} goodUp={false} against="before" /></Stat>
-            <Stat label="Cash in hand" value={compact(h.cash_in_hand.value)} to="/dashboard/credits?section=accounts" testid="ceo-cash">
-              <span className="text-xs text-slate-500">{h.cash_in_hand.counted_on ? `Counted ${day(h.cash_in_hand.counted_on)}, updated since` : 'Count the cash once in Accounts'}{h.bank.value ? ` · bank ${compact(h.bank.value)}` : ''}</span>
+            <Stat label="Spent" value={compact(h.spent.value)} to="/dashboard/credits?section=out" testid="ceo-spent"><Delta cur={h.spent.value} prev={h.spent.prev} goodUp={false} against="before" /></Stat>
+            <Stat label="Cash in hand" value={compact(h.cash_in_hand.value)} to="/dashboard/credits" testid="ceo-cash">
+              <span className="text-xs text-slate-500">{h.cash_in_hand.counted_on ? `Counted ${day(h.cash_in_hand.counted_on)}, updated since` : 'Count the cash once in Accounts'}</span>
             </Stat>
-            <Stat label="Owed to us" value={compact(h.owed_to_us.value)} to="/dashboard/credits" testid="ceo-owed">
-              <span className="text-xs text-slate-500">{h.owed_to_us.customers} customer{h.owed_to_us.customers === 1 ? '' : 's'}, today</span>
+            <Stat label="In the bank" value={h.bank.counted == null ? '—' : compact(h.bank.value)} to="/dashboard/credits" testid="ceo-bank">
+              <span className="text-xs text-slate-500">{h.bank.counted == null ? 'Enter the balance once in Accounts' : `Entered ${day(h.bank.as_of)}, updated since`}</span>
+            </Stat>
+            <Stat label="Customers owe us" value={compact(h.owed_to_us.value)} to="/dashboard/credits?section=dues" testid="ceo-owed">
+              <span className="text-xs text-slate-500">{compact(h.owed_to_us.overdue)} of it late{h.owed_to_us.running > 0 ? `; ${compact(h.owed_to_us.running)} more on ${h.owed_to_us.running_projects} running ${h.owed_to_us.running_projects === 1 ? 'project' : 'projects'}` : ''}</span>
             </Stat>
           </div>
+
+          {todo.length > 0 && (
+            <section className="rounded-xl border border-amber-200 bg-amber-50 p-4" data-testid="ceo-checks">
+              <h2 className="text-sm font-semibold text-amber-950">To do, so these figures are complete</h2>
+              <ul className="mt-1.5 space-y-1 text-sm text-amber-950">{todo.map((c) => <li key={c.text}><Link to={c.link} className="inline-flex items-start gap-1 hover:underline"><ChevronRight className="mt-0.5 h-4 w-4 shrink-0" />{c.text}</Link></li>)}</ul>
+            </section>
+          )}
 
           <Card title="Month by month" sub="Revenue, money received and spending over the last 12 months" testid="ceo-trend"
             action={<button type="button" onClick={() => setTable((t) => !t)} className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100" data-testid="ceo-trend-table">
@@ -256,14 +268,14 @@ export default function CeoReport({ embedded = false }) {
             ) : (
               <div className="h-[260px]">
                 <ResponsiveContainer width="100%" height="100%">
-                  <LineChart data={trend} margin={{ top: 8, right: 124, bottom: 0, left: 4 }}>
+                  <LineChart data={trend} margin={{ top: 8, right: narrow ? 8 : 124, bottom: 0, left: 4 }}>
                     <CartesianGrid stroke={VIZ.grid} vertical={false} />
                     <XAxis dataKey="month" tickFormatter={monthName} tick={{ fontSize: 11, fill: VIZ.ink2 }} axisLine={{ stroke: VIZ.axis }} tickLine={false} />
                     <YAxis tickFormatter={compact} tick={{ fontSize: 11, fill: VIZ.ink2 }} axisLine={false} tickLine={false} width={64} />
                     <Tooltip content={<TrendTip />} cursor={{ stroke: VIZ.axis }} />
                     {SERIES.map(([k, l, c], si) => (
                       <Line key={k} type="monotone" dataKey={k} name={l} stroke={c} strokeWidth={2} dot={false} activeDot={{ r: 4, stroke: '#fff', strokeWidth: 2 }} isAnimationActive={false}
-                        label={(p) => (p.index === lastIdx ? <EndLabel key={k} viewBox={{ x: p.x, y: p.y }} value={p.value} name={SHORT[k] || l} color={c} offset={(si - 1) * 13} /> : null)} />
+                        label={(p) => (p.index === lastIdx && !narrow ? <EndLabel key={k} viewBox={{ x: p.x, y: p.y }} value={p.value} name={SHORT[k] || l} color={c} offset={(si - 1) * 13} /> : null)} />
                     ))}
                   </LineChart>
                 </ResponsiveContainer>
@@ -278,14 +290,14 @@ export default function CeoReport({ embedded = false }) {
                   <div className="flex h-7 w-full gap-0.5 overflow-hidden" role="img" aria-label={(data.mix || []).map((m) => `${m.label} ${rupees(m.value)}`).join(', ')}>
                     {data.mix.filter((m) => m.value > 0).map((m) => {
                       const share = (m.value / mixTotal) * 100;
-                      const color = { sales: VIZ.s1, projects: VIZ.s2, online: VIZ.s3 }[m.key];
+                      const color = MIX[m.key];
                       return <div key={m.key} className="flex items-center rounded-[4px] px-2 text-xs font-medium text-white" style={{ width: `${share}%`, background: color }} title={`${m.label}: ${rupees(m.value)} (${Math.round(share)}%)`}>{share >= 12 ? `${Math.round(share)}%` : ''}</div>;
                     })}
                   </div>
                   <ul className="mt-3 space-y-1.5 text-sm">
                     {data.mix.map((m) => (
                       <li key={m.key} className="flex items-center gap-2">
-                        <span className="h-2.5 w-2.5 rounded-sm" style={{ background: { sales: VIZ.s1, projects: VIZ.s2, online: VIZ.s3 }[m.key] }} />
+                        <span className="h-2.5 w-2.5 rounded-sm" style={{ background: MIX[m.key] }} />
                         <span className="flex-1 text-slate-700">{m.label}</span><span className="font-medium tabular-nums text-slate-900">{rupees(m.value)}</span>
                       </li>
                     ))}
@@ -295,7 +307,7 @@ export default function CeoReport({ embedded = false }) {
               {(data.received_by_mode || []).length > 0 && (
                 <p className="mt-4 border-t border-slate-100 pt-3 text-xs text-slate-600">
                   <span className="font-medium text-slate-700">Money received by </span>
-                  {data.received_by_mode.map((m) => `${MODE[m.mode] || m.mode} ${compact(m.value)}`).join(' · ')}
+                  {data.received_by_mode.map((m) => `${m.label} ${compact(m.value)}`).join(', ')}
                 </p>
               )}
             </Card>
@@ -306,11 +318,12 @@ export default function CeoReport({ embedded = false }) {
               <dl className="mt-4 grid grid-cols-3 gap-2 border-t border-slate-100 pt-3 text-xs">
                 <div><dt className="text-slate-500">New leads</dt><dd className="text-base font-semibold text-slate-900">{h.new_leads.value}</dd><dd><Delta cur={h.new_leads.value} prev={h.new_leads.prev} against="before" /></dd></div>
                 <div><dt className="text-slate-500">Quotations open</dt><dd className="text-base font-semibold text-slate-900">{compact(data.pipeline.quotes_open_value)}</dd><dd className="text-slate-500">sent or confirmed</dd></div>
-                <div><dt className="text-slate-500">Quotes won</dt><dd className="text-base font-semibold text-slate-900">{data.pipeline.quotes_won}</dd><dd className="text-slate-500">{data.pipeline.quote_win_rate != null ? `${data.pipeline.quote_win_rate}% of decided` : compact(data.pipeline.quotes_won_value)}</dd></div>
+                <div><dt className="text-slate-500">Quotations won</dt><dd className="text-base font-semibold text-slate-900">{data.pipeline.quotes_won}</dd><dd className="text-slate-500">{data.pipeline.quote_win_rate != null ? `${data.pipeline.quote_win_rate}% of decided` : compact(data.pipeline.quotes_won_value)}</dd></div>
               </dl>
+              {(data.pipeline.projects_waiting.count > 0 || data.pipeline.projects_in_draft.count > 0) && <p className="mt-3 border-t border-slate-100 pt-3 text-xs text-slate-600">Solar quotations: {[data.pipeline.projects_waiting.count > 0 && `${data.pipeline.projects_waiting.count} waiting for approval (${compact(data.pipeline.projects_waiting.value)})`, data.pipeline.projects_in_draft.count > 0 && `${data.pipeline.projects_in_draft.count} in draft (${compact(data.pipeline.projects_in_draft.value)})`].filter(Boolean).join(', ')}.</p>}
             </Card>
 
-            <Card title="Owed to us, by age" sub="Unpaid bills today, by how long they have been due" to="/dashboard/credits" testid="ceo-owed-card">
+            <Card title="What customers owe, by age" sub="Unpaid bills today, by how long they have been due" to="/dashboard/credits?section=dues" testid="ceo-owed-card">
               <Bars rows={data.owed.bands} colors={VIZ.ramp} testid="ceo-owed-bars" />
               {data.owed.top.length > 0 && (
                 <div className="mt-4 border-t border-slate-100 pt-3">
@@ -320,12 +333,13 @@ export default function CeoReport({ embedded = false }) {
               )}
             </Card>
 
-            <Card title="Spending" sub={`${data.period.label} · expenses entered in Accounts`} to="/dashboard/credits?section=expenses" testid="ceo-spending">
+            <Card title="Spending" sub={`${data.period.label}, entered in Accounts`} to="/dashboard/credits?section=out" testid="ceo-spending">
               <Bars rows={data.spending.by_type} colors={VIZ.s1} testid="ceo-spending-bars" />
               <dl className="mt-4 grid grid-cols-2 gap-2 border-t border-slate-100 pt-3 text-xs">
                 <div><dt className="text-slate-500">Purchases placed</dt><dd className="text-base font-semibold text-slate-900">{compact(data.spending.purchases.value)}</dd><dd><Delta cur={data.spending.purchases.value} prev={data.spending.purchases.prev} goodUp={false} against="before" /></dd></div>
                 <div><dt className="text-slate-500">Purchase orders still open</dt><dd className="text-base font-semibold text-slate-900">{compact(data.spending.open_po_value)}</dd><dd className="text-slate-500">{data.spending.open_po_count} order{data.spending.open_po_count === 1 ? '' : 's'} not yet received</dd></div>
               </dl>
+              {data.spending.in_both > 0 && <p className="mt-3 border-t border-slate-100 pt-3 text-xs text-slate-600">{data.spending.in_both} {data.spending.in_both === 1 ? 'purchase is' : 'purchases are'} both here and in Odoo, and counted once.</p>}
             </Card>
 
             {data.consolidated && data.branches.length > 0 && (
@@ -345,12 +359,12 @@ export default function CeoReport({ embedded = false }) {
               </dl>
               {data.projects.by_stage.length > 0 && (
                 <p className="mt-3 border-t border-slate-100 pt-3 text-xs text-slate-600">
-                  <span className="font-medium text-slate-700">All projects now: </span>{data.projects.by_stage.map((s) => `${STAGE[s.key] || s.key} ${s.count}`).join(' · ')}
+                  <span className="font-medium text-slate-700">All projects now: </span>{data.projects.by_stage.map((x) => `${statusLabel(x.key)} ${x.count}`).join(', ')}{data.projects.win_rate != null ? `. ${data.projects.win_rate}% of decided quotations were won.` : ''}
                 </p>
               )}
             </Card>
 
-            <Card title="Stock" sub="What we hold today, and what sold best" to="/dashboard/inventory" testid="ceo-stock">
+            <Card title="Stock" sub="What we hold today, and what sold best" to="/dashboard/inventory?show=low" testid="ceo-stock">
               <dl className="grid grid-cols-2 gap-3 text-xs">
                 <div><dt className="text-slate-500">Stock value (at cost)</dt><dd className="text-2xl font-semibold text-slate-900">{compact(data.stock.value)}</dd></div>
                 <div><dt className="text-slate-500">Low on stock</dt><dd className={`text-2xl font-semibold ${data.stock.low ? 'text-[#b42318]' : 'text-slate-900'}`}>{data.stock.low}</dd><dd className="text-slate-500">items to reorder</dd></div>
@@ -364,8 +378,8 @@ export default function CeoReport({ embedded = false }) {
             </Card>
           </div>
           <p className="text-center text-xs text-slate-500">
-            Revenue is direct sales (including orders confirmed in Odoo), solar projects approved in the period and online orders. Gross profit uses the cost on each item.
-            Spending is what’s entered as expenses in Accounts. <Link to="/dashboard/health-score" className="font-medium text-emerald-700 hover:underline">Company health score</Link>
+            Revenue is what was sold in the period, with GST: direct sales (and orders confirmed in Odoo), solar projects approved, online orders and maintenance contracts. Profit is before GST.
+            Spending is what is entered in Accounts; material bought is shown on its own. <Link to="/dashboard/health-score" className="font-medium text-emerald-700 hover:underline">Company health score</Link>
           </p>
         </div>
       )}

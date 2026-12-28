@@ -20,6 +20,7 @@ export const GST_STATE_CODE = {
 /** Same rule as the server (gst_state.is_inter_state): GSTIN state codes when both are known, else the state names. */
 export function isInterState(companyState, companyGstin, customerState, customerGstin) {
   const code = (g) => (/^\d{2}/.test(g || '') ? g.slice(0, 2) : null);
+  if (!String(customerState || '').trim() && !code(customerGstin)) return false;     // no address on the bill: sold at the shop itself
   const a = code(companyGstin) || GST_STATE_CODE[companyState] || null;
   const b = code(customerGstin) || GST_STATE_CODE[customerState] || null;
   if (a && b) return a !== b;

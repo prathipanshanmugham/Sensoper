@@ -28,7 +28,7 @@ function DriveDot({ photo, connected }) {
   if (!connected) return null;
   const s = photo.drive_status;
   if (s === 'uploaded') return <span className="absolute bottom-1 right-1 flex h-4 w-4 items-center justify-center rounded-full bg-emerald-600 text-white" title="Saved in Google Drive"><Check className="h-3 w-3" /></span>;
-  if (s === 'error') return <span className="absolute bottom-1 right-1 flex h-4 w-4 items-center justify-center rounded-full bg-amber-500 text-white" title={photo.drive_error || 'Not copied to Drive yet — will retry'}><AlertTriangle className="h-2.5 w-2.5" /></span>;
+  if (s === 'error') return <span className="absolute bottom-1 right-1 flex h-4 w-4 items-center justify-center rounded-full bg-amber-500 text-white" title={photo.drive_error || 'Not copied to Drive yet. Will retry'}><AlertTriangle className="h-2.5 w-2.5" /></span>;
   return <span className="absolute bottom-1 right-1 flex h-4 w-4 items-center justify-center rounded-full bg-slate-500 text-white" title="Waiting to copy to Google Drive"><CloudUpload className="h-2.5 w-2.5" /></span>;
 }
 
@@ -126,7 +126,7 @@ export default function SitePhotoChecklist({ value, onChange, projectId = null, 
           try { pos = await getPosition(); } catch (e) { toast.warning(`${e.message} The photo will be saved without GPS.`); }
           const when = new Date().toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
           out = isImage ? await stampImage(file, [
-            `Site visit${customerName ? ` · ${customerName}` : ''}`,
+            `Site visit${customerName ? `, ${customerName}` : ''}`,
             when,
             pos ? `GPS ${pos.lat}, ${pos.lng}  (±${pos.accuracy} m)` : 'GPS not available',
           ]) : file;
@@ -161,7 +161,7 @@ export default function SitePhotoChecklist({ value, onChange, projectId = null, 
       const r = await sitePhotosAPI.sync(projectId);
       const d = r.data;
       if (d.status === 'error') toast.error(d.error || 'Google Drive copy failed');
-      else if (d.failed) toast.warning(`${d.uploaded} copied, ${d.failed} could not be copied — will retry.`);
+      else if (d.failed) toast.warning(`${d.uploaded} copied, ${d.failed} could not be copied. Will retry.`);
       else toast.success(d.uploaded ? `${d.uploaded} file(s) copied to Google Drive` : 'Everything is already in Google Drive');
       await loadLive();
     } catch (e) { toast.error(formatApiErrorDetail(e.response?.data?.detail) || 'Could not reach Google Drive'); }
@@ -180,7 +180,7 @@ export default function SitePhotoChecklist({ value, onChange, projectId = null, 
         <div className="flex flex-wrap items-end justify-between gap-2">
           <div>
             <p className="font-['Outfit'] text-[15px] font-semibold text-slate-900">Site photos</p>
-            <p className="text-xs text-slate-500">{progress.all} file{progress.all === 1 ? '' : 's'} · tap a section, then <span className="font-medium text-slate-700">Add photo</span> on each item</p>
+            <p className="text-xs text-slate-500">{progress.all} file{progress.all === 1 ? '' : 's'}, tap a section, then <span className="font-medium text-slate-700">Add photo</span> on each item</p>
           </div>
           <p className={`text-sm font-semibold tabular-nums ${progress.done === progress.total ? 'text-emerald-700' : 'text-slate-700'}`} data-testid="photo-progress">{progress.done} of {progress.total} required</p>
         </div>
@@ -189,11 +189,11 @@ export default function SitePhotoChecklist({ value, onChange, projectId = null, 
           {drive === null ? <span className="text-slate-400">Checking Google Drive…</span>
             : connected ? (
               <span className="flex items-center gap-1.5 text-emerald-700"><CloudUpload className="h-4 w-4" />
-                {pending ? `Copying to Google Drive automatically · ${pending} waiting` : 'Saved to Google Drive automatically'}
+                {pending ? `Copying to Google Drive automatically, ${pending} waiting` : 'Saved to Google Drive automatically'}
               </span>
             ) : (
               <span className="flex items-center gap-1.5 text-amber-700"><CloudOff className="h-4 w-4" />
-                Google Drive isn&apos;t connected yet — photos are kept safely here and copy over once it is.
+                Google Drive isn&apos;t connected yet. Photos are kept safely here and copy over once it is.
                 {isAdmin && <Link to="/dashboard/pricing-config#google-drive" className="font-medium underline">Connect</Link>}
               </span>
             )}
@@ -206,7 +206,7 @@ export default function SitePhotoChecklist({ value, onChange, projectId = null, 
       {sections.map((c, ci) => {
         const pr = progress.per[c.key] || { done: 0, total: 0, photos: 0 };
         const complete = pr.total > 0 && pr.done === pr.total;
-        const summary = complete ? `All done · ${pr.photos} file${pr.photos === 1 ? '' : 's'}` : (pr.photos ? `${pr.done} of ${pr.total} done · ${pr.photos} file${pr.photos === 1 ? '' : 's'}` : '');
+        const summary = complete ? `All done, ${pr.photos} file${pr.photos === 1 ? '' : 's'}` : (pr.photos ? `${pr.done} of ${pr.total} done, ${pr.photos} file${pr.photos === 1 ? '' : 's'}` : '');
         return (
           <Section key={c.key} n={ci + 1} title={c.title} hint={`${pr.done} of ${pr.total} required`} summary={complete ? summary : ''} open={open === c.key}
             onToggle={() => setOpen(open === c.key ? '' : c.key)} testid={`photo-section-${c.key}`}

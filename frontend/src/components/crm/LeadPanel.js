@@ -8,7 +8,7 @@ import {
 } from 'lucide-react';
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from '../ui/sheet';
 import { Button } from '../ui/button';
-import { Chip, Field, inputCls, errText, inr, fmtDate, Loading } from '../kit/PageBits';
+import { Chip, Field, inputCls, errText, inr, fmtDate, Loading, box } from '../kit/PageBits';
 import Can from '../Can';
 import { confirmAction } from '../kit/confirm';
 import { crmAPI } from '../../utils/api';
@@ -92,7 +92,7 @@ function EditDetails({ lead, meta, onSave, onCancel, busy }) {
         </Field>
         <Field label="Referred by"><input className={inputCls} value={f.referred_by} onChange={set('referred_by')} /></Field>
       </div>
-      <Field label="What they said"><textarea className={`${inputCls} h-auto min-h-[64px] py-2`} value={f.message} onChange={set('message')} /></Field>
+      <Field label="What they said"><textarea className={box('h-auto min-h-[64px] py-2')} value={f.message} onChange={set('message')} /></Field>
       <div className="flex gap-2">
         <Button onClick={() => onSave(f)} disabled={busy} className="h-10 bg-emerald-600 text-white hover:bg-emerald-700" data-testid="lead-edit-save">Save details</Button>
         <Button variant="ghost" className="h-10" onClick={onCancel}>Cancel</Button>
@@ -141,7 +141,7 @@ export default function LeadPanel({ id, onClose, onNext, onPrev, onChanged }) {
   };
   const whatsapp = () => {
     if (!l) return;
-    window.open(waLink(l.phone, `Hi ${firstName(l.name)}, this is Sensoper — `), '_blank', 'noopener');
+    window.open(waLink(l.phone, `Hi ${firstName(l.name)}, this is Sensoper. `), '_blank', 'noopener');
   };
   const newQuote = () => navigate(`/dashboard/quotations/new?lead=${id}`);
 
@@ -176,7 +176,7 @@ export default function LeadPanel({ id, onClose, onNext, onPrev, onChanged }) {
               {l.heat && <Chip tone={HEAT_TONE[l.heat]}>{l.heat === 'hot' && <Flame className="h-3 w-3" />}{l.heat[0].toUpperCase() + l.heat.slice(1)}</Chip>}
             </div>
             <SheetDescription className="text-xs">
-              {l.number} — {l.kind_label} — {l.source_label}{l.referred_by ? `, referred by ${l.referred_by}` : ''} — added {ago(l.created_at)}{l.created_by_name ? ` by ${l.created_by_name}` : ''}
+              {l.number}: {l.kind_label}: {l.source_label}{l.referred_by ? `, referred by ${l.referred_by}` : ''}. Added {ago(l.created_at)}{l.created_by_name ? ` by ${l.created_by_name}` : ''}
             </SheetDescription>
             <div className="flex flex-wrap gap-2 pt-2">
               <a href={telLink(l.phone)} className="inline-flex"><Button className="h-10 gap-1.5 bg-emerald-600 text-white hover:bg-emerald-700" data-testid="lead-call"><Phone className="h-4 w-4" />+91 {l.phone}</Button></a>
@@ -333,7 +333,7 @@ export default function LeadPanel({ id, onClose, onNext, onPrev, onChanged }) {
             )}
             {(l.items || []).length > 0 && (
               <div className="rounded-lg border border-slate-200 p-3">
-                <p className="mb-1 text-xs font-semibold text-slate-700">Shop order — {l.delivery !== 'pickup' ? 'deliver it' : `pick up${l.pickup_store ? ` at ${l.pickup_store.name}` : ''}`}</p>
+                <p className="mb-1 text-xs font-semibold text-slate-700">Shop order: {l.delivery !== 'pickup' ? 'deliver it' : `pick up${l.pickup_store ? ` at ${l.pickup_store.name}` : ''}`}</p>
                 {l.items.map((it) => <div key={it.listing_id} className="flex justify-between py-0.5"><span>{it.title} × {it.qty}</span><span className="tabular-nums">{inr(it.amount)}</span></div>)}
                 <div className="flex justify-between border-t border-slate-100 pt-1 font-semibold"><span>Total incl. GST</span><span className="tabular-nums">{inr(l.order_total)}</span></div>
               </div>
@@ -346,7 +346,7 @@ export default function LeadPanel({ id, onClose, onNext, onPrev, onChanged }) {
               <p className="mb-2 text-xs font-semibold text-slate-700">History</p>
               <ol className="space-y-2.5 border-l-2 border-slate-100 pl-3" data-testid="lead-history">
                 {(l.activity || []).map((a, i) => (
-                  <li key={`${a.at}-${i}`}><p className="text-slate-800">{a.text}</p><p className="text-[11px] text-slate-500">{a.by} — {ago(a.at)}</p></li>
+                  <li key={`${a.at}-${i}`}><p className="text-slate-800">{a.text}</p><p className="text-[11px] text-slate-500">{a.by}: {ago(a.at)}</p></li>
                 ))}
               </ol>
             </div>

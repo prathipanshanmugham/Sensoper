@@ -37,7 +37,7 @@ export default function AdhocLinesCard({ projectId, canManage, onChanged }) {
         try { const ir = await invoicingAPI.generateInvoice(projectId); inv = ir.data.invoice_number; toast.success(`Invoice ${inv} generated with SKU/HSN references`); }
         catch (e) { toast.error(errText(e, 'Promoted, but invoice could not be generated yet')); }
       } else {
-        toast.message(`Invoice ${data.invoice_number} already exists — it keeps the originally quoted lines (price lock)`);
+        toast.message(`Invoice ${data.invoice_number} already exists. It keeps the originally quoted lines (price lock)`);
       }
       const ks = await materialKitsAPI.getAll().catch(() => ({ data: [] }));
       setKits(ks.data || []);
@@ -65,7 +65,7 @@ export default function AdhocLinesCard({ projectId, canManage, onChanged }) {
           <CardTitle className="text-base flex items-center gap-2"><PackagePlus className="h-4 w-4 text-amber-600" />Items not yet in inventory
             <Badge variant="secondary" className="ml-auto" data-testid="adhoc-pending-count">{pending.length} pending</Badge>
           </CardTitle>
-          <p className="text-xs text-slate-500">Provisional lines quoted to the customer. {data.can_promote ? 'Project is confirmed — promote them to real catalogue items (starting stock 0).' : `Promotion unlocks once the project is confirmed (currently '${data.project_status}').`}</p>
+          <p className="text-xs text-slate-500">Provisional lines quoted to the customer. {data.can_promote ? 'Project is confirmed. Promote them to real catalogue items (starting stock 0).' : `Promotion unlocks once the project is confirmed (currently '${data.project_status}').`}</p>
         </CardHeader>
         <CardContent className="space-y-2">
           {data.lines.map(l => (
@@ -73,10 +73,10 @@ export default function AdhocLinesCard({ projectId, canManage, onChanged }) {
               <div className="flex items-start gap-2 flex-wrap">
                 <div className="flex-1 min-w-[200px]">
                   <div className="text-sm font-medium text-slate-900 flex items-center gap-2">{l.name}
-                    {l.promoted ? <Badge className="bg-emerald-100 text-emerald-800 hover:bg-emerald-100 text-[10px]" data-testid={`adhoc-promoted-${l.line_id}`}><CheckCircle2 className="h-3 w-3 mr-1" />In inventory · {l.sku_code}</Badge>
+                    {l.promoted ? <Badge className="bg-emerald-100 text-emerald-800 hover:bg-emerald-100 text-[10px]" data-testid={`adhoc-promoted-${l.line_id}`}><CheckCircle2 className="h-3 w-3 mr-1" />In inventory, {l.sku_code}</Badge>
                       : <Badge className="bg-amber-100 text-amber-800 hover:bg-amber-100 text-[10px]">Not yet in inventory</Badge>}
                   </div>
-                  <p className="text-xs text-slate-500">{l.category}{l.specification ? ` · ${l.specification}` : ''} · ₹{Number(l.unit_price).toLocaleString('en-IN')} × {l.quantity} · GST {l.gst_percentage}%{l.hsn_code ? ` · HSN ${l.hsn_code}` : ''}{l.supplier_hint ? ` · from ${l.supplier_hint}` : ''}</p>
+                  <p className="text-xs text-slate-500">{l.category}{l.specification ? `, ${l.specification}` : ''}, ₹{Number(l.unit_price).toLocaleString('en-IN')} × {l.quantity}, GST {l.gst_percentage}%{l.hsn_code ? `, HSN ${l.hsn_code}` : ''}{l.supplier_hint ? `, from ${l.supplier_hint}` : ''}</p>
                 </div>
                 {canManage && !l.promoted && data.can_promote && (
                   <Button size="sm" disabled={busy} onClick={() => promote([l.line_id])} className="h-8 bg-emerald-600 hover:bg-emerald-700 text-white" data-testid={`adhoc-promote-${l.line_id}`}>{busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <><Boxes className="h-3.5 w-3.5 mr-1" />{links[l.line_id] ? 'Link & Invoice' : 'Add to Inventory & Invoice'}</>}</Button>
@@ -84,11 +84,11 @@ export default function AdhocLinesCard({ projectId, canManage, onChanged }) {
               </div>
               {!l.promoted && l.similar?.length > 0 && (
                 <div className="mt-2 p-2 rounded bg-amber-50 border border-amber-200 text-xs" data-testid={`adhoc-similar-${l.line_id}`}>
-                  <p className="text-amber-800 font-medium flex items-center gap-1"><AlertTriangle className="h-3.5 w-3.5" />Looks similar to an existing item — link instead of creating a near-duplicate?</p>
+                  <p className="text-amber-800 font-medium flex items-center gap-1"><AlertTriangle className="h-3.5 w-3.5" />Looks similar to an existing item. Link instead of creating a near-duplicate?</p>
                   <div className="mt-1 space-y-1">
                     <label className="flex items-center gap-2 text-slate-700"><input type="radio" name={`link-${l.line_id}`} checked={!links[l.line_id]} onChange={() => setLinks(p => { const c = { ...p }; delete c[l.line_id]; return c; })} data-testid={`adhoc-link-none-${l.line_id}`} />Create new item "{l.name}"</label>
                     {l.similar.map(s => (
-                      <label key={s.id} className="flex items-center gap-2 text-slate-700"><input type="radio" name={`link-${l.line_id}`} checked={links[l.line_id] === s.id} onChange={() => setLinks(p => ({ ...p, [l.line_id]: s.id }))} data-testid={`adhoc-link-${l.line_id}-${s.id}`} /><Link2 className="h-3 w-3 text-sky-600" />Link to <span className="font-medium">{s.name}</span> <span className="text-slate-400">({s.sku_code} · ₹{Number(s.unit_price || 0).toLocaleString('en-IN')} · {Math.round(s.similarity * 100)}% match)</span></label>
+                      <label key={s.id} className="flex items-center gap-2 text-slate-700"><input type="radio" name={`link-${l.line_id}`} checked={links[l.line_id] === s.id} onChange={() => setLinks(p => ({ ...p, [l.line_id]: s.id }))} data-testid={`adhoc-link-${l.line_id}-${s.id}`} /><Link2 className="h-3 w-3 text-sky-600" />Link to <span className="font-medium">{s.name}</span> <span className="text-slate-400">({s.sku_code}, ₹{Number(s.unit_price || 0).toLocaleString('en-IN')}, {Math.round(s.similarity * 100)}% match)</span></label>
                     ))}
                   </div>
                 </div>
@@ -104,7 +104,7 @@ export default function AdhocLinesCard({ projectId, canManage, onChanged }) {
       <Dialog open={!!kitPrompt} onOpenChange={v => !v && setKitPrompt(null)}>
         <DialogContent className="max-w-lg" data-testid="adhoc-kit-dialog">
           <DialogHeader><DialogTitle>Add to a Solution Kit?</DialogTitle>
-            <DialogDescription className="text-xs">Optional — makes the item a standard kit line so the next similar quote doesn't need manual entry. Skip for genuinely one-off items.</DialogDescription></DialogHeader>
+            <DialogDescription className="text-xs">Optional. Makes the item a standard kit line so the next similar quote doesn't need manual entry. Skip for genuinely one-off items.</DialogDescription></DialogHeader>
           <div className="space-y-3 max-h-[50vh] overflow-y-auto">
             {(kitPrompt?.promoted || []).map(c => {
               const sel = kitSel[c.line_id] || {};

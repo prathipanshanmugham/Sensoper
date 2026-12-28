@@ -1,391 +1,97 @@
-import { useState, useEffect, useCallback } from 'react';
-import { Link } from 'react-router-dom';
-import { termsAPI } from '../utils/api';
-import { formatApiErrorDetail } from '../contexts/AuthContext';
-import DOMPurify from 'dompurify';
-import { Button } from '../components/ui/button';
-import { Input } from '../components/ui/input';
-import { Label } from '../components/ui/label';
-import { Textarea } from '../components/ui/textarea';
-import { Card, CardContent } from '../components/ui/card';
-import { Badge } from '../components/ui/badge';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui/select';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '../components/ui/dialog';
-import { 
-  ArrowLeft,
-  Plus,
-  Edit,
-  Trash2,
-  Loader2,
-  FileText,
-  Eye
-} from 'lucide-react';
-import Can from '../components/Can';
-
-import { errText } from '../components/kit/PageBits';
+/* Terms on the papers we give customers: quotations, GST invoices, maintenance offers and material quotations. One set of each kind is in
+ * use; a quotation keeps the ones it was given with, so changing the wording later makes the next version. */
+import { useCallback, useEffect, useState } from 'react';
+import { CheckCircle2, FileText, Pencil, Plus, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
+import { termsAPI } from '../utils/api';
+import { useAuth } from '../contexts/AuthContext';
+import { Button } from '../components/ui/button';
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '../components/ui/sheet';
+import { Card, Chip, Empty, errText, Field, fmtDate, inputCls, Loading, PageHeader, PillTabs } from '../components/kit/PageBits';
+import { FormSheet } from '../components/kit/FormDialog';
+import { Choice, Group } from '../components/accounts/bits';
 import { confirmAction } from '../components/kit/confirm';
+import { parseTermsHtml, termsToHtml } from '../utils/termsParser';
+
+const KINDS = [['quotation', 'Quotations'], ['invoice', 'GST invoices'], ['amc', 'Maintenance offers'], ['material', 'Material quotations']];
+const LANG = [['en', 'English'], ['ta', 'Tamil']];
+const kindOf = (t) => t.category || 'quotation';
+const name = (k) => (KINDS.find(([x]) => x === k) || [0, k])[1];
+const START = ['This quotation is valid for 30 days from its date.', 'Half of the price is paid in advance to confirm the order.', 'The balance is due when the installation is finished.', 'Installation takes 7 to 14 working days after the material is delivered.',
+  '5 years of warranty on our installation work.', 'Panels and inverter carry the manufacturer’s warranty.', 'Extra civil work is charged separately.', 'Net-metering application fees are not included.'];
+
 export default function TermsConditions() {
-  const [terms, setTerms] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [showDialog, setShowDialog] = useState(false);
-  const [showPreviewDialog, setShowPreviewDialog] = useState(false);
-  const [editingTerm, setEditingTerm] = useState(null);
-  const [previewContent, setPreviewContent] = useState('');
-  const [categoryFilter, setCategoryFilter] = useState('all');
-  const [formData, setFormData] = useState({
-    title: '',
-    content: '',
-    language: 'en',
-    category: 'quotation'
-  });
-  const [actionLoading, setActionLoading] = useState(false);
-  const [error, setError] = useState('');
+  const { can, isAdmin } = useAuth();
+  const [all, setAll] = useState(null);
+  const [kind, setKind] = useState('quotation');
+  const [open, setOpen] = useState(null);
+  const [form, setForm] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const mayAdd = can('module_terms', 'create'), mayEdit = can('module_terms', 'edit');
 
-  const fetchTerms = useCallback(async () => {
-    try {
-      const res = await termsAPI.getAll();
-      setTerms(res.data);
-    } catch (error) {
-      console.error('Failed to fetch terms:', error);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  const load = useCallback(() => termsAPI.getAll().then((r) => setAll(r.data)).catch((e) => { toast.error(errText(e, 'Could not load the terms')); setAll([]); }), []);
+  useEffect(() => { load(); }, [load]);
 
-  useEffect(() => {
-    fetchTerms();
-  }, [fetchTerms]);
-
-  const openCreateDialog = () => {
-    setEditingTerm(null);
-    setFormData({ title: '', content: '', language: 'en', category: categoryFilter !== 'all' ? categoryFilter : 'quotation' });
-    setError('');
-    setShowDialog(true);
+  const act = async (fn, done) => {
+    setBusy(true);
+    try { const r = await fn(); toast.success(done || r.data?.message || 'Saved'); await load(); return true; } catch (e) { toast.error(errText(e, 'Could not save')); return false; } finally { setBusy(false); }
   };
-
-  const openEditDialog = (term) => {
-    setEditingTerm(term);
-    setFormData({
-      title: term.title,
-      content: term.content,
-      language: term.language || 'en',
-      category: term.category || 'quotation'
-    });
-    setError('');
-    setShowDialog(true);
+  const save = async () => {
+    const lines = form.text.split('\n').map((l) => l.trim()).filter(Boolean);
+    if (!form.title.trim()) { toast.error('Give the terms a name'); return; }
+    if (!lines.length) { toast.error('Write at least one line'); return; }
+    const body = { title: form.title.trim(), language: form.language, category: form.category };
+    // wording that wasn't touched stays exactly as stored
+    if (form.text !== form.before) body.content = termsToHtml(lines);
+    if (await act(() => (form.id ? termsAPI.update(form.id, body) : termsAPI.create({ ...body, content: termsToHtml(lines) })))) { setKind(form.category); setForm(null); setOpen(null); }
   };
+  const edit = (t) => { const text = parseTermsHtml(t.content).join('\n'); setForm({ id: t.id, title: t.title, language: t.language || 'en', category: kindOf(t), text, before: text }); };
+  const add = () => setForm({ title: '', language: 'en', category: kind, text: kind === 'quotation' ? START.join('\n') : '', before: null });
+  const remove = async (t) => { if (await confirmAction({ title: `Delete “${t.title}”?`, confirmLabel: 'Delete', tone: 'danger' }) && await act(() => termsAPI.delete(t.id), 'Deleted')) setOpen(null); };
 
-  const handleSubmit = async () => {
-    if (!formData.title?.trim() || !formData.content?.trim()) {
-      setError('Title and content are required');
-      return;
-    }
-
-    setActionLoading(true);
-    setError('');
-
-    try {
-      if (editingTerm) {
-        await termsAPI.update(editingTerm.id, formData);
-      } else {
-        await termsAPI.create(formData);
-      }
-      setShowDialog(false);
-      fetchTerms();
-    } catch (err) {
-      setError(formatApiErrorDetail(err.response?.data?.detail) || 'Operation failed');
-    } finally {
-      setActionLoading(false);
-    }
-  };
-
-  const handleActivate = async (term) => {
-    try {
-      await termsAPI.update(term.id, { is_active: true });
-      fetchTerms();
-    } catch (err) {
-      toast.error(errText(err, 'Failed to activate terms'));
-    }
-  };
-
-  const handleDelete = async (term) => {
-    if (!await confirmAction('Are you sure you want to delete this version?')) return;
-    
-    try {
-      await termsAPI.delete(term.id);
-      fetchTerms();
-    } catch (err) {
-      toast.error(errText(err, 'Failed to delete terms'));
-    }
-  };
-
-  const openPreview = (content) => {
-    setPreviewContent(content);
-    setShowPreviewDialog(true);
-  };
-
-  const CATEGORY_LABELS = { quotation: 'Quotation', invoice: 'Invoice', amc: 'AMC', material: 'Material quotation' };
-  const visibleTerms = categoryFilter === 'all' ? terms : terms.filter(t => (t.category || 'quotation') === categoryFilter);
-
-  const defaultTermsTemplate = `<ol>
-<li>This quotation is valid for 30 days from the date of issue.</li>
-<li>50% advance payment required to confirm the order.</li>
-<li>Balance payment due upon installation completion.</li>
-<li>Installation timeline: 7-14 working days after material delivery.</li>
-<li>5-year warranty on installation workmanship.</li>
-<li>Panel warranty as per manufacturer terms (typically 25 years).</li>
-<li>Inverter warranty as per manufacturer terms.</li>
-<li>All prices are subject to change without prior notice.</li>
-<li>Any additional civil work will be charged extra.</li>
-<li>Net metering application fees not included.</li>
-</ol>`;
-
+  if (!all) return <Loading />;
+  const rows = all.filter((t) => kindOf(t) === kind).sort((a, b) => Number(b.is_active) - Number(a.is_active) || b.version - a.version);
   return (
-    <div className="min-h-screen bg-slate-50 py-8 px-4">
-      <div className="max-w-5xl mx-auto">
-        {/* Header */}
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-8">
-          <div className="flex items-center gap-4">
-            <Link to="/dashboard">
-              <Button variant="ghost" size="icon" className="text-slate-600" data-testid="back-btn">
-                <ArrowLeft className="h-5 w-5" />
-              </Button>
-            </Link>
-            <div>
-              <h1 className="text-2xl font-bold font-['Outfit'] text-slate-900">Terms & Conditions</h1>
-              <p className="text-slate-500">Manage quotation terms with version control</p>
-            </div>
-          </div>
-          <Can module="module_terms" action="create"><Button 
-            onClick={openCreateDialog}
-            className="bg-[#4ADE40] hover:bg-[#3dba35] text-black text-white"
-            data-testid="add-terms-btn"
-          >
-            <Plus className="h-4 w-4 mr-2" />
-            New Version
-          </Button></Can>
-        </div>
-
-        {/* Info Card */}
-        <Card className="border-blue-200 bg-blue-50 mb-6">
-          <CardContent className="p-4">
-            <p className="text-sm text-blue-800">
-              <strong>Note:</strong> Create multiple Terms & Conditions templates per document type. While creating a project you can pick which Quotation template to attach. Invoice and AMC documents always use the active template for their category; a new material quotation starts with the active Material quotation terms (and can be edited on the quotation).
-              Use HTML tags for formatting (ol, li, strong, em, etc.)
-            </p>
-          </CardContent>
-        </Card>
-
-        {/* Category Filter */}
-        <div className="flex gap-2 mb-5" data-testid="terms-category-filter">
-          {['all', 'quotation', 'invoice', 'amc', 'material'].map(c => (
-            <button key={c} onClick={() => setCategoryFilter(c)}
-              className={`px-3 py-1.5 text-xs rounded-full border ${categoryFilter === c ? 'bg-emerald-100 border-emerald-300 text-emerald-800 font-medium' : 'bg-white border-slate-200 text-slate-600'}`}
-              data-testid={`terms-category-tab-${c}`}>
-              {c === 'all' ? 'All' : CATEGORY_LABELS[c]}
-            </button>
+    <div className="mx-auto max-w-4xl space-y-4 p-4 sm:p-6" data-testid="terms-page">
+      <PageHeader icon={FileText} title="Terms & conditions" sub="Printed at the end of quotations and invoices. A quotation keeps the terms it was given with.">
+        {mayAdd && <Button className="h-11 w-full gap-1.5 bg-emerald-600 text-white hover:bg-emerald-700 sm:w-auto" onClick={add} data-testid="add-terms-btn"><Plus className="h-4 w-4" />New terms</Button>}
+      </PageHeader>
+      <PillTabs testid="terms-kind" value={kind} onChange={setKind} tabs={KINDS} />
+      {!rows.some((t) => t.is_active) && <p className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950" data-testid="terms-none-in-use">{rows.length ? 'None of these is in use yet, so a short standard text is printed. Open one and choose “Use these”.' : 'A short standard text is printed until you write your own.'}</p>}
+      {rows.length === 0 ? <Empty icon={FileText} title="No terms here yet" /> : (
+        <Card className="!p-0"><ul className="divide-y divide-slate-100">
+          {rows.map((t) => (
+            <li key={t.id}><button type="button" onClick={() => setOpen(t)} className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-slate-50" data-testid={`terms-row-${t.id}`}>
+              <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium text-slate-900">{t.title}</span>
+                <span className="block text-xs text-slate-500">Version {t.version}, {parseTermsHtml(t.content).length} lines{t.created_by_name ? `, by ${t.created_by_name}` : ''} on {fmtDate(t.created_at)}</span></span>
+              <span className="flex shrink-0 flex-col items-end gap-1">{t.is_active && <Chip tone="green" testid={`terms-active-badge-${t.id}`}>In use</Chip>}{t.language === 'ta' && <Chip>Tamil</Chip>}</span>
+            </button></li>
           ))}
-        </div>
+        </ul></Card>
+      )}
 
-        {/* Terms List */}
-        {loading ? (
-          <div className="flex items-center justify-center py-12">
-            <Loader2 className="h-8 w-8 animate-spin text-[#4ADE40]" />
-          </div>
-        ) : visibleTerms.length === 0 ? (
-          <Card className="border-slate-200">
-            <CardContent className="py-12 text-center">
-              <FileText className="h-12 w-12 mx-auto mb-4 text-slate-300" />
-              <h3 className="text-lg font-medium text-slate-900 mb-2">No terms configured</h3>
-              <p className="text-slate-500 mb-4">Create your first terms & conditions version</p>
-              <Button onClick={openCreateDialog} className="bg-[#4ADE40] hover:bg-[#3dba35] text-black text-white">
-                <Plus className="h-4 w-4 mr-2" />
-                Create Terms
-              </Button>
-            </CardContent>
-          </Card>
-        ) : (
-          <div className="space-y-4">
-            {visibleTerms.map((term) => (
-              <Card key={term.id} className="border-slate-200" data-testid={`terms-card-${term.id}`}>
-                <CardContent className="p-6">
-                  <div className="flex items-start justify-between gap-4">
-                    <div className="flex-1">
-                      <div className="flex items-center gap-3 mb-2 flex-wrap">
-                        <h3 className="text-lg font-semibold text-slate-900">{term.title}</h3>
-                        <Badge variant="outline" className="text-slate-500">v{term.version}</Badge>
-                        <Badge className={term.language === 'en' ? 'bg-blue-100 text-blue-800' : 'bg-purple-100 text-purple-800'}>
-                          {term.language === 'en' ? 'English' : 'Tamil'}
-                        </Badge>
-                        <Badge className="bg-amber-100 text-amber-800">{CATEGORY_LABELS[term.category || 'quotation']}</Badge>
-                        {term.is_active && <Badge className="bg-emerald-100 text-emerald-800" data-testid={`terms-active-badge-${term.id}`}>Active</Badge>}
-                      </div>
-                      <p className="text-sm text-slate-500">
-                        Created by {term.created_by_name} • {new Date(term.created_at).toLocaleDateString('en-IN')}
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-3">
-                      {!term.is_active && (
-                        <Button variant="outline" size="sm" className="text-emerald-700 border-emerald-300 hover:bg-emerald-50" onClick={() => handleActivate(term)} data-testid={`activate-terms-${term.id}`}>
-                          Set Active
-                        </Button>
-                      )}
-                      <Button
-                        variant="outline"
-                        size="icon"
-                        onClick={() => openPreview(term.content)}
-                        data-testid={`preview-terms-${term.id}`}
-                      >
-                        <Eye className="h-4 w-4" />
-                      </Button>
-                      <Button
-                        variant="outline"
-                        size="icon"
-                        onClick={() => openEditDialog(term)}
-                        data-testid={`edit-terms-${term.id}`}
-                      >
-                        <Edit className="h-4 w-4" />
-                      </Button>
-                      <Button
-                        variant="outline"
-                        size="icon"
-                        className="text-red-600 hover:text-red-700 hover:bg-red-50"
-                        onClick={() => handleDelete(term)}
-                        data-testid={`delete-terms-${term.id}`}
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </Button>
-                    </div>
-                  </div>
-                </CardContent>
-              </Card>
-            ))}
-          </div>
-        )}
-      </div>
-
-      {/* Create/Edit Dialog */}
-      <Dialog open={showDialog} onOpenChange={setShowDialog}>
-        <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle>{editingTerm ? 'Edit Terms' : 'Create New Terms Version'}</DialogTitle>
-          </DialogHeader>
-          <div className="space-y-4 py-4">
-            {error && (
-              <div className="p-3 text-sm text-red-600 bg-red-50 border border-red-200 rounded-lg">
-                {error}
-              </div>
-            )}
-            <div className="grid grid-cols-3 gap-4">
-              <div className="space-y-2">
-                <Label htmlFor="title">Title</Label>
-                <Input
-                  id="title"
-                  value={formData.title}
-                  onChange={(e) => setFormData(prev => ({ ...prev, title: e.target.value }))}
-                  placeholder="e.g., Standard Terms v2"
-                  data-testid="terms-title-input"
-                />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="category">Document Type</Label>
-                <Select
-                  value={formData.category}
-                  onValueChange={(v) => setFormData(prev => ({ ...prev, category: v }))}
-                >
-                  <SelectTrigger data-testid="terms-category-select">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="quotation">Quotation</SelectItem>
-                    <SelectItem value="invoice">Invoice</SelectItem>
-                    <SelectItem value="amc">AMC</SelectItem>
-                    <SelectItem value="material">Material quotation</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="language">Language</Label>
-                <Select 
-                  value={formData.language} 
-                  onValueChange={(v) => setFormData(prev => ({ ...prev, language: v }))}
-                >
-                  <SelectTrigger data-testid="terms-language-select">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="en">English</SelectItem>
-                    <SelectItem value="ta">Tamil</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
+      {open && !form && (
+        <Sheet open onOpenChange={(o) => !o && setOpen(null)}>
+          <SheetContent side="right" className="flex w-full flex-col gap-0 p-0 sm:max-w-lg" data-testid="terms-sheet">
+            <SheetHeader className="border-b border-slate-100 px-5 pb-3 pt-5 text-left"><SheetTitle className="pr-6 font-['Outfit']">{open.title}</SheetTitle><SheetDescription>{name(kindOf(open))}, version {open.version}{open.is_active ? ', in use' : ''}</SheetDescription></SheetHeader>
+            <ol className="min-h-0 flex-1 list-decimal space-y-2 overflow-y-auto py-4 pl-10 pr-5 text-sm text-slate-800">{parseTermsHtml(open.content).map((l, i) => <li key={i}>{l}</li>)}</ol>
+            <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 px-5 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+              {isAdmin && !open.is_active && <Button variant="ghost" className="h-11 gap-1.5 text-rose-700 hover:bg-rose-50" disabled={busy} onClick={() => remove(open)} data-testid="terms-delete"><Trash2 className="h-4 w-4" />Delete</Button>}
+              <span className="flex-1" />
+              {mayEdit && <Button variant="outline" className="h-11 gap-1.5" onClick={() => edit(open)} data-testid="terms-edit"><Pencil className="h-4 w-4" />Edit</Button>}
+              {mayEdit && !open.is_active && <Button className="h-11 gap-1.5 bg-emerald-600 text-white hover:bg-emerald-700" disabled={busy} onClick={async () => { if (await act(() => termsAPI.update(open.id, { is_active: true }), 'These terms are in use now')) setOpen(null); }} data-testid="terms-use"><CheckCircle2 className="h-4 w-4" />Use these</Button>}
             </div>
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <Label htmlFor="content">Content (HTML)</Label>
-                <Button 
-                  variant="ghost" 
-                  size="sm"
-                  onClick={() => setFormData(prev => ({ ...prev, content: defaultTermsTemplate }))}
-                >
-                  Load Template
-                </Button>
-              </div>
-              <Textarea
-                id="content"
-                value={formData.content}
-                onChange={(e) => setFormData(prev => ({ ...prev, content: e.target.value }))}
-                placeholder="Enter terms content with HTML formatting..."
-                rows={15}
-                className="font-mono text-sm"
-                data-testid="terms-content-input"
-              />
-            </div>
-            <div className="p-4 bg-slate-50 rounded-lg">
-              <Label className="text-sm text-slate-500 mb-2 block">Preview:</Label>
-              <div 
-                className="prose prose-sm max-w-none"
-                dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(formData.content) }}
-              />
-            </div>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setShowDialog(false)}>
-              Cancel
-            </Button>
-            <Button
-              onClick={handleSubmit}
-              disabled={actionLoading}
-              className="bg-[#4ADE40] hover:bg-[#3dba35] text-black"
-              data-testid="save-terms-btn"
-            >
-              {actionLoading ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
-              {editingTerm ? 'Save Changes' : 'Create Version'}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      {/* Preview Dialog */}
-      <Dialog open={showPreviewDialog} onOpenChange={setShowPreviewDialog}>
-        <DialogContent className="max-w-2xl">
-          <DialogHeader>
-            <DialogTitle>Terms Preview</DialogTitle>
-          </DialogHeader>
-          <div className="py-4">
-            <div 
-              className="prose prose-sm max-w-none"
-              dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(previewContent) }}
-            />
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setShowPreviewDialog(false)}>
-              Close
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+          </SheetContent>
+        </Sheet>
+      )}
+      {form && (
+        <FormSheet open wide onClose={() => setForm(null)} title={form.id ? 'Change these terms' : 'New terms'} busy={busy} onSave={save} testid="terms-form">
+          <Field label="Name"><input value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} className={inputCls} placeholder="Standard terms" data-testid="terms-title" /></Field>
+          <Field label="Printed on"><select value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} className={inputCls} data-testid="terms-kind-select">{KINDS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></Field>
+          <Group label="Language"><Choice options={LANG} value={form.language} onChange={(v) => setForm({ ...form, language: v })} testid="terms-language" /></Group>
+          <Field label="The terms" hint="One on each line. They are numbered when printed."><textarea rows={14} value={form.text} onChange={(e) => setForm({ ...form, text: e.target.value })} className={`${inputCls} h-auto py-2 leading-relaxed`} data-testid="terms-text" /></Field>
+        </FormSheet>
+      )}
     </div>
   );
 }

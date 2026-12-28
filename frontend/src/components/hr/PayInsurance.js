@@ -9,7 +9,7 @@ import { Input } from '../ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../ui/dialog';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '../ui/sheet';
-import { Card, Chip, Empty, Field, FileAttach, Loading, errText, fmtDate, inr, inputCls, todayISO } from '../kit/PageBits';
+import { Card, Chip, Empty, Field, FileAttach, Loading, errText, fmtDate, inr, inputCls, todayISO, box } from '../kit/PageBits';
 import { CLAIM_STATUS, COVER, POLICY_KIND, PersonPick, StatusChip, n0 } from './payBits';
 
 function PolicyDialog({ open, initial, onOpenChange, onSaved }) {
@@ -90,7 +90,7 @@ function MemberDialog({ policy, member, people, onOpenChange, onSaved }) {
               <div key={i} className="grid grid-cols-[minmax(0,1fr)_6.5rem_8.5rem_2.5rem] gap-1.5">
                 <Input value={d.name} onChange={(e) => setF((x) => ({ ...x, dependants: x.dependants.map((y, j) => (j === i ? { ...y, name: e.target.value } : y)) }))} placeholder="Name" className="h-10" />
                 <Input value={d.relation} onChange={(e) => setF((x) => ({ ...x, dependants: x.dependants.map((y, j) => (j === i ? { ...y, relation: e.target.value } : y)) }))} placeholder="Relation" className="h-10" />
-                <input type="date" value={d.dob || ''} onChange={(e) => setF((x) => ({ ...x, dependants: x.dependants.map((y, j) => (j === i ? { ...y, dob: e.target.value } : y)) }))} className={`${inputCls} h-10`} aria-label="Date of birth" />
+                <input type="date" value={d.dob || ''} onChange={(e) => setF((x) => ({ ...x, dependants: x.dependants.map((y, j) => (j === i ? { ...y, dob: e.target.value } : y)) }))} className={box('h-10')} aria-label="Date of birth" />
                 <Button variant="ghost" size="icon" className="h-10 w-10" onClick={() => setF((x) => ({ ...x, dependants: x.dependants.filter((_, j) => j !== i) }))} aria-label="Remove"><Trash2 className="h-4 w-4" /></Button>
               </div>))}
             <Button variant="outline" size="sm" className="h-9 gap-1" onClick={() => setF((x) => ({ ...x, dependants: [...x.dependants, { name: '', relation: '', dob: '' }] }))}><Plus className="h-3.5 w-3.5" />Add family member</Button></div>)}
@@ -154,15 +154,15 @@ export default function PayInsurance({ people, canEdit }) {
         <ul className="grid gap-2 md:grid-cols-2">{rows.map((x) => (
           <li key={x.id}><button type="button" onClick={() => setOpenId(x.id)} className="w-full rounded-xl border border-slate-200 bg-white p-3 text-left hover:border-emerald-200" data-testid={`pay-pol-${x.id}`}>
             <div className="flex items-start justify-between gap-2"><p className="font-medium text-slate-900"><ShieldCheck className="mr-1 inline h-4 w-4 text-emerald-600" />{x.name}</p>{stateChip(x)}</div>
-            <p className="text-xs text-slate-600">{[POLICY_KIND[x.kind], x.insurer, x.policy_number].filter(Boolean).join(' · ')}</p>
-            <p className="mt-1 text-sm text-slate-700">{x.active_members} covered · {inr(x.sum_insured)} each · premium {inr(x.premium)}/yr{x.employee_share_monthly ? ` · staff pay ${inr(x.employee_share_monthly)}/mo` : ''}</p>
+            <p className="text-xs text-slate-600">{[POLICY_KIND[x.kind], x.insurer, x.policy_number].filter(Boolean).join(', ')}</p>
+            <p className="mt-1 text-sm text-slate-700">{x.active_members} covered, {inr(x.sum_insured)} each, premium {inr(x.premium)}/yr{x.employee_share_monthly ? `, staff pay ${inr(x.employee_share_monthly)}/mo` : ''}</p>
           </button></li>))}</ul>)}
       {p && (
         <Sheet open onOpenChange={(o) => !o && setOpenId(null)}>
           <SheetContent side="right" className="w-full overflow-y-auto sm:max-w-xl" data-testid="pay-pol-sheet">
             <div className="space-y-4">
               <SheetHeader className="space-y-1 text-left"><SheetTitle className="flex flex-wrap items-center gap-2">{p.name}{stateChip(p)}</SheetTitle>
-                <SheetDescription>{[POLICY_KIND[p.kind], p.insurer, p.policy_number && `No. ${p.policy_number}`, `${fmtDate(p.start_date)} – ${fmtDate(p.end_date)}`].filter(Boolean).join(' · ')}</SheetDescription></SheetHeader>
+                <SheetDescription>{[POLICY_KIND[p.kind], p.insurer, p.policy_number && `No. ${p.policy_number}`, `${fmtDate(p.start_date)} – ${fmtDate(p.end_date)}`].filter(Boolean).join(', ')}</SheetDescription></SheetHeader>
               <div className="flex flex-wrap gap-2 text-sm">
                 {p.tpa && <span className="rounded-lg bg-slate-50 px-2 py-1">TPA: {p.tpa}</span>}
                 {p.helpline && <a href={`tel:${p.helpline.replace(/\s/g, '')}`} className="rounded-lg bg-emerald-50 px-2 py-1 text-emerald-800">Call {p.helpline}</a>}
@@ -174,7 +174,7 @@ export default function PayInsurance({ people, canEdit }) {
                 {p.members.length === 0 ? <p className="text-xs text-slate-400">Nobody yet</p> : <ul className="divide-y divide-slate-100 text-sm">{p.members.map((m) => (
                   <li key={m.id} className="flex items-start justify-between gap-2 py-2">
                     <span className="min-w-0"><span className="block font-medium text-slate-900">{m.name || 'Someone who left'} {m.removed_on && <Chip><UserMinus className="h-3 w-3" />removed {fmtDate(m.removed_on, { day: 'numeric', month: 'short' })}</Chip>}</span>
-                      <span className="block text-xs text-slate-600">{[COVER[m.cover], m.member_number, m.sum_insured ? inr(m.sum_insured) : null].filter(Boolean).join(' · ')}</span>
+                      <span className="block text-xs text-slate-600">{[COVER[m.cover], m.member_number, m.sum_insured ? inr(m.sum_insured) : null].filter(Boolean).join(', ')}</span>
                       {m.dependants?.length > 0 && <span className="block text-[11px] text-slate-500">{m.dependants.map((d) => `${d.name}${d.relation ? ` (${d.relation})` : ''}`).join(', ')}</span>}</span>
                     {canEdit && <Button size="icon" variant="ghost" className="h-8 w-8 shrink-0" aria-label="Edit cover" onClick={() => setDlg({ kind: 'member', item: m })}><Pencil className="h-3.5 w-3.5" /></Button>}
                   </li>))}</ul>}
@@ -182,8 +182,8 @@ export default function PayInsurance({ people, canEdit }) {
               <Card title={`Claims (${p.claims.length})`} action={canEdit && p.members.length > 0 && <Button size="sm" variant="outline" className="h-8 gap-1" onClick={() => setDlg({ kind: 'claim' })}><Plus className="h-3.5 w-3.5" />Record</Button>}>
                 {p.claims.length === 0 ? <p className="text-xs text-slate-400">None</p> : <ul className="divide-y divide-slate-100 text-sm">{p.claims.map((c) => (
                   <li key={c.id} className="flex items-start justify-between gap-2 py-2">
-                    <span className="min-w-0"><span className="block font-medium">{c.name}{c.patient ? ` · ${c.patient}` : ''}</span><span className="block text-xs text-slate-600">{[c.hospital, c.admitted_on && fmtDate(c.admitted_on)].filter(Boolean).join(' · ')}</span>
-                      <span className="text-[11px] text-slate-500">claimed {inr(c.amount_claimed)}{c.amount_settled ? ` · settled ${inr(c.amount_settled)}` : ''}</span></span>
+                    <span className="min-w-0"><span className="block font-medium">{c.name}{c.patient ? `, ${c.patient}` : ''}</span><span className="block text-xs text-slate-600">{[c.hospital, c.admitted_on && fmtDate(c.admitted_on)].filter(Boolean).join(', ')}</span>
+                      <span className="text-[11px] text-slate-500">claimed {inr(c.amount_claimed)}{c.amount_settled ? `, settled ${inr(c.amount_settled)}` : ''}</span></span>
                     <span className="flex shrink-0 items-center gap-1"><StatusChip map={CLAIM_STATUS} value={c.status} />{canEdit && <Button size="icon" variant="ghost" className="h-8 w-8" aria-label="Update claim" onClick={() => setDlg({ kind: 'claim', item: c })}><Pencil className="h-3.5 w-3.5" /></Button>}</span>
                   </li>))}</ul>}
               </Card>

@@ -70,5 +70,18 @@ assert(roundCash(96351, { rounding_step: 10, rounding_mode: 'up' }) === 96360, '
 assert(roundCash(96351, { rounding_step: 100, rounding_mode: 'down' }) === 96300, 'roundCash down to nearest 100');
 assert(roundCash(96351.4, { rounding_step: 1, rounding_mode: 'nearest' }) === 96351, 'roundCash nearest rupee');
 
+// Dec 2026: GST on the selling price, groups kept off the paper still in the price, the panels really chosen named
+{
+  const one = { price: 119416, cost_estimation: { system_cost: 0, taxable_total: 101200, total_gst: 18216, gross_total: 119416 }, selected_items: [
+    { name: 'Panel', quantity: 1, unit_price: 80000, margin_percentage: 10, gst_percentage: 18 }, { name: 'Meter', quantity: 1, unit_price: 12000, margin_percentage: 10, gst_percentage: 18, addon_group: 'Quiet' }] };
+  const a = buildKitPresentation(one, { rounding_step: 1 }, [{ name: 'Quiet', show_on_pdf: false }]);
+  assert(a.totals.gst === 18216, 'GST is charged on cost + margin');
+  assert(a.addonGroupLines.length === 0 && a.systemLine.price === 101200, 'a hidden group stays in the price');
+  assert(Math.abs(a.parts.roundOff) < 0.5, 'nothing is left over for a "round off"');
+  const sys = { price: 200000, custom_fields: { proposed_solution: { panel_item_id: 'p', inverter_item_id: 'i', panel_count: 6, _quick: { panel_wattage_w: 540 } } }, cost_estimation: { system_cost: 150000, system_gst: 10000, system_lines: { panels: { amount: 90000 }, inverter: { amount: 60000 } } }, selected_items: [{ name: 'MC4 pair', quantity: 4, unit_price: 100 }] };
+  const b = buildKitPresentation(sys, {}, [], { p: 'Avada panel', i: 'Asha 3 kW' });
+  assert(JSON.stringify(b.systemLine.inclusions) === JSON.stringify(['6 × Avada panel, 540 W each', 'Asha 3 kW', '4 × MC4 pair']), 'the system and the extra items are both listed');
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail === 0 ? 0 : 1);

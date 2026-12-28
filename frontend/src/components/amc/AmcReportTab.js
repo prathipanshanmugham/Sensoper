@@ -1,103 +1,38 @@
-/* AMC report: pick the period, read the numbers, download PDF / Excel. */
-import { useCallback, useEffect, useState } from 'react';
+/* The maintenance report for a period, to read or to download. */
+import { useEffect, useState } from 'react';
+import { Download } from 'lucide-react';
 import { toast } from 'sonner';
-import { FileSpreadsheet, FileText, Loader2 } from 'lucide-react';
-import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { amcAPI } from '../../utils/api';
+import { useAuth } from '../../contexts/AuthContext';
 import { Button } from '../ui/button';
-import { Input } from '../ui/input';
-import { Label } from '../ui/label';
-import Can from '../Can';
-import { inr } from './amcCommon';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../ui/dropdown-menu';
+import { Card, Loading, errText, fmtDate } from '../kit/PageBits';
+import { money, usePeriod } from '../accounts/bits';
+import { qty } from '../stock/ItemPicker';
 import { amcReportExcel, amcReportPDF } from '../../utils/amcPdf';
 
-import { errText } from '../kit/PageBits';
-const BLUE = '#2a78d6', ORANGE = '#eb6834';
-const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;  // local date, not UTC
-const monthLabel = (k) => new Date(`${k}-01T00:00:00`).toLocaleDateString('en-IN', { month: 'short' });
-
-function Tile({ label, value, testid }) {
-  return (
-    <div className="rounded-xl border border-slate-200 bg-white p-3" data-testid={testid}>
-      <p className="font-['Outfit'] text-xl font-bold tabular-nums text-slate-900">{value}</p>
-      <p className="text-[11px] text-slate-500">{label}</p>
-    </div>
-  );
-}
+const Rows = ({ title, rows, cols }) => (!rows.length ? null : (
+  <Card title={title} className="!px-0 !pb-0 [&>div:first-child]:px-4"><div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr className="border-b border-slate-200 text-xs text-slate-500">{cols.map(([h, , right]) => <th key={h} scope="col" className={`whitespace-nowrap px-4 py-2 font-medium ${right ? 'text-right' : 'text-left'}`}>{h}</th>)}</tr></thead>
+    <tbody className="divide-y divide-slate-100">{rows.map((r, i) => <tr key={i}>{cols.map(([h, get, right]) => <td key={h} className={`whitespace-nowrap px-4 py-2 text-slate-800 ${right ? 'text-right tabular-nums' : ''}`}>{get(r) || '—'}</td>)}</tr>)}</tbody></table></div></Card>
+));
 
 export default function AmcReportTab() {
-  const today = new Date();
-  const [start, setStart] = useState(iso(new Date(today.getFullYear(), today.getMonth() - 11, 1)));
-  const [end, setEnd] = useState(iso(today));
-  const [rep, setRep] = useState(null);
-  const [busy, setBusy] = useState('');
-  const load = useCallback(() => {
-    setRep(null);
-    amcAPI.report({ start, end }).then((r) => setRep(r.data)).catch((e) => { toast.error(errText(e, 'Could not load the report')); setRep(false); });
-  }, [start, end]);
-  useEffect(() => { load(); }, [load]);
-
-  const pdf = async () => {
-    setBusy('pdf');
-    try {
-      let cp = {};
-      try { cp = (await amcAPI.brand()).data || cp; } catch { /* name only */ }   // the company chosen in AMC settings
-      await amcReportPDF(rep, { companyProfile: cp });
-    } catch (e) { console.error(e); toast.error('Could not make the PDF'); } finally { setBusy(''); }
-  };
-
-  const s = rep?.summary;
-  const chart = (rep?.monthly || []).map((m) => ({ month: monthLabel(m.month), 'New contracts': m.new_contracts, Renewals: m.renewals }));
+  const { can } = useAuth();
+  const [params, picker] = usePeriod('fy', 'amc-report-period');
+  const [r, setR] = useState(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { let off = false; amcAPI.report({ start: params.date_from, end: params.date_to }).then((x) => { if (!off) setR(x.data); }).catch((e) => toast.error(errText(e, 'Could not load the report'))); return () => { off = true; }; }, [params]);
+  const pdf = async () => { setBusy(true); try { let cp = {}; try { cp = (await amcAPI.brand()).data || cp; } catch { /* the name is enough */ } await amcReportPDF(r, { companyProfile: cp }); } catch (e) { console.error(e); toast.error('Could not make the PDF'); } finally { setBusy(false); } };
+  const s = r?.summary, d = (k) => (x) => fmtDate(x[k]);
   return (
     <div className="space-y-4" data-testid="amc-report-tab">
-      <div className="flex flex-wrap items-end gap-2 rounded-xl border border-slate-200 bg-white p-3">
-        <div className="space-y-1"><Label className="text-xs">From</Label><Input type="date" value={start} max={end} onChange={(e) => setStart(e.target.value)} className="h-10" data-testid="amc-report-start" /></div>
-        <div className="space-y-1"><Label className="text-xs">To</Label><Input type="date" value={end} min={start} onChange={(e) => setEnd(e.target.value)} className="h-10" data-testid="amc-report-end" /></div>
-        <div className="ml-auto flex gap-2">
-          <Can module="module_amc" action="export"><Button variant="outline" className="h-10 gap-1.5" onClick={pdf} disabled={!rep || busy === 'pdf'} data-testid="amc-report-pdf">{busy === 'pdf' ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileText className="h-4 w-4" />}PDF</Button></Can>
-          <Can module="module_amc" action="export"><Button variant="outline" className="h-10 gap-1.5" onClick={() => amcReportExcel(rep)} disabled={!rep} data-testid="amc-report-excel"><FileSpreadsheet className="h-4 w-4" />Excel</Button></Can>
-        </div>
-      </div>
-      {rep === null && <div className="flex justify-center py-10"><Loader2 className="h-6 w-6 animate-spin text-slate-400" /></div>}
-      {rep && (
-        <>
-          <p className="text-sm text-slate-600">{new Date(rep.period.start).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })} – {new Date(rep.period.end).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</p>
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-            <Tile label="Active contracts" value={s.active_contracts} testid="amc-rep-active" />
-            <Tile label="Yearly value" value={inr(s.yearly_value)} testid="amc-rep-value" />
-            <Tile label="kW under AMC" value={s.capacity_kw} />
-            <Tile label="New · renewed · cancelled" value={`${s.new_contracts} · ${s.renewals} · ${s.cancelled}`} />
-            <Tile label="Visits done · planned" value={`${s.visits_done} · ${s.visits_scheduled}`} />
-            <Tile label="Visits overdue" value={s.visits_overdue} />
-            <Tile label="Customers to offer AMC" value={s.offers_due} testid="amc-rep-offers" />
-            <Tile label={`Quotes won (of ${s.quotes_made})`} value={`${s.quotes_accepted} · ${s.quote_win_pct}%`} />
-          </div>
-          <div className="rounded-xl border border-slate-200 bg-white p-3">
-            <p className="mb-2 text-sm font-semibold text-slate-900">Contracts started, month by month</p>
-            <ResponsiveContainer width="100%" height={220}>
-              <BarChart data={chart} margin={{ top: 4, right: 4, left: -20, bottom: 0 }}>
-                <CartesianGrid vertical={false} stroke="#e2e8f0" />
-                <XAxis dataKey="month" tick={{ fontSize: 11, fill: '#64748b' }} axisLine={false} tickLine={false} />
-                <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#64748b' }} axisLine={false} tickLine={false} />
-                <Tooltip cursor={{ fill: 'rgba(148,163,184,0.12)' }} />
-                <Legend wrapperStyle={{ fontSize: 12 }} />
-                <Bar dataKey="New contracts" stackId="a" fill={BLUE} radius={[0, 0, 0, 0]} />
-                <Bar dataKey="Renewals" stackId="a" fill={ORANGE} radius={[3, 3, 0, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-          {[['Renewals due in the next 60 days', rep.renewals_due, ['contract_number', 'customer', 'end_date'], ['Contract', 'Customer', 'Ends']],
-            ['Customers to offer AMC', rep.offers_due, ['customer', 'kw', 'due_on', 'quote'], ['Customer', 'kW', 'Due', 'Quote']],
-            ['Contracts', rep.contracts.slice(0, 50), ['contract_number', 'customer', 'plan', 'end_date', 'status'], ['Contract', 'Customer', 'Plan', 'Ends', 'Status']]]
-            .filter(([, rows]) => rows.length).map(([title, rows, keys, heads]) => (
-              <div key={title} className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
-                <p className="border-b border-slate-100 px-4 py-2.5 text-sm font-semibold text-slate-900">{title} <span className="font-normal text-slate-400">({rows.length})</span></p>
-                <table className="w-full text-xs"><thead className="bg-slate-50 text-slate-500"><tr>{heads.map((h) => <th key={h} className="p-2 text-left font-medium">{h}</th>)}</tr></thead>
-                  <tbody className="divide-y divide-slate-100">{rows.map((r, i) => <tr key={i}>{keys.map((k) => <td key={k} className="p-2 text-slate-700">{r[k] ?? '—'}</td>)}</tr>)}</tbody></table>
-              </div>
-            ))}
-        </>
-      )}
+      <div className="flex flex-wrap items-end justify-between gap-2">{picker}{r && can('module_amc', 'export') && <DropdownMenu><DropdownMenuTrigger asChild><Button variant="outline" className="h-11" disabled={busy} data-testid="amc-report-download"><Download className="mr-1.5 h-4 w-4" />Download</Button></DropdownMenuTrigger><DropdownMenuContent align="end"><DropdownMenuItem onSelect={() => amcReportExcel(r)} data-testid="amc-report-excel">Excel</DropdownMenuItem><DropdownMenuItem onSelect={pdf} data-testid="amc-report-pdf">PDF</DropdownMenuItem></DropdownMenuContent></DropdownMenu>}</div>
+      {!r ? <Loading /> : <>
+        <div className="grid gap-4 md:grid-cols-2">{[['In this period', [['New contracts', s.new_contracts], ['Renewed', s.renewals], ['Cancelled', s.cancelled], ['Money received', money(s.collected)], ['Visits done', s.visits_done], ['Quotations made', s.quotes_made], ['Quotations won', `${s.quotes_accepted}${s.quote_win_pct == null ? '' : ` (${s.quote_win_pct}% of those decided)`}`]]], ['Today', [['Running contracts', s.active_contracts], ['Looked after', `${qty(s.capacity_kw)} kW`], ['Worth a year, before GST', money(s.yearly_value)], ['To collect', money(s.outstanding)], ['Visits late', s.visits_overdue], ['Ending in 60 days', s.renewals_due_60d], ['Customers to offer one to', s.offers_due]]]].map(([title, rows]) => <Card key={title} title={title}><dl className="divide-y divide-slate-100 text-sm">{rows.map(([k, v]) => <div key={k} className="flex justify-between gap-3 py-2"><dt className="text-slate-600">{k}</dt><dd className="font-medium tabular-nums text-slate-900">{v}</dd></div>)}</dl></Card>)}</div>
+        <Rows title="Ending in 60 days" rows={r.renewals_due} cols={[['Customer', (x) => x.customer], ['Contract', (x) => x.contract_number], ['Ends', d('end_date')], ['Yearly price', (x) => money(x.yearly_value), true]]} />
+        <Rows title="Contracts" rows={r.contracts} cols={[['Customer', (x) => x.customer], ['Contract', (x) => x.contract_number], ['Plan', (x) => x.plan], ['Ends', d('end_date')], ['Now', (x) => x.status], ['Yearly price', (x) => money(x.yearly_value), true], ['Received', (x) => money(x.collected), true], ['To collect', (x) => money(x.outstanding), true]]} />
+        <Rows title="Visits" rows={r.visits} cols={[['Day', d('date')], ['Customer', (x) => x.customer], ['Who went', (x) => x.technician], ['', (x) => ({ completed: 'Done', scheduled: 'Planned', overdue: 'Late' }[x.status] || x.status)]]} />
+      </>}
     </div>
   );
 }

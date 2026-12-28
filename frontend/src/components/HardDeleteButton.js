@@ -1,81 +1,46 @@
+/* "Delete for good": takes a record out of every list and report and undoes what it did (stock, money owed, payments).
+ * A copy with the reason stays in the Activity log. Managers send a request instead; an admin decides it under Approvals. */
 import { useState } from 'react';
+import { Loader2, Trash2 } from 'lucide-react';
+import { toast } from 'sonner';
 import { Button } from './ui/button';
-import { Label } from './ui/label';
-import { Textarea } from './ui/textarea';
-import { Checkbox } from './ui/checkbox';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from './ui/dialog';
-import { hardDeleteAPI, approvalsAPI } from '../utils/api';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from './ui/dialog';
+import { approvalsAPI, hardDeleteAPI } from '../utils/api';
 import { useAuth } from '../contexts/AuthContext';
-import { AlertTriangle, Loader2, Trash2 } from 'lucide-react';
+import { Field, errText, inputCls } from './kit/PageBits';
 
-import { errText } from './kit/PageBits';
-/**
- * Admin-only permanent-deletion button. Wraps a confirmation dialog that captures a reason
- * and, when the backend flags GST-reporting risk, a second acknowledgement checkbox.
- * Distinct from cancellation/reversal — this permanently removes the record while preserving
- * a full snapshot in the audit log.
- */
-export default function HardDeleteButton({ type, id, label = 'Hard Delete', onDeleted, testid }) {
+export default function HardDeleteButton({ type, id, label = 'Delete for good', onDeleted, testid, className = '' }) {
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState('');
-  const [ackGst, setAckGst] = useState(false);
-  const [needsGstAck, setNeedsGstAck] = useState(false);
+  const [ack, setAck] = useState(false);
+  const [filed, setFiled] = useState(null);        // the server says its GST return has probably gone in
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-
-  const apiFor = { sale: hardDeleteAPI.sale, purchase_order: hardDeleteAPI.purchaseOrder, delivery: hardDeleteAPI.delivery }[type];
   const { isAdmin } = useAuth();
-  // Iter 53: managers don't delete directly — they file a deletion request that lands in the admin's Approvals inbox
-  const requestOnly = !isAdmin;
-
-  const doDelete = async () => {
-    setError('');
-    if (!reason || reason.trim().length < 3) { setError('A reason is required'); return; }
+  const call = { sale: hardDeleteAPI.sale, purchase_order: hardDeleteAPI.purchaseOrder, delivery: hardDeleteAPI.delivery }[type];
+  const close = () => { setOpen(false); setReason(''); setAck(false); setFiled(null); };
+  const go = async () => {
+    if (reason.trim().length < 3) { toast.error('Say why it is being deleted'); return; }
     setBusy(true);
     try {
-      if (requestOnly) {
-        await approvalsAPI.create({ type: 'deletion', entity_type: type, entity_id: id, description: reason.trim(), data_payload: { gst_warning_acknowledged: ackGst } });
-        setOpen(false); setReason(''); onDeleted && onDeleted();
-        window.alert('Deletion request sent to an admin for approval — track it under Approvals.');
-        return;
-      }
-      await apiFor(id, { reason: reason.trim(), gst_warning_acknowledged: ackGst });
-      setOpen(false); setReason(''); setAckGst(false); setNeedsGstAck(false);
-      onDeleted && onDeleted();
+      if (!isAdmin) {
+        await approvalsAPI.create({ type: 'deletion', entity_type: type, entity_id: id, description: reason.trim(), data_payload: { gst_warning_acknowledged: ack } });
+        toast.success('Sent to an admin. You can follow it under Approvals.');
+      } else { await call(id, { reason: reason.trim(), gst_warning_acknowledged: ack }); toast.success('Deleted'); }
+      close(); onDeleted?.();
     } catch (e) {
-      if (e.response?.status === 409) { setNeedsGstAck(true); setError(e.response.data?.detail || 'Please acknowledge the GST warning'); }
-      else setError(errText(e, 'Delete failed'));
+      if (e.response?.status === 409 && !ack) setFiled(errText(e, 'Its GST return has probably been filed already.'));
+      else toast.error(errText(e, 'Could not delete it'));
     } finally { setBusy(false); }
   };
-
   return (
     <>
-      <Button variant="outline" size="sm" onClick={() => setOpen(true)} className="h-8 text-xs text-red-600 border-red-200 hover:bg-red-50 gap-1" data-testid={testid || `hard-delete-${type}-${id}`}>
-        <Trash2 className="h-3.5 w-3.5" />{requestOnly && label ? "Request deletion" : label}
-      </Button>
-      <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent data-testid={`hard-delete-dialog-${type}`}>
-          <DialogHeader><DialogTitle className="flex items-center gap-2 text-red-700"><AlertTriangle className="h-5 w-5" />Permanent Deletion</DialogTitle></DialogHeader>
-          <div className="space-y-3 py-2">
-            <p className="text-xs text-slate-600">This removes the record permanently. Stock and credit side-effects will be reversed. A full snapshot with your reason is preserved in the audit log — nothing is unrecoverable, only removed from live views.</p>
-            {error && <div className="p-2 text-xs text-red-700 bg-red-50 border border-red-200 rounded">{error}</div>}
-            <div className="space-y-1">
-              <Label className="text-xs">Reason (required)</Label>
-              <Textarea rows={2} value={reason} onChange={e => setReason(e.target.value)} placeholder="e.g. Duplicate entry, wrong project selected" data-testid="hard-delete-reason" />
-            </div>
-            {needsGstAck && (
-              <label className="flex items-start gap-2 text-xs p-2 border rounded bg-amber-50 border-amber-200" data-testid="gst-ack-label">
-                <Checkbox checked={ackGst} onCheckedChange={setAckGst} data-testid="gst-ack-checkbox" />
-                <span>This record is old enough to have been filed with GST. Deleting it will create a mismatch between the filing and the system. I understand and want to proceed.</span>
-              </label>
-            )}
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
-            <Button className="bg-red-600 hover:bg-red-700 text-white" onClick={doDelete} disabled={busy || (needsGstAck && !ackGst)} data-testid="confirm-hard-delete-btn">
-              {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Delete Permanently'}
-            </Button>
-          </DialogFooter>
+      <Button variant="ghost" onClick={() => setOpen(true)} className={`h-10 text-rose-700 ${className}`} aria-label={label || 'Delete for good'} data-testid={testid || `hard-delete-${type}-${id}`}><Trash2 className={`h-4 w-4 ${label ? 'mr-1.5' : ''}`} />{label && (isAdmin ? label : 'Ask to delete')}</Button>
+      <Dialog open={open} onOpenChange={(o) => (o ? setOpen(true) : close())}>
+        <DialogContent className="max-w-md" data-testid={`hard-delete-dialog-${type}`}>
+          <DialogHeader className="text-left"><DialogTitle className="font-['Outfit']">{isAdmin ? 'Delete it for good?' : 'Ask an admin to delete it?'}</DialogTitle><DialogDescription className="text-sm text-slate-600">It leaves every list and report, and stock and money go back as if it was never entered. A copy with your reason stays in the Activity log.</DialogDescription></DialogHeader>
+          <Field label="Why?"><input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Entered twice" className={inputCls} data-testid="hard-delete-reason" /></Field>
+          {filed && <label className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950" data-testid="gst-ack-label"><input type="checkbox" className="mt-0.5 h-4 w-4 accent-amber-600" checked={ack} onChange={(e) => setAck(e.target.checked)} data-testid="gst-ack-checkbox" /><span>{filed} Delete it anyway.</span></label>}
+          <DialogFooter className="flex-row justify-end gap-2"><Button variant="outline" className="h-11" onClick={close}>Keep it</Button><Button variant="destructive" className="h-11" onClick={go} disabled={busy || (filed && !ack)} data-testid="confirm-hard-delete-btn">{busy && <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />}{isAdmin ? 'Delete for good' : 'Send the request'}</Button></DialogFooter>
         </DialogContent>
       </Dialog>
     </>

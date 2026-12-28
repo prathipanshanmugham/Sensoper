@@ -29,7 +29,7 @@ function summary(r) {
   if (r.removed) bits.push(`${r.removed} removed (gone from Odoo)`);
   if (r.retired) bits.push(`${r.retired} kept but marked (used here)`);
   if (r.errors) bits.push(`${r.errors} couldn’t come in`);
-  return bits.length ? bits.join(' · ') : 'Nothing new';
+  return bits.length ? bits.join(', ') : 'Nothing new';
 }
 
 function ConnectionCard({ s, onSaved, isAdmin }) {
@@ -64,15 +64,15 @@ function ConnectionCard({ s, onSaved, isAdmin }) {
       {s.has_key && !editing ? (
         <div className="space-y-3 text-sm">
           <p className="text-slate-700">
-            <b className="text-slate-900">{s.url}</b>{s.odoo_version ? ` — Odoo ${s.odoo_version}` : ''}{s.odoo_user ? `, as ${s.odoo_user}` : ''}{s.odoo_company ? ` (${s.odoo_company})` : ''}
-            <span className="block text-xs text-slate-500">Key …{s.key_last4} saved {fmtDate(s.key_saved_at)}{s.key_saved_by ? ` by ${s.key_saved_by}` : ''} · {s.api === 'json2' ? 'JSON-2 API' : 'JSON-RPC API'}{s.database ? ` · database ${s.database}` : ''}</span>
+            <b className="text-slate-900">{s.url}</b>{s.odoo_version ? `. Odoo ${s.odoo_version}` : ''}{s.odoo_user ? `, as ${s.odoo_user}` : ''}{s.odoo_company ? ` (${s.odoo_company})` : ''}
+            <span className="block text-xs text-slate-500">Key …{s.key_last4} saved {fmtDate(s.key_saved_at)}{s.key_saved_by ? ` by ${s.key_saved_by}` : ''}, {s.api === 'json2' ? 'JSON-2 API' : 'JSON-RPC API'}{s.database ? `, database ${s.database}` : ''}</span>
           </p>
           {s.last_error && <p className="rounded-md bg-rose-50 px-3 py-2 text-rose-800" data-testid="odoo-error">{s.last_error}</p>}
-          {age >= 75 && <p className="rounded-md bg-amber-50 px-3 py-2 text-amber-900">Odoo keys last at most 3 months. This one is {age} days old — make a new key in Odoo and paste it here before it stops.</p>}
+          {age >= 75 && <p className="rounded-md bg-amber-50 px-3 py-2 text-amber-900">Odoo keys last at most 3 months. This one is {age} days old. Make a new key in Odoo and paste it here before it stops.</p>}
           {test && (
             <p className="rounded-md bg-slate-50 px-3 py-2 text-slate-700" data-testid="odoo-test-result">
-              In Odoo now: {Object.entries(test.counts || {}).map(([k, v]) => `${v ?? '—'} ${{ contacts: 'contacts', products: 'products', leads: 'CRM leads', orders: 'quotations & orders' }[k]}`).join(' · ')}
-              {(test.missing || []).length > 0 && <span className="block text-xs text-amber-800">{test.missing.join(' · ')}</span>}
+              In Odoo now: {Object.entries(test.counts || {}).map(([k, v]) => `${v ?? '—'} ${{ contacts: 'contacts', products: 'products', leads: 'CRM leads', orders: 'quotations & orders' }[k]}`).join(', ')}
+              {(test.missing || []).length > 0 && <span className="block text-xs text-amber-800">{test.missing.join(', ')}</span>}
             </p>
           )}
           <div className="flex flex-wrap gap-2">
@@ -147,7 +147,7 @@ export default function OdooSyncPage() {
           clearInterval(poll.current);
           const fails = (r.data.errors || []).length;
           if (r.data.status === 'failed') toast.error(r.data.error || 'The sync stopped', { duration: 8000 });
-          else toast.success(fails ? `Sync finished — ${fails} record${fails === 1 ? '' : 's'} couldn’t come in` : 'Sync finished');
+          else toast.success(fails ? `Sync finished: ${fails} record${fails === 1 ? '' : 's'} couldn’t come in` : 'Sync finished');
           load();
         }
       } catch { /* keep polling */ }
@@ -182,13 +182,13 @@ export default function OdooSyncPage() {
   const anyOn = (s.presets || []).some((p) => s.syncs?.[p.key]?.enabled) || (s.tables || []).length > 0;
   const counts = s.counts || {};
   const n = (v, one, many) => `${v || 0} ${v === 1 ? one : many}`;
-  const countText = { contacts: `${n(counts.customers, 'customer', 'customers')} · ${n(counts.vendors, 'vendor', 'vendors')}`, products: n(counts.products, 'item', 'items'),
-    leads: n(counts.leads, 'lead', 'leads'), orders: `${n(counts.orders, 'quotation', 'quotations')} · ${n(counts.sales, 'confirmed sale', 'confirmed sales')}`,
+  const countText = { contacts: `${n(counts.customers, 'customer', 'customers')}, ${n(counts.vendors, 'vendor', 'vendors')}`, products: n(counts.products, 'item', 'items'),
+    leads: n(counts.leads, 'lead', 'leads'), orders: `${n(counts.orders, 'quotation', 'quotations')}, ${n(counts.sales, 'confirmed sale', 'confirmed sales')}`,
     purchases: n(counts.purchases, 'purchase order', 'purchase orders') };
 
   return (
     <div className="mx-auto max-w-6xl space-y-4 p-4 sm:p-6" data-testid="odoo-page">
-      <PageHeader icon={CloudDownload} title="Odoo sync" sub="Copies Odoo into Sensoper — only active records. Deleted or archived in Odoo → removed here (kept and marked if Sensoper work depends on it). Nothing in Odoo is ever changed." />
+      <PageHeader icon={CloudDownload} title="Odoo sync" sub="Copies Odoo into Sensoper. Only active records. Deleted or archived in Odoo → removed here (kept and marked if Sensoper work depends on it). Nothing in Odoo is ever changed." />
 
       <ConnectionCard s={s} isAdmin={isAdmin} onSaved={load} />
 
@@ -199,7 +199,7 @@ export default function OdooSyncPage() {
             <span><b className="font-medium text-slate-900">Sync every hour</b><span className="block text-xs text-slate-500">{s.auto_hourly ? (s.next_auto_at ? `Next about ${when(s.next_auto_at)}` : 'Starts within the hour') : 'Only when someone presses Sync'}</span></span>
           </label>
           <div className="ml-auto flex items-center gap-3">
-            {s.last_run && !running && <span className="hidden text-xs text-slate-500 sm:block">Last sync {when(s.last_run.started_at)} — {{ done: 'done', partial: 'done, with problems', failed: 'stopped' }[s.last_run.status] || s.last_run.status}</span>}
+            {s.last_run && !running && <span className="hidden text-xs text-slate-500 sm:block">Last sync {when(s.last_run.started_at)}: {{ done: 'done', partial: 'done, with problems', failed: 'stopped' }[s.last_run.status] || s.last_run.status}</span>}
             {canRun && (
               <Button onClick={() => run('all')} disabled={running || !anyOn || !!busy} className="h-10 gap-1.5 bg-emerald-600 text-white hover:bg-emerald-700" data-testid="odoo-sync-all">
                 {running ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}{running ? 'Syncing…' : 'Sync everything now'}
@@ -226,7 +226,7 @@ export default function OdooSyncPage() {
                 <p className="mt-2 text-sm text-slate-600">{p.what}</p>
                 <div className="mt-3 space-y-1 text-xs">
                   <p className="text-slate-700"><Link to={WHERE[p.key]} className="font-medium text-emerald-700 hover:underline">{countText[p.key]}</Link> in Sensoper from Odoo
-                    {(cfg.extra_fields || []).length > 0 && <span className="text-slate-500"> · {cfg.extra_fields.length} extra field{cfg.extra_fields.length === 1 ? '' : 's'}</span>}</p>
+                    {(cfg.extra_fields || []).length > 0 && <span className="text-slate-500">, {cfg.extra_fields.length} extra field{cfg.extra_fields.length === 1 ? '' : 's'}</span>}</p>
                   {pr ? (
                     <div>
                       <div className="h-1.5 overflow-hidden rounded-full bg-slate-100"><div className="h-full bg-emerald-500 transition-all" style={{ width: `${pr.total ? Math.min(100, Math.round((pr.done / pr.total) * 100)) : 5}%` }} /></div>
@@ -251,7 +251,7 @@ export default function OdooSyncPage() {
         <section className="rounded-xl border border-slate-200 bg-white p-4" data-testid="odoo-tables">
           <div className="mb-3 flex flex-wrap items-center gap-2">
             <Table2 className="h-5 w-5 text-slate-500" />
-            <div className="mr-auto"><h2 className="font-semibold text-slate-900">Other Odoo tables</h2><p className="text-xs text-slate-500">Invoices, payments, employees, projects, Studio and custom apps — anything else in Odoo, to look through and download here.</p></div>
+            <div className="mr-auto"><h2 className="font-semibold text-slate-900">Other Odoo tables</h2><p className="text-xs text-slate-500">Invoices, payments, employees, projects, Studio and custom apps. Anything else in Odoo, to look through and download here.</p></div>
             {canRun && <Button className="h-9 gap-1.5 bg-emerald-600 text-white hover:bg-emerald-700" onClick={() => setCatalogOpen(true)} data-testid="odoo-bring-more"><Layers className="h-4 w-4" />Bring in more of Odoo</Button>}
             {canRun && <Button variant="outline" className="h-9 gap-1.5" onClick={() => setTable(null)} data-testid="odoo-add-table"><Plus className="h-4 w-4" />Pick fields yourself</Button>}
           </div>
@@ -263,7 +263,7 @@ export default function OdooSyncPage() {
                   <li key={t.key} className="flex flex-wrap items-center gap-3 py-3" data-testid={`odoo-table-${t.key}`}>
                     <div className="min-w-0 flex-1">
                       <Link to={`/dashboard/odoo/data/${t.key}`} className="font-medium text-slate-900 hover:underline">{t.label}</Link>
-                      <p className="text-xs text-slate-500">{t.model} · {t.fields.length} fields · {t.count === 1 ? '1 record' : `${t.count || 0} records`}{pr ? ` · ${pr.done} of ${pr.total}…` : t.last_run ? ` · ${when(t.last_run.at)}: ${summary(t.last_run)}` : ''}</p>
+                      <p className="text-xs text-slate-500">{t.model}, {t.fields.length} fields, {t.count === 1 ? '1 record' : `${t.count || 0} records`}{pr ? `, ${pr.done} of ${pr.total}…` : t.last_run ? `, ${when(t.last_run.at)}: ${summary(t.last_run)}` : ''}</p>
                     </div>
                     {canRun && (
                       <div className="flex gap-1">
@@ -288,10 +288,10 @@ export default function OdooSyncPage() {
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-slate-900">{when(r.started_at)}</span>
                     <Chip tone={{ done: 'green', partial: 'amber', failed: 'red', running: 'blue' }[r.status]}>{{ done: 'Done', partial: 'Done, with problems', failed: 'Stopped', running: 'Running' }[r.status]}</Chip>
-                    <span className="text-xs text-slate-500">{r.trigger === 'hourly' ? 'every hour' : `by ${r.by}`}{r.full ? ' · checked everything' : ''}</span>
+                    <span className="text-xs text-slate-500">{r.trigger === 'hourly' ? 'every hour' : `by ${r.by}`}{r.full ? ', checked everything' : ''}</span>
                   </div>
                   <p className="mt-0.5 text-xs text-slate-600">
-                    {r.error || Object.entries(r.results || {}).map(([k, v]) => `${(s.presets || []).find((p) => p.key === k)?.label || (s.tables || []).find((t) => `table:${t.key}` === k)?.label || k}: ${summary(v)}`).join(' — ')}
+                    {r.error || Object.entries(r.results || {}).map(([k, v]) => `${(s.presets || []).find((p) => p.key === k)?.label || (s.tables || []).find((t) => `table:${t.key}` === k)?.label || k}: ${summary(v)}`).join(', ')}
                   </p>
                   {(r.errors || []).length > 0 && (
                     <details className="mt-1 text-xs text-rose-800"><summary className="cursor-pointer">{r.errors.length} problem{r.errors.length === 1 ? '' : 's'}</summary>
@@ -304,7 +304,7 @@ export default function OdooSyncPage() {
         </section>
         {canRun && (
           <p className="text-center text-xs text-slate-500">
-            Something missing? <button type="button" className="font-medium text-emerald-700 hover:underline" onClick={() => run('all', true)} disabled={running}>Check every record again</button> — slower, but it re-reads all of Odoo instead of only what changed.
+            Something missing? <button type="button" className="font-medium text-emerald-700 hover:underline" onClick={() => run('all', true)} disabled={running}>Check every record again</button>. Slower, but it re-reads all of Odoo instead of only what changed.
           </p>
         )}
       </>)}

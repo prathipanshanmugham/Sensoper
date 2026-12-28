@@ -6,7 +6,7 @@ import { loadUnicodeFont } from './pdfFont';
 
 const M = 12, PW = 210, W = PW - M * 2;
 const INK = [25, 25, 25], INK2 = [102, 102, 102], GRID = [231, 231, 231], AXIS = [194, 194, 194], PAPER = [249, 249, 249];
-const S1 = [37, 125, 224], S2 = [244, 114, 48], S3 = [0, 184, 148];
+const S1 = [37, 125, 224], S2 = [244, 114, 48], S3 = [0, 184, 148], S4 = [194, 56, 143];
 const RAMP = [[132, 185, 243], [51, 140, 237], [27, 100, 190], [14, 61, 126]];
 const RAMP5 = [[132, 185, 243], [81, 156, 237], [37, 125, 224], [27, 100, 190], [14, 61, 126]];
 const UP = [0, 108, 16], DOWN = [180, 35, 24];
@@ -25,10 +25,11 @@ const change = (cur, prev, goodUp = true) => {
   if (Math.abs(pct) < 0.5) return { text: 'same', color: INK2 };
   return { text: `${pct > 0 ? '+' : '−'}${Math.abs(pct).toFixed(Math.abs(pct) >= 100 ? 0 : 1)}%`, color: (pct > 0) === goodUp ? UP : DOWN };
 };
+const day = (d) => new Date(`${d}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
 const month = (m) => new Date(`${m}-01T00:00:00`).toLocaleDateString('en-IN', { month: 'short' });
 
 export async function generateCeoSummaryPDF({ data, company = {}, locationLabel = '' }) {
-  const doc = new jsPDF({ unit: 'mm', format: 'a4' });
+  const doc = new jsPDF({ unit: 'mm', format: 'a4', compress: true });
   const F = await loadUnicodeFont(doc);
   const h = data.headline;
   const name = company.company_name || 'Sensoper Controls & Renewables';
@@ -40,7 +41,7 @@ export async function generateCeoSummaryPDF({ data, company = {}, locationLabel 
 
   // header
   text('CEO report', M, 16, { size: 18, bold: true });
-  text(`${data.period.label} · compared with ${data.period.prev_label}`, M, 22.5, { size: 8.5, color: INK2 });
+  text(`${data.period.label}, compared with ${data.period.prev_label}`, M, 22.5, { size: 8.5, color: INK2 });
   text(name, PW - M, 14, { size: 8, bold: true, align: 'right' });
   text(locationLabel || 'All branches', PW - M, 18.5, { size: 7.5, color: INK2, align: 'right' });
   text(`Made ${new Date().toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}`, PW - M, 22.5, { size: 7, color: INK2, align: 'right' });
@@ -63,10 +64,11 @@ export async function generateCeoSummaryPDF({ data, company = {}, locationLabel 
   // tiles
   const tiles = [
     ['Money received', compact(h.received.value), change(h.received.value, h.received.prev)],
-    ['Gross profit', compact(h.gross_profit.value), change(h.gross_profit.value, h.gross_profit.prev)],
+    [`Gross profit${h.gross_profit.margin_pct != null ? `, ${h.gross_profit.margin_pct}%` : ''}`, h.gross_profit.known > 0 || h.gross_profit.value ? compact(h.gross_profit.value) : '—', h.gross_profit.unknown > 0 ? { text: `on ${compact(h.gross_profit.known)} with a known cost`, color: INK2 } : change(h.gross_profit.value, h.gross_profit.prev)],
     ['Spent', compact(h.spent.value), change(h.spent.value, h.spent.prev, false)],
-    ['Cash in hand', compact(h.cash_in_hand.value), { text: h.cash_in_hand.counted_on ? `counted ${h.cash_in_hand.counted_on}` : 'not counted yet', color: INK2 }],
-    ['Owed to us', compact(h.owed_to_us.value), { text: `${h.owed_to_us.customers} customers`, color: INK2 }],
+    ['Cash in hand', compact(h.cash_in_hand.value), { text: h.cash_in_hand.counted_on ? `counted ${day(h.cash_in_hand.counted_on)}` : 'not counted yet', color: INK2 }],
+    ['In the bank', h.bank.counted == null ? '—' : compact(h.bank.value), { text: h.bank.counted == null ? 'not entered yet' : `entered ${day(h.bank.as_of)}`, color: INK2 }],
+    ['Customers owe us', compact(h.owed_to_us.value), { text: `${compact(h.owed_to_us.overdue)} of it late`, color: INK2 }],
   ];
   const tx = M + 88, tw = (W - 88 - 4 * 2) / 3;
   tiles.forEach(([l, v, ch], i) => {
@@ -129,7 +131,7 @@ export async function generateCeoSummaryPDF({ data, company = {}, locationLabel 
 
   let yl = title('Where revenue came from', L, y, data.period.label);
   const mixTotal = data.mix.reduce((n, m) => n + m.value, 0);
-  const mixCol = { sales: S1, projects: S2, online: S3 };
+  const mixCol = { sales: S1, projects: S2, online: S3, amc: S4 };
   if (mixTotal > 0) {
     let x = L;
     data.mix.filter((m) => m.value > 0).forEach((m) => {
@@ -144,22 +146,22 @@ export async function generateCeoSummaryPDF({ data, company = {}, locationLabel 
 
   let yr = title('Sales pipeline', R, y, 'Open leads by stage today; won in this period');
   yr = bars(R, yr + 1, data.pipeline.stages.map((s) => ({ label: s.label, value: s.count, sub: s.value ? compact(s.value) : '' })), RAMP5, (v) => v.toLocaleString('en-IN'));
-  text(`New leads ${h.new_leads.value} · quotations open ${compact(data.pipeline.quotes_open_value)} · quotes won ${data.pipeline.quotes_won}${data.pipeline.quote_win_rate != null ? ` (${data.pipeline.quote_win_rate}%)` : ''}`, R, yr, { size: 6.6, color: INK2 });
+  text(`New leads ${h.new_leads.value}, quotations open ${compact(data.pipeline.quotes_open_value)}, won ${data.pipeline.quotes_won}${data.pipeline.quote_win_rate != null ? ` (${data.pipeline.quote_win_rate}%)` : ''}`, R, yr, { size: 6.6, color: INK2 });
   y = Math.max(yl, yr + 4) + 6;
 
   const need = (h) => { if (y + h > 280) { doc.addPage(); y = 16; } };
   need(50);
-  let a = title('Owed to us, by age', L, y, 'Unpaid bills today');
+  let a = title('What customers owe, by age', L, y, 'Unpaid bills today');
   a = bars(L, a + 1, data.owed.bands, RAMP);
-  let b = title('Spending', R, y, `${data.period.label} · expenses entered in Accounts`);
+  let b = title('Spending', R, y, `${data.period.label}, entered in Accounts`);
   b = bars(R, b + 1, data.spending.by_type, S1);
-  text(`Purchases placed ${compact(data.spending.purchases.value)} · open purchase orders ${compact(data.spending.open_po_value)} (${data.spending.open_po_count})`, R, b, { size: 6.6, color: INK2 });
+  text(`Purchases placed ${compact(data.spending.purchases.value)}, open purchase orders ${compact(data.spending.open_po_value)} (${data.spending.open_po_count})`, R, b, { size: 6.6, color: INK2 });
   y = Math.max(a, b + 4) + 6;
 
   need(10 + Math.max(data.owed.top.length * 5, data.people.length * 7) + 8);
   if (data.owed.top.length) {
     autoTable(doc, {
-      startY: y, margin: { left: L, right: PW - L - colW }, tableWidth: colW, head: [['Owe the most', 'Amount']], theme: 'plain',
+      startY: y, margin: { left: L, right: PW - L - colW }, tableWidth: colW, head: [['Owe the most', { content: 'Amount', styles: { halign: 'right' } }]], theme: 'plain',
       body: data.owed.top.map((d) => [d.name, rupees(d.value)]),
       styles: { font: F, fontSize: 7, cellPadding: 1, textColor: INK }, headStyles: { font: F, fontStyle: 'bold', textColor: INK2 },
       columnStyles: { 1: { halign: 'right' } }, didDrawCell: (cd) => { if (cd.section === 'body') { doc.setDrawColor(...GRID); doc.line(cd.cell.x, cd.cell.y + cd.cell.height, cd.cell.x + cd.cell.width, cd.cell.y + cd.cell.height); } },
@@ -177,21 +179,29 @@ export async function generateCeoSummaryPDF({ data, company = {}, locationLabel 
   }
   need(22 + data.stock.top_items.length * 5);
   let py = title('Projects and stock', L, y);
-  text(`kW won ${Math.round(data.projects.kw_won.value * 10) / 10} · kW installed ${Math.round(data.projects.kw_completed.value * 10) / 10}`, L, py + 1, { size: 7.5 });
-  text(`Stock value ${compact(data.stock.value)} · ${data.stock.low} items low on stock`, L, py + 5.5, { size: 7.5 });
+  text(`kW won ${Math.round(data.projects.kw_won.value * 10) / 10}, kW installed ${Math.round(data.projects.kw_completed.value * 10) / 10}`, L, py + 1, { size: 7.5 });
+  text(`Stock value ${compact(data.stock.value)}, ${data.stock.low} items low on stock`, L, py + 5.5, { size: 7.5 });
   if (data.stock.top_items.length) {
     autoTable(doc, {
-      startY: py + 9, margin: { left: L, right: M }, head: [['Best sellers', 'Sold', 'Revenue']], theme: 'plain',
+      startY: py + 9, margin: { left: L, right: M }, head: [['Best sellers', ...['Sold', 'Revenue'].map((content) => ({ content, styles: { halign: 'right' } }))]], theme: 'plain',
       body: data.stock.top_items.map((t) => [t.name, t.units.toLocaleString('en-IN'), rupees(t.revenue)]),
       styles: { font: F, fontSize: 7, cellPadding: 1, textColor: INK }, headStyles: { font: F, fontStyle: 'bold', textColor: INK2 },
       columnStyles: { 1: { halign: 'right' }, 2: { halign: 'right' } },
     });
   }
 
+  if ((data.checks || []).length) {
+    need(10 + data.checks.length * 4.5);
+    let cy = (data.stock.top_items.length ? doc.lastAutoTable.finalY : py + 6) + 8;
+    if (cy + data.checks.length * 4.5 > 282) { doc.addPage(); cy = 16; }
+    cy = title('What these figures leave out', L, cy);
+    data.checks.forEach((x) => { text(`• ${x.text}`, L, cy + 1, { size: 7.2 }); cy += 4.5; });
+  }
+
   const pages = doc.getNumberOfPages();
   for (let i = 1; i <= pages; i += 1) {
     doc.setPage(i);
-    text(`${name} · CEO report · ${data.period.label} · page ${i} of ${pages}`, PW / 2, 290, { size: 6.5, color: INK2, align: 'center' });
+    text(`${name}, CEO report, ${data.period.label}, page ${i} of ${pages}`, PW / 2, 290, { size: 6.5, color: INK2, align: 'center' });
   }
   doc.save(`CEO-report-${data.period.start}-to-${data.period.end}.pdf`);
 }

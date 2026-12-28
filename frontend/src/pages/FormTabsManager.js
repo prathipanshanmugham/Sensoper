@@ -1,322 +1,111 @@
-import { useState, useEffect, useCallback } from 'react';
-import { useNavigate } from 'react-router-dom';
+/* Form builder: the steps of the New project form. The form's own steps stay where they are and can get extra questions; a company's own
+ * steps can be added, moved, switched off or, while nobody has answered them, deleted. */
+import { useCallback, useEffect, useState } from 'react';
+import { ArrowDown, ArrowUp, ChevronRight, ListPlus, Plus, Trash2 } from 'lucide-react';
+import { toast } from 'sonner';
 import { formTabsAPI } from '../utils/api';
-import { formatApiErrorDetail } from '../contexts/AuthContext';
+import { useAuth } from '../contexts/AuthContext';
 import { Button } from '../components/ui/button';
-import { Input } from '../components/ui/input';
-import { Label } from '../components/ui/label';
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '../components/ui/card';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui/select';
-import { Checkbox } from '../components/ui/checkbox';
-import { Badge } from '../components/ui/badge';
-import {
-  ArrowLeft, Plus, Trash2, GripVertical, Pencil, ChevronUp, ChevronDown,
-  Save, X, Loader2, ToggleLeft, ToggleRight
-} from 'lucide-react';
-import Can from '../components/Can';
-
+import { Switch } from '../components/ui/switch';
+import { Card, Chip, errText, Field, inputCls, Loading, PageHeader } from '../components/kit/PageBits';
+import { FormSheet } from '../components/kit/FormDialog';
+import { Group } from '../components/accounts/bits';
 import { confirmAction } from '../components/kit/confirm';
-const FIELD_TYPES = [
-  { value: 'text', label: 'Text' },
-  { value: 'number', label: 'Number' },
-  { value: 'textarea', label: 'Text Area' },
-  { value: 'select', label: 'Dropdown' },
-  { value: 'checkbox', label: 'Checkbox' },
-  { value: 'date', label: 'Date' }
-];
 
-const ROLES = ['admin', 'manager', 'staff'];
+const KINDS = [['text', 'Short text'], ['textarea', 'Long text'], ['number', 'Number'], ['select', 'Choose from a list'], ['checkbox', 'Tick box'], ['date', 'Date']];
+const ROLES = [['admin', 'Admins'], ['manager', 'Managers'], ['staff', 'Staff']];
+const question = () => ({ name: '', label: '', type: 'text', required: false, placeholder: '', choices: '' });
+const roles = (r) => (ROLES.every(([k]) => r?.includes(k)) ? 'everyone' : ROLES.filter(([k]) => r?.includes(k)).map(([, l]) => l.toLowerCase()).join(' and '));
 
-function FieldEditor({ field, index, onChange, onRemove }) {
-  const updateField = (key, value) => onChange(index, { ...field, [key]: value });
-
+function Question({ q, n, last, onChange, onMove, onRemove }) {
+  const set = (patch) => onChange({ ...q, ...patch });
   return (
-    <div className="p-3 bg-white border border-slate-200 rounded-lg space-y-3" data-testid={`field-editor-${index}`}>
-      <div className="flex items-start gap-2">
-        <GripVertical className="h-4 w-4 text-slate-300 mt-2.5 shrink-0" />
-        <div className="flex-1 grid grid-cols-1 sm:grid-cols-3 gap-2">
-          <div className="space-y-1">
-            <Label className="text-xs">Field Label *</Label>
-            <Input value={field.label} onChange={(e) => updateField('label', e.target.value)} placeholder="e.g., Subsidy Amount" className="h-9" data-testid={`field-label-${index}`} />
-          </div>
-          <div className="space-y-1">
-            <Label className="text-xs">Field Name (slug) *</Label>
-            <Input value={field.name} onChange={(e) => updateField('name', e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '_'))} placeholder="e.g., subsidy_amount" className="h-9 font-mono text-xs" data-testid={`field-name-${index}`} />
-          </div>
-          <div className="space-y-1">
-            <Label className="text-xs">Type</Label>
-            <Select value={field.type} onValueChange={(v) => updateField('type', v)}>
-              <SelectTrigger className="h-9" data-testid={`field-type-${index}`}><SelectValue /></SelectTrigger>
-              <SelectContent>{FIELD_TYPES.map(ft => <SelectItem key={ft.value} value={ft.value}>{ft.label}</SelectItem>)}</SelectContent>
-            </Select>
-          </div>
-        </div>
-        <Button variant="ghost" size="icon" className="h-9 w-9 text-red-500 shrink-0" onClick={() => onRemove(index)} data-testid={`remove-field-${index}`}><Trash2 className="h-3.5 w-3.5" /></Button>
-      </div>
-      <div className="ml-6 grid grid-cols-1 sm:grid-cols-2 gap-2">
-        <div className="space-y-1">
-          <Label className="text-xs">Placeholder</Label>
-          <Input value={field.placeholder || ''} onChange={(e) => updateField('placeholder', e.target.value)} placeholder="Placeholder text" className="h-9" data-testid={`field-placeholder-${index}`} />
-        </div>
-        <div className="flex items-end gap-4 pb-1">
-          <div className="flex items-center gap-2">
-            <Checkbox id={`req-${index}`} checked={field.required} onCheckedChange={(c) => updateField('required', !!c)} data-testid={`field-required-${index}`} />
-            <Label htmlFor={`req-${index}`} className="text-xs">Required</Label>
-          </div>
-        </div>
-      </div>
-      {field.type === 'select' && (
-        <div className="ml-6 space-y-1">
-          <Label className="text-xs">Options (comma-separated)</Label>
-          <Input value={(field.options || []).join(', ')} onChange={(e) => updateField('options', e.target.value.split(',').map(o => o.trim()).filter(Boolean))} placeholder="Option 1, Option 2, Option 3" className="h-9" data-testid={`field-options-${index}`} />
-        </div>
-      )}
-    </div>
+    <section className="space-y-3 rounded-xl border border-slate-200 p-3" data-testid={`question-${n}`}>
+      <div className="flex items-center gap-1"><p className="flex-1 text-sm font-semibold text-slate-900">Question {n + 1}</p>
+        <Button variant="ghost" className="h-10 w-10 p-0" disabled={n === 0} onClick={() => onMove(-1)} aria-label="Move up"><ArrowUp className="h-4 w-4" /></Button>
+        <Button variant="ghost" className="h-10 w-10 p-0" disabled={last} onClick={() => onMove(1)} aria-label="Move down"><ArrowDown className="h-4 w-4" /></Button>
+        <Button variant="ghost" className="h-10 w-10 p-0 text-rose-600 hover:bg-rose-50" onClick={onRemove} aria-label="Remove this question" data-testid={`question-remove-${n}`}><Trash2 className="h-4 w-4" /></Button></div>
+      <Field label="Question"><input value={q.label} onChange={(e) => set({ label: e.target.value })} className={inputCls} placeholder="Which bank has the customer's loan?" data-testid={`question-label-${n}`} /></Field>
+      <Field label="Kind of answer"><select value={q.type} onChange={(e) => set({ type: e.target.value })} className={inputCls} data-testid={`question-type-${n}`}>{KINDS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></Field>
+      {q.type === 'select' && <Field label="Answers to choose from" hint="One on each line."><textarea rows={4} value={q.choices} onChange={(e) => set({ choices: e.target.value })} className={`${inputCls} h-auto py-2`} data-testid={`question-choices-${n}`} /></Field>}
+      {['text', 'textarea', 'number'].includes(q.type) && <Field label="Example shown in the empty box"><input value={q.placeholder} onChange={(e) => set({ placeholder: e.target.value })} className={inputCls} placeholder="Optional" /></Field>}
+      {q.type !== 'checkbox' && <label className="flex min-h-[44px] items-center justify-between gap-3 text-sm text-slate-800">Has to be answered<Switch checked={q.required} onCheckedChange={(v) => set({ required: v })} data-testid={`question-required-${n}`} /></label>}
+    </section>
   );
 }
 
 export default function FormTabsManager() {
-  const navigate = useNavigate();
-  const [tabs, setTabs] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [editingTab, setEditingTab] = useState(null);
-  const [showCreate, setShowCreate] = useState(false);
-  const [error, setError] = useState('');
+  const { can } = useAuth();
+  const [steps, setSteps] = useState(null);
+  const [form, setForm] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const mayAdd = can('module_form_builder', 'create'), mayEdit = can('module_form_builder', 'edit'), mayDelete = can('module_form_builder', 'delete');
 
-  const emptyTab = { name: '', fields: [{ name: '', label: '', type: 'text', required: false, placeholder: '', options: [] }], roles_visible: ['admin', 'manager', 'staff'] };
-
-  const [formState, setFormState] = useState(emptyTab);
-
-  const fetchTabs = useCallback(async () => {
-    try {
-      const res = await formTabsAPI.getAll();
-      setTabs(res.data);
-    } catch (err) {
-      console.error('Failed to load form tabs:', err);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => { fetchTabs(); }, [fetchTabs]);
-
-  const addField = () => {
-    setFormState(prev => ({ ...prev, fields: [...prev.fields, { name: '', label: '', type: 'text', required: false, placeholder: '', options: [] }] }));
+  const load = useCallback(() => formTabsAPI.getAll().then((r) => setSteps(r.data)).catch((e) => { toast.error(errText(e, 'Could not load the form')); setSteps([]); }), []);
+  useEffect(() => { load(); }, [load]);
+  const act = async (fn, done) => {
+    setBusy(true);
+    try { await fn(); if (done) toast.success(done); await load(); return true; } catch (e) { toast.error(errText(e, 'Could not save')); return false; } finally { setBusy(false); }
   };
 
-  const updateFieldAt = (idx, field) => {
-    setFormState(prev => {
-      const fields = [...prev.fields];
-      fields[idx] = field;
-      return { ...prev, fields };
-    });
+  const edit = (s) => setForm({ id: s.id, system: s.system, name: s.name, roles: s.roles_visible || ROLES.map(([k]) => k), questions: (s.fields || []).map((f) => ({ ...question(), ...f, choices: (f.options || []).join('\n') })) });
+  const change = (i, q) => setForm((f) => ({ ...f, questions: f.questions.map((x, j) => (j === i ? q : x)) }));
+  const move = (i, by) => setForm((f) => { const q = [...f.questions]; [q[i], q[i + by]] = [q[i + by], q[i]]; return { ...f, questions: q }; });
+  const save = async () => {
+    if (!form.name.trim()) { toast.error('Give the step a name'); return; }
+    if (!form.system && !form.questions.length) { toast.error('Add at least one question'); return; }
+    const fields = form.questions.map(({ choices, ...q }) => ({ name: q.name, label: q.label.trim(), type: q.type, required: !!q.required, placeholder: q.placeholder || '', options: q.type === 'select' ? choices.split('\n').map((c) => c.trim()).filter(Boolean) : [] }));
+    if (fields.some((f) => !f.label)) { toast.error('Write every question, or remove the empty ones'); return; }
+    const body = { name: form.name.trim(), fields, roles_visible: form.roles };
+    if (await act(() => (form.id ? formTabsAPI.update(form.id, body) : formTabsAPI.create(body)), 'Saved. New projects show it from now on.')) setForm(null);
+  };
+  const shift = (own, i, by) => { const ids = own.map((s) => s.id); [ids[i], ids[i + by]] = [ids[i + by], ids[i]]; act(() => formTabsAPI.reorder(ids)); };
+  const remove = async () => {
+    if (await confirmAction({ title: `Delete the step “${form.name}”?`, confirmLabel: 'Delete', tone: 'danger' }) && await act(() => formTabsAPI.delete(form.id), 'Step deleted')) setForm(null);
   };
 
-  const removeFieldAt = (idx) => {
-    setFormState(prev => ({ ...prev, fields: prev.fields.filter((_, i) => i !== idx) }));
-  };
-
-  const toggleRole = (role) => {
-    setFormState(prev => {
-      const roles = prev.roles_visible.includes(role) ? prev.roles_visible.filter(r => r !== role) : [...prev.roles_visible, role];
-      return { ...prev, roles_visible: roles };
-    });
-  };
-
-  const validateForm = () => {
-    if (!formState.name.trim()) { setError('Tab name is required'); return false; }
-    if (formState.fields.length === 0) { setError('Add at least one field'); return false; }
-    for (const f of formState.fields) {
-      if (!f.label.trim() || !f.name.trim()) { setError('All fields must have a label and name'); return false; }
-      if (f.type === 'select' && (!f.options || f.options.length === 0)) { setError(`Field "${f.label}" needs dropdown options`); return false; }
-    }
-    setError('');
-    return true;
-  };
-
-  const handleSave = async () => {
-    if (!validateForm()) return;
-    setSaving(true);
-    try {
-      if (editingTab) {
-        await formTabsAPI.update(editingTab.id, formState);
-      } else {
-        await formTabsAPI.create(formState);
-      }
-      setShowCreate(false);
-      setEditingTab(null);
-      setFormState(emptyTab);
-      await fetchTabs();
-    } catch (err) {
-      setError(formatApiErrorDetail(err.response?.data?.detail) || 'Failed to save tab');
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const handleEdit = (tab) => {
-    setEditingTab(tab);
-    setFormState({ name: tab.name, fields: tab.fields || [], roles_visible: tab.roles_visible || ['admin', 'manager', 'staff'] });
-    setShowCreate(true);
-    setError('');
-  };
-
-  const handleDelete = async (tab) => {
-    if (!await confirmAction(`Delete tab "${tab.name}"? This won't remove data from existing projects.`)) return;
-    try {
-      await formTabsAPI.delete(tab.id);
-      await fetchTabs();
-    } catch (err) {
-      setError(formatApiErrorDetail(err.response?.data?.detail) || 'Failed to delete tab');
-    }
-  };
-
-  const handleToggleActive = async (tab) => {
-    try {
-      await formTabsAPI.update(tab.id, { active: !tab.active });
-      await fetchTabs();
-    } catch (err) {
-      setError(formatApiErrorDetail(err.response?.data?.detail) || 'Failed to toggle tab');
-    }
-  };
-
-  const handleMoveTab = async (idx, direction) => {
-    const newTabs = [...tabs];
-    const swapIdx = idx + direction;
-    if (swapIdx < 0 || swapIdx >= newTabs.length) return;
-    [newTabs[idx], newTabs[swapIdx]] = [newTabs[swapIdx], newTabs[idx]];
-    setTabs(newTabs);
-    try {
-      await formTabsAPI.reorder(newTabs.map(t => t.id));
-    } catch (err) {
-      setError(formatApiErrorDetail(err.response?.data?.detail) || 'Could not change the order');
-      await fetchTabs();
-    }
-  };
-
-  const handleCancel = () => {
-    setShowCreate(false);
-    setEditingTab(null);
-    setFormState(emptyTab);
-    setError('');
-  };
-
-  if (loading) return <div className="min-h-screen bg-slate-50 flex items-center justify-center"><Loader2 className="h-8 w-8 animate-spin text-emerald-600" /></div>;
-
+  if (!steps) return <Loading />;
+  const own = steps.filter((s) => !s.system);
   return (
-    <div className="min-h-screen bg-slate-50 py-6 px-4">
-      <div className="max-w-4xl mx-auto">
-        <div className="flex items-center gap-4 mb-6">
-          <Button variant="ghost" size="icon" onClick={() => navigate('/dashboard')} data-testid="back-btn"><ArrowLeft className="h-5 w-5" /></Button>
-          <div className="flex-1">
-            <h1 className="text-2xl font-bold font-['Outfit'] text-slate-900" data-testid="page-title">Form Tab Builder</h1>
-            <p className="text-sm text-slate-500">Add custom tabs to the project creation form</p>
-          </div>
-          {!showCreate && (
-            <Can module="module_form_builder" action="create"><Button onClick={() => { setShowCreate(true); setEditingTab(null); setFormState(emptyTab); setError(''); }} className="gap-2 bg-emerald-600 hover:bg-emerald-700 text-white" data-testid="create-tab-btn">
-              <Plus className="h-4 w-4" />New Tab
-            </Button></Can>
+    <div className="mx-auto max-w-3xl space-y-4 p-4 sm:p-6" data-testid="form-builder-page">
+      <PageHeader icon={ListPlus} title="Form builder" sub="The steps of the New project form, in the order people fill them in.">
+        {mayAdd && <Button className="h-11 w-full gap-1.5 bg-emerald-600 text-white hover:bg-emerald-700 sm:w-auto" onClick={() => setForm({ name: '', roles: ROLES.map(([k]) => k), questions: [question()] })} data-testid="add-step"><Plus className="h-4 w-4" />New step</Button>}
+      </PageHeader>
+      <Card className="!p-0"><ul className="divide-y divide-slate-100">
+        {steps.map((s) => {
+          const i = own.indexOf(s), n = (s.fields || []).length;
+          return (
+            <li key={s.id} className="flex items-center gap-1 pr-2" data-testid={`step-${s.slug}`}>
+              <button type="button" disabled={!mayEdit} onClick={() => edit(s)} className="flex min-w-0 flex-1 items-center gap-3 px-4 py-3 text-left enabled:hover:bg-slate-50">
+                <span className="min-w-0 flex-1"><span className={`block truncate text-sm font-medium ${s.active === false ? 'text-slate-500' : 'text-slate-900'}`}>{s.name}</span>
+                  <span className="block text-xs text-slate-500">{s.system ? (n ? `Part of the form, ${n} extra question${n === 1 ? '' : 's'}` : 'Part of the form') : `${n} question${n === 1 ? '' : 's'}, seen by ${roles(s.roles_visible)}`}</span></span>
+                {s.active === false && <Chip>Off</Chip>}
+                {mayEdit && <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" />}
+              </button>
+              {!s.system && mayEdit && own.length > 1 && <>
+                <Button variant="ghost" className="h-11 w-10 p-0" disabled={busy || i === 0} onClick={() => shift(own, i, -1)} aria-label={`Move ${s.name} up`} data-testid={`step-up-${s.slug}`}><ArrowUp className="h-4 w-4" /></Button>
+                <Button variant="ghost" className="h-11 w-10 p-0" disabled={busy || i === own.length - 1} onClick={() => shift(own, i, 1)} aria-label={`Move ${s.name} down`}><ArrowDown className="h-4 w-4" /></Button></>}
+              {!s.system && mayEdit && <Switch checked={s.active !== false} disabled={busy} onCheckedChange={(v) => act(() => formTabsAPI.update(s.id, { active: v }), v ? 'The step is on the form' : 'The step is off the form')} aria-label={`${s.name} on the form`} data-testid={`step-active-${s.slug}`} />}
+            </li>
+          );
+        })}
+      </ul></Card>
+      {!own.length && <p className="px-1 text-sm text-slate-500">Need to ask something the form doesn’t? Add a step of your own, or tap one above to add questions to it. The answers show on the project’s page.</p>}
+
+      {form && (
+        <FormSheet open wide onClose={() => setForm(null)} title={!form.id ? 'New step' : form.system ? `Extra questions in “${form.name}”` : 'Change this step'} busy={busy} onSave={save} testid="step-form"
+          extra={form.id && !form.system && mayDelete && <Button variant="ghost" className="mr-auto h-11 gap-1.5 text-rose-700 hover:bg-rose-50" disabled={busy} onClick={remove} data-testid="step-delete"><Trash2 className="h-4 w-4" />Delete</Button>}>
+          <Field label="Name of the step"><input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className={inputCls} placeholder="Bank loan" data-testid="step-name" /></Field>
+          {!form.system && (
+            <Group label="Who sees it"><div className="flex flex-wrap gap-1.5">{ROLES.map(([k, l]) => {
+              const on = form.roles.includes(k);
+              return <button key={k} type="button" aria-pressed={on} onClick={() => setForm({ ...form, roles: on ? form.roles.filter((r) => r !== k) : [...form.roles, k] })} className={`h-11 rounded-md border px-4 text-sm ${on ? 'border-emerald-600 bg-emerald-50 font-medium text-emerald-900' : 'border-slate-300 text-slate-700'}`} data-testid={`step-role-${k}`}>{l}</button>;
+            })}</div></Group>
           )}
-        </div>
-
-        {error && <div className="mb-4 p-3 text-sm text-red-600 bg-red-50 border border-red-200 rounded-lg" data-testid="form-tabs-error">{error}</div>}
-
-        {showCreate && (
-          <Card className="border-emerald-200 shadow-lg mb-6" data-testid="tab-editor-card">
-            <CardHeader className="border-b border-slate-200 py-4">
-              <CardTitle className="font-['Outfit'] text-lg">{editingTab ? 'Edit Tab' : 'Create New Tab'}</CardTitle>
-              <CardDescription className="text-sm">Configure the tab name, fields, field types, mandatory rules, and role visibility</CardDescription>
-            </CardHeader>
-            <CardContent className="p-4 sm:p-6 space-y-5">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div className="space-y-2">
-                  <Label>Tab Name *</Label>
-                  <Input value={formState.name} onChange={(e) => setFormState(prev => ({ ...prev, name: e.target.value }))} placeholder="e.g., Subsidy Details" className="h-11" data-testid="tab-name-input" />
-                </div>
-                <div className="space-y-2">
-                  <Label>Visible to Roles</Label>
-                  <div className="flex gap-3 pt-1">
-                    {ROLES.map(role => (
-                      <div key={role} className="flex items-center gap-1.5">
-                        <Checkbox id={`role-${role}`} checked={formState.roles_visible.includes(role)} onCheckedChange={() => toggleRole(role)} data-testid={`role-${role}-checkbox`} />
-                        <Label htmlFor={`role-${role}`} className="text-sm capitalize">{role}</Label>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              </div>
-
-              <div>
-                <div className="flex items-center justify-between mb-3">
-                  <Label className="text-base font-semibold">Fields</Label>
-                  <Button type="button" variant="outline" size="sm" onClick={addField} className="h-8 text-xs gap-1" data-testid="add-field-btn"><Plus className="h-3.5 w-3.5" />Add Field</Button>
-                </div>
-                <div className="space-y-2">
-                  {formState.fields.map((field, idx) => (
-                    <FieldEditor key={`field-${idx}`} field={field} index={idx} onChange={updateFieldAt} onRemove={removeFieldAt} />
-                  ))}
-                  {formState.fields.length === 0 && (
-                    <p className="text-center text-sm text-slate-400 py-8">No fields yet. Click "Add Field" to start.</p>
-                  )}
-                </div>
-              </div>
-
-              <div className="flex justify-end gap-2 pt-2 border-t border-slate-200">
-                <Button variant="outline" onClick={handleCancel} className="gap-2" data-testid="cancel-tab-btn"><X className="h-4 w-4" />Cancel</Button>
-                <Button onClick={handleSave} disabled={saving} className="gap-2 bg-emerald-600 hover:bg-emerald-700 text-white" data-testid="save-tab-btn">
-                  {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}{editingTab ? 'Update Tab' : 'Create Tab'}
-                </Button>
-              </div>
-            </CardContent>
-          </Card>
-        )}
-
-        {tabs.length === 0 && !showCreate ? (
-          <div className="flex items-center justify-center py-12"><Loader2 className="h-8 w-8 animate-spin text-slate-400" /></div>
-        ) : (
-          <div className="space-y-3" data-testid="tabs-list">
-            {tabs.map((tab, idx) => (
-              <Card key={tab.id || tab.slug} className={`border-slate-200 ${!tab.active ? 'opacity-60' : ''} ${tab.system ? 'border-l-4 border-l-emerald-400' : ''}`} data-testid={`tab-card-${tab.slug}`}>
-                <CardContent className="p-4">
-                  <div className="flex items-center gap-3">
-                    <div className="flex flex-col gap-0.5">
-                      <button onClick={() => handleMoveTab(idx, -1)} disabled={idx === 0} className="text-slate-400 hover:text-slate-600 disabled:opacity-30" data-testid={`move-up-${tab.slug}`}><ChevronUp className="h-4 w-4" /></button>
-                      <button onClick={() => handleMoveTab(idx, 1)} disabled={idx === tabs.length - 1} className="text-slate-400 hover:text-slate-600 disabled:opacity-30" data-testid={`move-down-${tab.slug}`}><ChevronDown className="h-4 w-4" /></button>
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <h3 className="font-semibold text-slate-900">{tab.name}</h3>
-                        {tab.system ? (
-                          <Badge className="text-[10px] bg-emerald-100 text-emerald-700 border-emerald-200">System</Badge>
-                        ) : (
-                          <Badge variant="outline" className="text-[10px]">{tab.fields?.length || 0} fields</Badge>
-                        )}
-                        {!tab.active && <Badge variant="secondary" className="text-[10px]">Inactive</Badge>}
-                      </div>
-                      <div className="flex items-center gap-2 mt-1 flex-wrap">
-                        {(tab.roles_visible || []).map(role => (
-                          <span key={role} className="text-[10px] px-1.5 py-0.5 bg-slate-100 text-slate-600 rounded capitalize">{role}</span>
-                        ))}
-                        <span className="text-[10px] text-slate-400 font-mono">slug: {tab.slug}</span>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-1 shrink-0">
-                      {/* System steps (Customer, Location…) are the New project form itself: they can get extra fields, not be switched off or deleted */}
-                      {/* …except a system step switched off before this rule: it keeps its switch so it can be turned back on */}
-                      {(!tab.system || !tab.active) && <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => handleToggleActive(tab)} title={tab.active ? 'Deactivate' : 'Activate'} data-testid={`toggle-${tab.slug}`}>
-                        {tab.active ? <ToggleRight className="h-4 w-4 text-emerald-600" /> : <ToggleLeft className="h-4 w-4 text-slate-400" />}
-                      </Button>}
-                      <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => handleEdit(tab)} data-testid={`edit-${tab.slug}`}><Pencil className="h-3.5 w-3.5 text-blue-600" /></Button>
-                      {!tab.system && <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => handleDelete(tab)} data-testid={`delete-${tab.slug}`}><Trash2 className="h-3.5 w-3.5 text-red-500" /></Button>}
-                    </div>
-                  </div>
-                </CardContent>
-              </Card>
-            ))}
-          </div>
-        )}
-      </div>
+          {form.questions.map((q, i) => <Question key={i} q={q} n={i} last={i === form.questions.length - 1} onChange={(x) => change(i, x)} onMove={(by) => move(i, by)} onRemove={() => setForm({ ...form, questions: form.questions.filter((_, j) => j !== i) })} />)}
+          <Button variant="outline" className="h-11 w-full gap-1.5" onClick={() => setForm({ ...form, questions: [...form.questions, question()] })} data-testid="add-question"><Plus className="h-4 w-4" />Add a question</Button>
+        </FormSheet>
+      )}
     </div>
   );
 }

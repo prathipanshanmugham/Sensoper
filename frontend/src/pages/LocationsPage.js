@@ -1,162 +1,99 @@
-import { useState, useEffect, useCallback } from 'react';
-import { locationsAPI, usersAPI } from '../utils/api';
-import { Button } from '../components/ui/button';
-import { Input } from '../components/ui/input';
-import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui/select';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '../components/ui/dialog';
-import { Loader2, Plus, MapPin, Trash2, Pencil, Users as UsersIcon } from 'lucide-react';
-import Can from '../components/Can';
-import { useAuth } from '../contexts/AuthContext';
-
-import { errText } from '../components/kit/PageBits';
+/* Our branches and warehouses, where they are, and who works at which. */
+import { useCallback, useEffect, useState } from 'react';
+import { Loader2, LocateFixed, MapPin, Plus } from 'lucide-react';
 import { toast } from 'sonner';
+import { locationsAPI, usersAPI } from '../utils/api';
+import { useAuth } from '../contexts/AuthContext';
+import { Button } from '../components/ui/button';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../components/ui/dialog';
+import { Card, Empty, Field, Loading, PageHeader, errText, inputCls } from '../components/kit/PageBits';
 import { confirmAction } from '../components/kit/confirm';
-const TYPES = ['branch', 'warehouse', 'business_unit', 'head_office'];
+
+const TYPES = [['branch', 'Branch'], ['head_office', 'Head office'], ['warehouse', 'Warehouse'], ['business_unit', 'Business unit']];
+const BLANK = { name: '', code: '', type: 'branch', address: '', district: '', state: 'Tamil Nadu', at: '' };
+/** "11.3410, 77.7172", or what Google Maps copies, as two numbers. */
+const position = (text) => { const m = String(text || '').match(/(-?\d{1,2}(?:\.\d+)?)[,\s]+(-?\d{1,3}(?:\.\d+)?)/); return m ? [Number(m[1]), Number(m[2])] : null; };
+
+function BranchDialog({ branch, mayRemove, onClose, onDone }) {
+  const [f, setF] = useState(BLANK);
+  const [busy, setBusy] = useState('');
+  const isNew = branch && !branch.id;
+  useEffect(() => { if (branch) setF({ ...BLANK, ...(branch.id ? Object.fromEntries(Object.keys(BLANK).map((k) => [k, branch[k] || ''])) : {}), at: branch.latitude != null && branch.longitude != null ? `${branch.latitude}, ${branch.longitude}` : '' }); }, [branch]);
+  const set = (k) => (e) => setF((x) => ({ ...x, [k]: e.target.value }));
+  const here = () => {
+    if (!navigator.geolocation) { toast.error('This device can’t tell where it is'); return; }
+    setBusy('at');
+    navigator.geolocation.getCurrentPosition((p) => { setF((x) => ({ ...x, at: `${p.coords.latitude.toFixed(5)}, ${p.coords.longitude.toFixed(5)}` })); setBusy(''); }, () => { toast.error('Allow this page to see your location, or paste the position from Google Maps'); setBusy(''); }, { enableHighAccuracy: true, timeout: 15000 });
+  };
+  const save = async () => {
+    const at = position(f.at);
+    if (!f.name.trim()) { toast.error('Enter the branch’s name'); return; }
+    if (f.at.trim() && !at) { toast.error('The position should look like 11.3410, 77.7172'); return; }
+    const { at: _, ...body } = f;
+    setBusy('save');
+    try { const x = { ...body, latitude: at ? at[0] : null, longitude: at ? at[1] : null }; if (isNew) await locationsAPI.create(x); else await locationsAPI.update(branch.id, x); toast.success(isNew ? `${f.name.trim()} added` : 'Saved'); onDone(); onClose(); }
+    catch (e) { toast.error(errText(e, 'Could not save the branch')); } finally { setBusy(''); }
+  };
+  const remove = async () => {
+    if (!await confirmAction({ title: `Remove ${branch.name}?`, message: 'Its past projects and sales stay, and show under “All branches”.', confirmLabel: 'Remove', tone: 'danger' })) return;
+    try { await locationsAPI.remove(branch.id); toast.success('Branch removed'); onDone(); onClose(); } catch (e) { toast.error(errText(e, 'Could not remove it')); }
+  };
+  return (
+    <Dialog open={!!branch} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="flex max-h-[92dvh] max-w-lg flex-col gap-0 p-0" data-testid="branch-dialog">
+        <DialogHeader className="border-b border-slate-100 px-5 pb-3 pt-5 text-left"><DialogTitle className="font-['Outfit']">{isNew ? 'New branch' : branch?.name}</DialogTitle><DialogDescription className="sr-only">Branch details</DialogDescription></DialogHeader>
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
+          <Field label="Name *"><input value={f.name} onChange={set('name')} placeholder="Coimbatore" className={inputCls} data-testid="location-name-input" /></Field>
+          <div className="grid grid-cols-2 gap-3"><Field label="What is it?"><select value={f.type} onChange={set('type')} className={inputCls} data-testid="location-type">{TYPES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></Field><Field label="Short code" hint="Used in order numbers"><input value={f.code} onChange={set('code')} placeholder="CBE" className={inputCls} /></Field><Field label="District"><input value={f.district} onChange={set('district')} className={inputCls} data-testid="location-district" /></Field><Field label="State"><input value={f.state} onChange={set('state')} className={inputCls} /></Field></div>
+          <Field label="Address"><input value={f.address} onChange={set('address')} className={inputCls} /></Field>
+          <div><Field label="Position on the map" hint="For distances to sites. In Google Maps, press and hold on the branch and copy the two numbers."><input value={f.at} onChange={set('at')} placeholder="11.3410, 77.7172" className={inputCls} data-testid="location-position" /></Field><Button type="button" variant="outline" className="mt-2 h-10" disabled={busy === 'at'} onClick={here}>{busy === 'at' ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : <LocateFixed className="mr-1.5 h-4 w-4" />}I am there now</Button></div>
+          {!isNew && branch && mayRemove && <button type="button" onClick={remove} className="text-sm text-slate-500 underline hover:text-rose-700" data-testid="location-remove">Remove this branch</button>}
+        </div>
+        <DialogFooter className="flex-row justify-end gap-2 border-t border-slate-100 px-5 py-3"><Button variant="outline" className="h-11" onClick={onClose}>Cancel</Button><Button className="h-11 bg-emerald-600 px-5 text-white hover:bg-emerald-700" disabled={busy === 'save'} onClick={save} data-testid="save-location-btn">Save</Button></DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function PersonDialog({ person, branches, onClose, onDone }) {
+  const [ids, setIds] = useState([]);
+  const [first, setFirst] = useState('');
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { if (person) { setIds((person.location_ids || []).filter((x) => branches.some((b) => b.id === x))); setFirst(person.default_location_id || ''); } }, [person, branches]);
+  const save = async () => { setBusy(true); try { await locationsAPI.assignUser(person.id, { location_ids: ids, default_location_id: ids.includes(first) ? first : null }); toast.success('Saved'); onDone(); onClose(); } catch (e) { toast.error(errText(e, 'Could not save')); } finally { setBusy(false); } };
+  return (
+    <Dialog open={!!person} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="max-w-md" data-testid="assign-location-dialog">
+        <DialogHeader className="text-left"><DialogTitle className="font-['Outfit']">Where does {person?.name} work?</DialogTitle><DialogDescription>They see the projects, stock and sales of these branches only. With none ticked they see every branch.</DialogDescription></DialogHeader>
+        <ul className="divide-y divide-slate-100">{branches.map((b) => <li key={b.id}><label className="flex min-h-[44px] items-center gap-3 text-sm text-slate-900"><input type="checkbox" className="h-5 w-5 accent-emerald-600" checked={ids.includes(b.id)} onChange={() => setIds((x) => (x.includes(b.id) ? x.filter((y) => y !== b.id) : [...x, b.id]))} data-testid={`assign-checkbox-${b.id}`} />{b.name}</label></li>)}</ul>
+        {ids.length > 1 && <Field label="Their usual branch" hint="New projects and sales start with this one."><select value={first} onChange={(e) => setFirst(e.target.value)} className={inputCls} data-testid="default-location-select"><option value="">None</option>{branches.filter((b) => ids.includes(b.id)).map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select></Field>}
+        <DialogFooter className="flex-row justify-end gap-2"><Button variant="outline" className="h-11" onClick={onClose}>Cancel</Button><Button className="h-11 bg-emerald-600 px-5 text-white hover:bg-emerald-700" disabled={busy} onClick={save} data-testid="save-assign-btn">Save</Button></DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
 
 export default function LocationsPage() {
-  const { isAdmin } = useAuth();
-  const [locations, setLocations] = useState([]);
-  const [users, setUsers] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [showCreate, setShowCreate] = useState(false);
-  const [editing, setEditing] = useState(null);
-  const [assigningUser, setAssigningUser] = useState(null);
-  const [form, setForm] = useState({ name: '', code: '', type: 'branch', address: '', district: '', state: '' });
-  const [assignForm, setAssignForm] = useState({ location_ids: [], default_location_id: '' });
-
-  const fetchAll = useCallback(async () => {
-    // The user list is admin-only: someone given Locations in Permissions still gets the locations themselves
-    try {
-      const [l, u] = await Promise.all([locationsAPI.list(), isAdmin ? usersAPI.getAll() : Promise.resolve({ data: [] })]);
-      setLocations(l.data); setUsers(u.data);
-    } catch (e) { toast.error(errText(e, 'Could not load the locations')); } finally { setLoading(false); }
+  const { isAdmin, can } = useAuth();          // who works where is the admin's to set; branches also whoever Permissions lets
+  const mayEdit = can('module_locations', 'edit');
+  const [branches, setBranches] = useState(null);
+  const [people, setPeople] = useState([]);
+  const [edit, setEdit] = useState(null);
+  const [who, setWho] = useState(null);
+  const load = useCallback(async () => {
+    try { const [l, u] = await Promise.all([locationsAPI.list(), isAdmin ? usersAPI.getAll() : Promise.resolve({ data: [] })]); setBranches(l.data || []); setPeople((u.data || []).filter((x) => x.active !== false)); }
+    catch (e) { toast.error(errText(e, 'Could not load the branches')); setBranches((x) => x || []); }
   }, [isAdmin]);
-  useEffect(() => { fetchAll(); }, [fetchAll]);
-
-  const handleCreate = async () => {
-    if (!form.name.trim()) { toast.error('Enter the location name'); return; }
-    try { await locationsAPI.create({ ...form, name: form.name.trim(), code: form.code.trim() }); setShowCreate(false); setForm({ name: '', code: '', type: 'branch', address: '', district: '', state: '' }); await fetchAll(); }
-    catch (e) { toast.error(errText(e, 'Failed to create location')); }
-  };
-
-  const openEdit = (l) => { setEditing(l); };
-  const saveEdit = async () => {
-    if (!String(editing.name || '').trim()) { toast.error('Enter the location name'); return; }
-    try { await locationsAPI.update(editing.id, { name: editing.name.trim(), code: (editing.code || '').trim(), type: editing.type, address: editing.address, district: editing.district, state: editing.state }); setEditing(null); await fetchAll(); }
-    catch (e) { toast.error(errText(e, 'Failed to save')); }
-  };
-
-  const removeLocation = async (id) => {
-    if (!await confirmAction('Remove this location?')) return;
-    try { await locationsAPI.remove(id); await fetchAll(); } catch (e) { toast.error(errText(e, 'Failed to remove')); }
-  };
-
-  const openAssign = (u) => { setAssigningUser(u); setAssignForm({ location_ids: u.location_ids || [], default_location_id: u.default_location_id || '' }); };
-  const toggleLocation = (id) => setAssignForm(p => ({ ...p, location_ids: p.location_ids.includes(id) ? p.location_ids.filter(x => x !== id) : [...p.location_ids, id] }));
-  const saveAssign = async () => {
-    try { await locationsAPI.assignUser(assigningUser.id, assignForm); setAssigningUser(null); await fetchAll(); }
-    catch (e) { toast.error(errText(e, 'Failed to assign')); }
-  };
-
-  if (loading) return <div className="flex justify-center py-24"><Loader2 className="h-8 w-8 animate-spin text-emerald-600" /></div>;
-
+  useEffect(() => { load(); }, [load]);
+  if (!branches) return <Loading />;
+  const name = (id) => branches.find((b) => b.id === id)?.name;
   return (
-    <div className="py-6 px-4">
-      <div className="max-w-5xl mx-auto space-y-5">
-        <div className="flex items-center justify-between">
-          <div>
-            <h1 className="text-2xl font-bold font-['Outfit'] text-slate-900" data-testid="locations-title"><MapPin className="inline h-6 w-6 mr-2 text-emerald-600" />Locations</h1>
-            <p className="text-sm text-slate-500">Branches, warehouses and business units — assign users to scope their data</p>
-          </div>
-          <Can module="module_locations" action="create"><Button onClick={() => setShowCreate(true)} className="bg-emerald-600 hover:bg-emerald-700 text-white gap-1.5" data-testid="add-location-btn"><Plus className="h-4 w-4" />Add Location</Button></Can>
-        </div>
-
-        <Card className="border-slate-200">
-          <CardHeader className="py-3"><CardTitle className="text-sm font-['Outfit']">Registered Locations</CardTitle></CardHeader>
-          <CardContent className="space-y-2">
-            {locations.map(l => (
-              <div key={l.id} className="flex items-center justify-between rounded border border-slate-200 p-2.5" data-testid={`location-row-${l.id}`}>
-                <div>
-                  <p className="text-sm font-medium">{l.name} {l.code && <span className="text-slate-400">({l.code})</span>}</p>
-                  <p className="text-[11px] text-slate-500">{l.type.replace(/_/g, ' ')} · {l.district || l.address || '—'}</p>
-                </div>
-                <div className="flex gap-1">
-                  <Button size="icon" variant="ghost" className="h-8 w-8 text-blue-500" onClick={() => openEdit(l)} data-testid={`edit-location-${l.id}`}><Pencil className="h-3.5 w-3.5" /></Button>
-                  <Button size="icon" variant="ghost" className="h-8 w-8 text-red-500" onClick={() => removeLocation(l.id)} data-testid={`delete-location-${l.id}`}><Trash2 className="h-3.5 w-3.5" /></Button>
-                </div>
-              </div>
-            ))}
-            {locations.length === 0 && <p className="text-sm text-slate-400 text-center py-6">No locations yet — add your head office to get started.</p>}
-          </CardContent>
-        </Card>
-
-        {isAdmin && <Card className="border-slate-200">
-          <CardHeader className="py-3"><CardTitle className="text-sm font-['Outfit'] flex items-center gap-1.5"><UsersIcon className="h-4 w-4" />User Location Assignment</CardTitle></CardHeader>
-          <CardContent className="space-y-2">
-            {users.map(u => (
-              <div key={u.id} className="flex items-center justify-between rounded border border-slate-200 p-2.5" data-testid={`user-location-row-${u.id}`}>
-                <div>
-                  <p className="text-sm font-medium">{u.name} <span className="text-[11px] text-slate-400">({u.role})</span></p>
-                  <p className="text-[11px] text-slate-500">{(u.location_ids || []).length ? `${u.location_ids.length} location(s) assigned` : 'No locations assigned — sees all'}</p>
-                </div>
-                <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => openAssign(u)} data-testid={`assign-locations-${u.id}`}>Assign</Button>
-              </div>
-            ))}
-          </CardContent>
-        </Card>}
-      </div>
-
-      <Dialog open={showCreate} onOpenChange={setShowCreate}>
-        <DialogContent data-testid="create-location-dialog">
-          <DialogHeader><DialogTitle>Add Location</DialogTitle></DialogHeader>
-          <div className="grid grid-cols-2 gap-2">
-            <Input placeholder="Name" value={form.name} onChange={e => setForm(p => ({ ...p, name: e.target.value }))} className="h-9 col-span-2" data-testid="location-name-input" />
-            <Input placeholder="Code" value={form.code} onChange={e => setForm(p => ({ ...p, code: e.target.value }))} className="h-9" />
-            <Select value={form.type} onValueChange={v => setForm(p => ({ ...p, type: v }))}><SelectTrigger className="h-9"><SelectValue /></SelectTrigger><SelectContent>{TYPES.map(t => <SelectItem key={t} value={t}>{t.replace(/_/g, ' ')}</SelectItem>)}</SelectContent></Select>
-            <Input placeholder="District" value={form.district} onChange={e => setForm(p => ({ ...p, district: e.target.value }))} className="h-9" />
-            <Input placeholder="State" value={form.state} onChange={e => setForm(p => ({ ...p, state: e.target.value }))} className="h-9" />
-            <Input placeholder="Address" value={form.address} onChange={e => setForm(p => ({ ...p, address: e.target.value }))} className="h-9 col-span-2" />
-          </div>
-          <DialogFooter><Button variant="outline" onClick={() => setShowCreate(false)}>Cancel</Button><Button onClick={handleCreate} className="bg-emerald-600 text-white" data-testid="save-location-btn">Add</Button></DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      <Dialog open={!!editing} onOpenChange={v => !v && setEditing(null)}>
-        <DialogContent data-testid="edit-location-dialog">
-          <DialogHeader><DialogTitle>Edit Location</DialogTitle></DialogHeader>
-          {editing && (
-            <div className="grid grid-cols-2 gap-2">
-              <Input placeholder="Name" value={editing.name} onChange={e => setEditing(p => ({ ...p, name: e.target.value }))} className="h-9 col-span-2" data-testid="edit-location-name-input" />
-              <Input placeholder="Code" value={editing.code || ''} onChange={e => setEditing(p => ({ ...p, code: e.target.value }))} className="h-9" />
-              <Select value={editing.type} onValueChange={v => setEditing(p => ({ ...p, type: v }))}><SelectTrigger className="h-9"><SelectValue /></SelectTrigger><SelectContent>{TYPES.map(t => <SelectItem key={t} value={t}>{t.replace(/_/g, ' ')}</SelectItem>)}</SelectContent></Select>
-              <Input placeholder="District" value={editing.district || ''} onChange={e => setEditing(p => ({ ...p, district: e.target.value }))} className="h-9" />
-              <Input placeholder="State" value={editing.state || ''} onChange={e => setEditing(p => ({ ...p, state: e.target.value }))} className="h-9" />
-              <Input placeholder="Address" value={editing.address || ''} onChange={e => setEditing(p => ({ ...p, address: e.target.value }))} className="h-9 col-span-2" />
-            </div>
-          )}
-          <DialogFooter><Button variant="outline" onClick={() => setEditing(null)}>Cancel</Button><Button onClick={saveEdit} className="bg-blue-600 text-white" data-testid="save-location-edit-btn">Save</Button></DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      <Dialog open={!!assigningUser} onOpenChange={v => !v && setAssigningUser(null)}>
-        <DialogContent data-testid="assign-location-dialog">
-          <DialogHeader><DialogTitle>Assign Locations — {assigningUser?.name}</DialogTitle></DialogHeader>
-          <div className="space-y-2 max-h-60 overflow-y-auto">
-            {locations.map(l => (
-              <label key={l.id} className="flex items-center gap-2 text-sm">
-                <input type="checkbox" checked={assignForm.location_ids.includes(l.id)} onChange={() => toggleLocation(l.id)} data-testid={`assign-checkbox-${l.id}`} />
-                {l.name}
-              </label>
-            ))}
-          </div>
-          <Select value={assignForm.default_location_id} onValueChange={v => setAssignForm(p => ({ ...p, default_location_id: v }))}>
-            <SelectTrigger className="h-9" data-testid="default-location-select"><SelectValue placeholder="Default location for new projects" /></SelectTrigger>
-            <SelectContent>{locations.filter(l => assignForm.location_ids.includes(l.id)).map(l => <SelectItem key={l.id} value={l.id}>{l.name}</SelectItem>)}</SelectContent>
-          </Select>
-          <DialogFooter><Button variant="outline" onClick={() => setAssigningUser(null)}>Cancel</Button><Button onClick={saveAssign} className="bg-emerald-600 text-white" data-testid="save-assign-btn">Save</Button></DialogFooter>
-        </DialogContent>
-      </Dialog>
+    <div className="mx-auto max-w-4xl space-y-4 px-4 py-5" data-testid="locations-page">
+      <PageHeader icon={MapPin} title="Branches">{can('module_locations', 'create') && <Button className="h-11 bg-emerald-600 text-white hover:bg-emerald-700" onClick={() => setEdit({})} data-testid="add-location-btn"><Plus className="mr-1.5 h-4 w-4" />New branch</Button>}</PageHeader>
+      {branches.length === 0 ? <Empty icon={MapPin} title="No branches yet" text="Add the head office first. With one place only, nothing has to be chosen anywhere." /> : <Card className="!p-0"><ul className="divide-y divide-slate-100">{branches.map((b) => <li key={b.id}><button type="button" disabled={!mayEdit} onClick={() => setEdit(b)} className="flex w-full items-center gap-3 px-4 py-3 text-left enabled:hover:bg-slate-50" data-testid={`location-row-${b.id}`}><span className="min-w-0 flex-1"><span className="block text-sm font-medium text-slate-900">{b.name}{b.code ? <span className="font-normal text-slate-500"> {b.code}</span> : null}</span><span className="block text-xs text-slate-500">{[(TYPES.find(([k]) => k === b.type) || [])[1], b.district, b.state].filter(Boolean).join(', ')}</span></span>{b.latitude == null && <span className="shrink-0 text-xs text-amber-800">No position yet</span>}</button></li>)}</ul></Card>}
+      {isAdmin && branches.length > 0 && <Card title="Who works where" className="!px-0 !pb-0 [&>div:first-child]:px-4"><ul className="divide-y divide-slate-100">{people.map((u) => <li key={u.id}><button type="button" disabled={u.role === 'admin'} onClick={() => setWho(u)} className="flex w-full items-center gap-3 px-4 py-3 text-left enabled:hover:bg-slate-50" data-testid={`assign-locations-${u.id}`}><span className="min-w-0 flex-1 text-sm text-slate-900">{u.name}</span><span className="text-right text-xs text-slate-600">{u.role === 'admin' ? 'Admin, sees every branch' : (u.location_ids || []).map(name).filter(Boolean).join(', ') || 'Sees every branch'}</span></button></li>)}</ul></Card>}
+      <BranchDialog branch={edit} mayRemove={can('module_locations', 'delete')} onClose={() => setEdit(null)} onDone={load} />
+      <PersonDialog person={who} branches={branches} onClose={() => setWho(null)} onDone={load} />
     </div>
   );
 }

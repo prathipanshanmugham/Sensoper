@@ -1,291 +1,64 @@
-import { useState, useEffect } from 'react';
-import { catalogueAPI } from '../utils/api';
-import { buildKitSalesBreakdown, buildKitPresentation } from '../utils/kitQuotationPDF';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from './ui/dialog';
-import { Card, CardContent } from './ui/card';
-import { Badge } from './ui/badge';
-import { Button } from './ui/button';
-import { Eye, EyeOff, Loader2, TrendingUp, Receipt, ArrowRight, Calculator } from 'lucide-react';
-const inr = (v) => `₹${(v || 0).toLocaleString('en-IN', { maximumFractionDigits: 0 })}`;
+/* How a kit's one price is made, line by line: cost, margin, GST. For us only; the customer's paper shows the right-hand names and one price. */
+import { useEffect, useState } from 'react';
+import { toast } from 'sonner';
+import { catalogueAPI, inventoryAPI } from '../utils/api';
+import { buildKitPresentation, buildKitSalesBreakdown } from '../utils/kitQuotationPDF';
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from './ui/sheet';
+import { errText, inr, Loading } from './kit/PageBits';
+import { Facts } from './project/bits';
 
-/**
- * Kit Price Explainer Modal (Iter 44 Change 4 debug view)
- *
- * Splits the modal into two panes:
- *   LEFT  — Sales / Internal: every product's real cost + margin + rounding
- *   RIGHT — Customer / Kit PDF: only the lump-sum lines the customer sees
- *
- * Purpose: the sales person opens this on the phone with a customer and can
- * defend the lump-sum on the Kit PDF, line-item by line-item, without
- * showing the customer the internal margin.
- */
-export default function KitPriceExplainerModal({ project, open, onClose }) {
-  const [config, setConfig] = useState(null);
-  const [groups, setGroups] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [showCustomerSide, setShowCustomerSide] = useState(true);
+const pct = (v) => (v == null ? 'not set' : `${Math.round(v * 10) / 10}%`);
 
-  useEffect(() => {
-    if (!open) return;
-    let cancelled = false;
-    (async () => {
-      setLoading(true);
-      try {
-        const [c, g] = await Promise.all([catalogueAPI.getConfig(), catalogueAPI.addonGroups()]);
-        if (cancelled) return;
-        setConfig(c.data);
-        setGroups(g.data);
-      } catch (e) { console.error(e); }
-      finally { !cancelled && setLoading(false); }
-    })();
-    return () => { cancelled = true; };
-  }, [open]);
-
-  if (!open) return null;
-  if (loading || !config) return (
-    <Dialog open={open} onOpenChange={onClose}>
-      <DialogContent className="max-w-md"><div className="flex justify-center py-8"><Loader2 className="h-6 w-6 animate-spin text-emerald-600" /></div></DialogContent>
-    </Dialog>
-  );
-
-  const sales = buildKitSalesBreakdown(project, config, groups);
-  const customer = buildKitPresentation(project, config, groups);
-
+function Lines({ title, rows, total }) {
+  if (!rows.length) return null;
   return (
-    <Dialog open={open} onOpenChange={onClose}>
-      <DialogContent className="max-w-6xl max-h-[90vh] overflow-y-auto" data-testid="kit-explainer-modal">
-        <DialogHeader>
-          <div className="flex items-center justify-between">
-            <DialogTitle className="flex items-center gap-2 text-lg font-['Outfit']">
-              <Calculator className="h-5 w-5 text-emerald-600" /> Kit Price Explainer
-              <Badge variant="outline" className="text-[11px]">Internal only</Badge>
-            </DialogTitle>
-            <div className="flex items-center gap-2">
-              <Button variant="outline" size="sm" onClick={() => setShowCustomerSide(v => !v)} className="h-8 text-xs gap-1" data-testid="explainer-toggle-customer">
-                {showCustomerSide ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-                {showCustomerSide ? 'Hide' : 'Show'} customer side
-              </Button>
-            </div>
+    <section>
+      <div className="flex items-baseline justify-between gap-3"><p className="text-sm font-semibold text-slate-900">{title}</p><p className="text-sm font-semibold tabular-nums text-slate-900">{inr(total)}</p></div>
+      <ul className="mt-1 divide-y divide-slate-100">
+        {rows.map((l, i) => (
+          <li key={i} className="flex justify-between gap-3 py-2 text-sm">
+            <span className="min-w-0"><span className="block text-slate-900">{l.qty > 1 ? `${l.qty} × ` : ''}{l.name}</span>
+              <span className={`block text-xs ${l.missing ? 'text-amber-800' : 'text-slate-500'}`}>Cost {inr(l.line_cost)}, margin {pct(l.margin_pct)}, GST {pct(l.gst_pct)}</span></span>
+            <span className="shrink-0 tabular-nums text-slate-900">{inr(l.line_with_margin)}</span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+export default function KitPriceExplainerModal({ project, open, onClose }) {
+  const [d, setD] = useState(null);
+  useEffect(() => {
+    if (!open) return undefined;
+    let live = true;
+    Promise.all([catalogueAPI.getConfig(), catalogueAPI.addonGroups(), inventoryAPI.getItems({}).catch(() => ({ data: [] }))])
+      .then(([c, g, i]) => { if (live) setD({ config: c.data, groups: g.data, names: Object.fromEntries((i.data || []).map((x) => [x.id, x.name])) }); })
+      .catch((e) => toast.error(errText(e, 'Could not work out the price')));
+    return () => { live = false; };
+  }, [open]);
+  if (!open) return null;
+  const ours = d && buildKitSalesBreakdown(project, d.config, d.groups), theirs = d && buildKitPresentation(project, d.config, d.groups, d.names), t = ours?.totals, p = theirs?.parts;
+  return (
+    <Sheet open onOpenChange={(o) => !o && onClose()}>
+      <SheetContent side="right" className="flex w-full flex-col gap-0 p-0 sm:max-w-xl" data-testid="kit-explainer-modal">
+        <SheetHeader className="border-b border-slate-100 px-5 pb-3 pt-5 text-left"><SheetTitle className="pr-6 font-['Outfit']">How the price is made</SheetTitle><SheetDescription>For us only. Don’t show this to the customer.</SheetDescription></SheetHeader>
+        {!d ? <Loading /> : (
+          <div className="min-h-0 flex-1 space-y-6 overflow-y-auto px-5 py-4">
+            <Lines title="The system" rows={ours.system.lines} total={ours.system.withMargin} />
+            <Lines title="Other items" rows={ours.core.lines} total={ours.core.withMargin} />
+            {ours.groups.map((g) => <Lines key={g.name} title={g.show_on_pdf ? g.name : `${g.name} (not named to the customer)`} rows={g.lines} total={g.withMargin} />)}
+            <section data-testid="explainer-totals"><p className="mb-1 text-sm font-semibold text-slate-900">Together</p>
+              <Facts rows={[['What it costs us', inr(t.rawCost)], ['Our margin', `${inr(t.netMarginRupees)}, ${pct(t.netMarginPct)} on cost`], ['Before GST', inr(t.rawWithMargin)], ['GST', inr(t.gst)], [Math.abs(p.roundOff) >= 0.5 ? 'Round off' : '', Math.abs(p.roundOff) >= 0.5 && inr(p.roundOff)],
+                ['The customer pays us', <b key="v" data-testid="explainer-customer-net-payable">{inr(p.payUs)}</b>], [p.subsidyToUs ? 'The government pays us' : 'Subsidy they get from the government', p.subsidy > 0 && inr(p.subsidy)]]} /></section>
+            <section><p className="mb-1 text-sm font-semibold text-slate-900">What the customer reads</p>
+              <p className="text-sm text-slate-800">{theirs.systemLine.name}, {inr(theirs.systemLine.price)}</p>
+              <ul className="mt-1 list-disc space-y-1 pl-5 text-sm text-slate-700">{theirs.systemLine.inclusions.map((x, i) => <li key={i}>{x}</li>)}</ul>
+              {theirs.addonGroupLines.map((g) => <div key={g.name} className="mt-2"><p className="text-sm text-slate-800">{g.name}, {inr(g.price)}</p><ul className="mt-1 list-disc space-y-1 pl-5 text-sm text-slate-700">{g.inclusions.map((x, i) => <li key={i}>{x}</li>)}</ul></div>)}
+            </section>
           </div>
-          <p className="text-xs text-slate-500">Line-by-line reconciliation: how the customer&apos;s lump sum is built from your real product prices. Never share this view.</p>
-        </DialogHeader>
-
-        <div className={`grid ${showCustomerSide ? 'md:grid-cols-2' : 'grid-cols-1'} gap-4 mt-3`}>
-
-          {/* LEFT — Sales / Internal */}
-          <div className="space-y-3" data-testid="explainer-sales-side">
-            <div className="flex items-center gap-2 pb-1 border-b border-slate-200">
-              <Receipt className="h-4 w-4 text-rose-600" />
-              <p className="text-xs font-semibold text-rose-700">Sales / Internal View</p>
-            </div>
-
-            {/* Core system */}
-            <Card className="border-slate-200">
-              <CardContent className="p-3">
-                <div className="flex items-center justify-between mb-2">
-                  <p className="text-sm font-semibold text-slate-800">Core System</p>
-                  <Badge variant="secondary" className="text-[10px]">{sales.core.lines.length} lines</Badge>
-                </div>
-                {sales.core.lines.length === 0 ? (
-                  <p className="text-xs text-slate-400 italic py-2">No core items — customer sees only default inclusions.</p>
-                ) : (
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-[11px]">
-                      <thead className="bg-slate-50 text-slate-500 text-[11px]">
-                        <tr>
-                          <th className="text-left px-1.5 py-1">Item</th>
-                          <th className="text-right px-1.5 py-1">Qty</th>
-                          <th className="text-right px-1.5 py-1">Cost</th>
-                          <th className="text-right px-1.5 py-1">Margin</th>
-                          <th className="text-right px-1.5 py-1">Line</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100">
-                        {sales.core.lines.map((l, i) => (
-                          <tr key={i} className={l.is_manual ? 'bg-blue-50/40' : 'hover:bg-slate-50'} data-testid={`explainer-core-row-${i}`}>
-                            <td className="px-1.5 py-1 text-slate-800">
-                              <div className="font-medium">{l.name}</div>
-                              {l.specifications && <div className="text-[9px] text-slate-400 truncate max-w-[180px]">{l.specifications}</div>}
-                              {l.is_manual && <Badge variant="outline" className="text-[9px] mt-0.5">manual</Badge>}
-                            </td>
-                            <td className="px-1.5 py-1 text-right text-slate-600">{l.qty}</td>
-                            <td className="px-1.5 py-1 text-right text-slate-600">{inr(l.line_cost)}</td>
-                            <td className="px-1.5 py-1 text-right text-emerald-700">{l.margin_pct}%</td>
-                            <td className="px-1.5 py-1 text-right font-medium text-slate-900">{inr(l.line_with_margin)}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                      <tfoot>
-                        <tr className="border-t-2 border-slate-200 bg-slate-50">
-                          <td colSpan={2} className="px-1.5 py-1.5 font-semibold text-slate-700">Subtotal (cost + margin)</td>
-                          <td className="px-1.5 py-1.5 text-right text-slate-500 text-[10px]">{inr(sales.core.subtotal)}</td>
-                          <td className="px-1.5 py-1.5 text-right text-slate-500 text-[10px]">→</td>
-                          <td className="px-1.5 py-1.5 text-right font-bold text-slate-900">{inr(sales.core.withMargin)}</td>
-                        </tr>
-                        <tr className="bg-emerald-50/70">
-                          <td colSpan={4} className="px-1.5 py-1.5 text-slate-700">
-                            Rounded to nearest ₹{sales.config.step} ({sales.config.mode})
-                            <span className={`ml-2 text-[10px] ${sales.core.roundingDelta >= 0 ? 'text-emerald-700' : 'text-rose-600'}`}>
-                              {sales.core.roundingDelta >= 0 ? '+' : ''}{inr(sales.core.roundingDelta)}
-                            </span>
-                          </td>
-                          <td className="px-1.5 py-1.5 text-right font-bold text-emerald-800" data-testid="explainer-core-rounded">{inr(sales.core.rounded)}</td>
-                        </tr>
-                      </tfoot>
-                    </table>
-                  </div>
-                )}
-              </CardContent>
-            </Card>
-
-            {/* Add-on groups */}
-            {sales.groups.map((g, gi) => (
-              <Card key={gi} className={`${g.optional_priced_separately ? 'border-amber-200 bg-amber-50/20' : 'border-slate-200'}`} data-testid={`explainer-group-${g.name}`}>
-                <CardContent className="p-3">
-                  <div className="flex items-center justify-between mb-2">
-                    <p className="text-sm font-semibold text-slate-800">
-                      {g.name}
-                      {g.optional_priced_separately && <Badge variant="outline" className="ml-2 text-[9px] border-amber-400 text-amber-700">Optional</Badge>}
-                      {!g.show_on_pdf && <Badge variant="outline" className="ml-1 text-[9px]">Hidden from PDF</Badge>}
-                    </p>
-                    <Badge variant="secondary" className="text-[10px]">{g.lines.length} lines</Badge>
-                  </div>
-                  <table className="w-full text-[11px]">
-                    <tbody className="divide-y divide-slate-100">
-                      {g.lines.map((l, i) => (
-                        <tr key={i} className="hover:bg-slate-50">
-                          <td className="px-1.5 py-1 text-slate-800">{l.qty} × {l.name}</td>
-                          <td className="px-1.5 py-1 text-right text-slate-500 text-[10px]">{inr(l.line_cost)} +{l.margin_pct}%</td>
-                          <td className="px-1.5 py-1 text-right font-medium text-slate-900">{inr(l.line_with_margin)}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                    <tfoot>
-                      <tr className="bg-emerald-50/70 border-t-2 border-slate-200">
-                        <td className="px-1.5 py-1.5 font-semibold text-slate-700" colSpan={2}>Rounded lump</td>
-                        <td className="px-1.5 py-1.5 text-right font-bold text-emerald-800">{inr(g.rounded)}</td>
-                      </tr>
-                    </tfoot>
-                  </table>
-                </CardContent>
-              </Card>
-            ))}
-
-            {/* Sales-side totals */}
-            <Card className="border-2 border-rose-200 bg-rose-50/30">
-              <CardContent className="p-3 space-y-1.5 text-xs">
-                <div className="flex justify-between"><span className="text-slate-600">Raw cost (all items)</span><span className="font-mono">{inr(sales.totals.rawCost)}</span></div>
-                <div className="flex justify-between"><span className="text-slate-600">+ Margin (weighted)</span><span className="font-mono text-emerald-700">{inr(sales.totals.rawWithMargin - sales.totals.rawCost)}</span></div>
-                <div className="flex justify-between border-t border-slate-200 pt-1"><span className="text-slate-600">Cost + margin</span><span className="font-mono">{inr(sales.totals.rawWithMargin)}</span></div>
-                <div className="flex justify-between">
-                  <span className="text-slate-600">Rounding impact ({sales.config.mode} ₹{sales.config.step})</span>
-                  <span className={`font-mono ${sales.totals.roundingImpact >= 0 ? 'text-emerald-700' : 'text-rose-600'}`}>
-                    {sales.totals.roundingImpact >= 0 ? '+' : ''}{inr(sales.totals.roundingImpact)}
-                  </span>
-                </div>
-                <div className="flex justify-between font-semibold border-t border-rose-200 pt-1 text-slate-900" data-testid="explainer-sales-net-margin">
-                  <span>Effective margin (₹ / %)</span>
-                  <span className="font-mono">{inr(sales.totals.netMarginRupees)} · {sales.totals.netMarginPct.toFixed(1)}%</span>
-                </div>
-                <div className="flex justify-between text-slate-600">
-                  <span>Subsidy (info only, farmer-facing)</span>
-                  <span className="font-mono">{inr(sales.totals.subsidy)}</span>
-                </div>
-              </CardContent>
-            </Card>
-          </div>
-
-          {/* RIGHT — Customer / Kit PDF */}
-          {showCustomerSide && (
-            <div className="space-y-3" data-testid="explainer-customer-side">
-              <div className="flex items-center gap-2 pb-1 border-b border-slate-200">
-                <TrendingUp className="h-4 w-4 text-emerald-600" />
-                <p className="text-xs font-semibold text-emerald-700">Customer View (what prints on the Kit PDF)</p>
-              </div>
-
-              {/* System line */}
-              <Card className="border-emerald-200 bg-emerald-50/30">
-                <CardContent className="p-3">
-                  <div className="flex justify-between items-start">
-                    <p className="text-sm font-semibold text-slate-800">{customer.systemLine.name}</p>
-                    <p className="text-lg font-bold text-slate-900" data-testid="explainer-customer-system-price">{inr(customer.systemLine.price)}</p>
-                  </div>
-                  <p className="text-[11px] text-slate-500 mt-2 mb-1">Includes:</p>
-                  <ul className="text-[11px] text-slate-700 space-y-0.5">
-                    {customer.systemLine.inclusions.map((inc, i) => <li key={i}>• {inc}</li>)}
-                  </ul>
-                </CardContent>
-              </Card>
-
-              {/* Add-on groups */}
-              {customer.addonGroupLines.map((g, gi) => (
-                <Card key={gi} className={g.optional_priced_separately ? 'border-amber-200 bg-amber-50/20' : 'border-slate-200'}>
-                  <CardContent className="p-3">
-                    <div className="flex justify-between items-start">
-                      <div>
-                        <p className="text-sm font-semibold text-slate-800">Add-ons — {g.name}</p>
-                        {g.description && <p className="text-[10px] italic text-slate-500 mt-0.5">{g.description}</p>}
-                      </div>
-                      <p className="text-base font-bold text-slate-900">
-                        {inr(g.price)}
-                        {g.optional_priced_separately && <span className="block text-[9px] font-normal text-amber-700">(Optional)</span>}
-                      </p>
-                    </div>
-                    <ul className="text-[11px] text-slate-700 space-y-0.5 mt-2">
-                      {g.inclusions.map((inc, i) => <li key={i}>• {inc}</li>)}
-                    </ul>
-                  </CardContent>
-                </Card>
-              ))}
-
-              {/* Customer totals */}
-              <Card className="border-2 border-emerald-300">
-                <CardContent className="p-3 space-y-1.5 text-xs">
-                  <div className="flex justify-between"><span className="text-slate-600">System total</span><span className="font-mono">{inr(customer.totals.systemPrice)}</span></div>
-                  <div className="flex justify-between"><span className="text-slate-600">Add-ons total</span><span className="font-mono">{inr(customer.totals.addonsTotal)}</span></div>
-                  <div className="flex justify-between"><span className="text-slate-600">GST @ {customer.totals.gstPct}%</span><span className="font-mono">{inr(customer.totals.gst)}</span></div>
-                  {customer.totals.subsidy > 0 && (
-                    <div className="flex justify-between text-rose-700"><span>Less subsidy</span><span className="font-mono">− {inr(customer.totals.subsidy)}</span></div>
-                  )}
-                  <div className="flex justify-between font-bold text-slate-900 border-t border-emerald-200 pt-1.5 text-sm" data-testid="explainer-customer-net-payable">
-                    <span>Net payable</span><span className="font-mono">{inr(customer.totals.netPayable)}</span>
-                  </div>
-                  {customer.totals.optionalTotal > 0 && (
-                    <div className="flex justify-between text-[10px] italic text-slate-500 pt-1">
-                      <span>Optional add-ons (not in total)</span><span className="font-mono">{inr(customer.totals.optionalTotal)}</span>
-                    </div>
-                  )}
-                </CardContent>
-              </Card>
-            </div>
-          )}
-        </div>
-
-        {/* Reconciliation strip — visible only when both sides shown */}
-        {showCustomerSide && (
-          <Card className="mt-4 border-slate-200 bg-gradient-to-r from-rose-50/50 to-emerald-50/50" data-testid="explainer-reconciliation">
-            <CardContent className="p-3 flex items-center justify-around text-xs">
-              <div className="text-center">
-                <p className="text-[11px] text-rose-700">Sales cost + margin</p>
-                <p className="text-sm font-bold text-slate-900">{inr(sales.totals.rawWithMargin)}</p>
-              </div>
-              <ArrowRight className="h-4 w-4 text-slate-400" />
-              <div className="text-center">
-                <p className="text-[11px] text-amber-700">After rounding ({sales.config.mode} ₹{sales.config.step})</p>
-                <p className="text-sm font-bold text-slate-900">{inr(sales.totals.roundedTotal)}</p>
-                <p className={`text-[10px] ${sales.totals.roundingImpact >= 0 ? 'text-emerald-700' : 'text-rose-600'}`}>
-                  {sales.totals.roundingImpact >= 0 ? '+' : ''}{inr(sales.totals.roundingImpact)}
-                </p>
-              </div>
-              <ArrowRight className="h-4 w-4 text-slate-400" />
-              <div className="text-center">
-                <p className="text-[11px] text-emerald-700">Customer lump-sum</p>
-                <p className="text-sm font-bold text-slate-900">{inr(customer.totals.systemPrice + customer.totals.addonsTotal)}</p>
-              </div>
-            </CardContent>
-          </Card>
         )}
-      </DialogContent>
-    </Dialog>
+      </SheetContent>
+    </Sheet>
   );
 }

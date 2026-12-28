@@ -1,8 +1,8 @@
-/* Make an AMC quote: pick the customer (an offer, one of our finished projects, or someone new),
+/* Make a maintenance quotation: pick the customer (an offer, one of our finished projects, or someone new),
  * check the plant details, and see Basic / Standard / Premium side by side with what each one protects. */
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
-import { Check, Loader2, ShieldCheck, Sparkles, Star } from 'lucide-react';
+import { Check, Loader2, Sparkles, Star } from 'lucide-react';
 import { amcAPI, projectsAPI } from '../../utils/api';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '../ui/dialog';
 import { Button } from '../ui/button';
@@ -27,9 +27,9 @@ export function PlanCards({ calc, recommended, onRecommend, chosen, onChoose, co
             {rec && <span className="absolute -top-2.5 left-3 flex items-center gap-1 rounded-full bg-emerald-600 px-2 py-0.5 text-[10px] font-semibold text-white"><Star className="h-3 w-3" />Recommended</span>}
             <p className="font-['Outfit'] text-base font-semibold text-slate-900">{p.name}</p>
             <p className="mt-1 font-['Outfit'] text-2xl font-bold text-slate-900" data-testid={`amc-plan-${p.key}-total`}>{inr(p.total)}<span className="text-xs font-normal text-slate-500"> / year</span></p>
-            <p className="text-[11px] text-slate-500">{inr(p.price)} + GST {p.gst_pct}% · about {inr(p.per_month)} a month</p>
+            <p className="text-xs text-slate-500">{inr(p.price)} + {p.gst_pct}% GST, about {inr(p.per_month)} a month</p>
             <div className="mt-2 rounded-lg bg-emerald-50 px-2.5 py-2 text-[11px] text-emerald-900">
-              Protects about <b>{p.units_protected.toLocaleString('en-IN')} units</b> ({inr(p.value_protected)}) a year{p.return_per_rupee >= 1 && <> · <b>₹{p.return_per_rupee.toFixed(2)}</b> back for every ₹1</>}
+              Protects about <b>{p.units_protected.toLocaleString('en-IN')} units</b> a year, worth {inr(p.value_protected)}
             </div>
             {!compact && (
               <ul className="mt-2 space-y-1 text-xs text-slate-700">
@@ -56,9 +56,9 @@ export function LifeStrip({ calc }) {
   if (!calc || !(calc.kw > 0)) return null;
   return (
     <div className="grid grid-cols-3 gap-2 text-center" data-testid="amc-life-strip">
-      <div className="rounded-lg border border-slate-200 bg-white p-2"><p className="font-['Outfit'] text-base font-bold text-slate-900">{calc.annual_generation.toLocaleString('en-IN')}</p><p className="text-[10px] text-slate-500">units a year</p></div>
-      <div className="rounded-lg border border-amber-200 bg-amber-50 p-2"><p className="font-['Outfit'] text-base font-bold text-amber-900">{inr(calc.value_at_risk)}</p><p className="text-[10px] text-amber-800">at risk a year without care</p></div>
-      <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-2"><p className="font-['Outfit'] text-base font-bold text-emerald-900">+{calc.extra_years} years</p><p className="text-[10px] text-emerald-800">longer life — about {inr(calc.extra_life_value)} more power</p></div>
+      <div className="rounded-lg border border-slate-200 bg-white p-2"><p className="font-['Outfit'] text-base font-bold text-slate-900">{calc.annual_generation.toLocaleString('en-IN')}</p><p className="text-[11px] text-slate-500">units a year</p></div>
+      <div className="rounded-lg border border-amber-200 bg-amber-50 p-2"><p className="font-['Outfit'] text-base font-bold text-amber-900">{inr(calc.value_at_risk)}</p><p className="text-[11px] text-amber-800">lost a year without care</p></div>
+      <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-2"><p className="font-['Outfit'] text-base font-bold text-emerald-900">+{calc.extra_years} years</p><p className="text-[11px] text-emerald-800">longer life</p></div>
     </div>
   );
 }
@@ -109,10 +109,10 @@ export default function QuoteBuilder({ open, onOpenChange, prefill, onSaved }) {
         system_capacity_kw: parseFloat(f.system_capacity_kw) || 0, tariff: parseFloat(f.tariff) || null, commissioning_date: f.commissioning_date || null,
         system_type_other: f.system_type === 'others' ? f.system_type_other.trim() : null, terms_text: f.terms_text.trim() || null };
       const r = await amcAPI.createQuote(body);
-      toast.success(`Quote ${r.data.quote_number} saved`);
+      toast.success(`Quotation ${r.data.quote_number} saved`);
       onSaved?.(r.data);
       onOpenChange(false);
-    } catch (e) { toast.error(errText(e, 'Could not save the quote')); } finally { setSaving(false); }
+    } catch (e) { toast.error(errText(e, 'Could not save the quotation')); } finally { setSaving(false); }
   };
 
   const choices = [['project', 'Our customer'], ['manual', 'Someone new']];
@@ -123,8 +123,8 @@ export default function QuoteBuilder({ open, onOpenChange, prefill, onSaved }) {
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[92vh] max-w-3xl overflow-y-auto" data-testid="amc-quote-builder">
         <DialogHeader>
-          <DialogTitle className="flex items-center gap-2"><ShieldCheck className="h-5 w-5 text-emerald-600" />New AMC quote</DialogTitle>
-          <DialogDescription>Three plans side by side, priced for this plant, with how each one protects its power and life.</DialogDescription>
+          <DialogTitle className="font-['Outfit']">New maintenance quotation</DialogTitle>
+          <DialogDescription>Three plans, priced for this plant.</DialogDescription>
         </DialogHeader>
 
         {!fromOffer && (
@@ -139,12 +139,12 @@ export default function QuoteBuilder({ open, onOpenChange, prefill, onSaved }) {
             {who === 'project' && (
               <Select value={f.source_id || ''} onValueChange={fromProject}>
                 <SelectTrigger className="h-11" data-testid="amc-quote-project"><SelectValue placeholder={projects.length ? 'Choose a finished project' : 'No finished projects yet'} /></SelectTrigger>
-                <SelectContent>{projects.map((p) => <SelectItem key={p.id} value={p.id}>{p.customer?.name} — {p.reference_number}</SelectItem>)}</SelectContent>
+                <SelectContent>{projects.map((p) => <SelectItem key={p.id} value={p.id}>{p.customer?.name}: {p.reference_number}</SelectItem>)}</SelectContent>
               </Select>
             )}
           </div>
         )}
-        {fromOffer && <p className="flex items-center gap-2 rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-900"><Sparkles className="h-4 w-4" />Quote for <b>{f.customer_name}</b></p>}
+        {fromOffer && <p className="flex items-center gap-2 rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-900"><Sparkles className="h-4 w-4" />Quotation for <b>{f.customer_name}</b></p>}
 
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
           <div className="col-span-2 space-y-1"><Label className="text-xs">Customer name *</Label><Input value={f.customer_name} onChange={set('customer_name')} className="h-11" data-testid="amc-quote-name" /></div>
@@ -166,30 +166,30 @@ export default function QuoteBuilder({ open, onOpenChange, prefill, onSaved }) {
           </div>
         ) : <p className="rounded-lg border border-dashed border-slate-200 bg-slate-50 p-4 text-center text-xs text-slate-500">Enter the plant size to see the three plans.</p>}
 
-        <div className="space-y-1"><Label className="text-xs">Notes on the quote (optional)</Label>
+        <div className="space-y-1"><Label className="text-xs">Note on the quotation</Label>
           <textarea rows={2} value={f.notes} onChange={set('notes')} placeholder="e.g. First cleaning within 7 days of signing" className="w-full rounded-md border border-slate-200 p-2 text-sm outline-none focus:border-emerald-400" data-testid="amc-quote-notes" /></div>
         <div className="rounded-lg border border-slate-200" data-testid="amc-quote-terms">
           <button type="button" onClick={() => setTermsOpen((v) => !v)} aria-expanded={termsOpen} className="flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left" data-testid="amc-quote-terms-toggle">
-            <span className="text-sm font-medium text-slate-800">Terms &amp; conditions <span className="font-normal text-slate-500">— {f.terms_text.trim() ? `${f.terms_text.trim().split('\n').filter(Boolean).length} lines, printed on the quote` : 'none'}</span></span>
+            <span className="text-sm font-medium text-slate-800">Terms &amp; conditions <span className="font-normal text-slate-500">({f.terms_text.trim() ? `${f.terms_text.trim().split('\n').filter(Boolean).length} lines` : 'none'})</span></span>
             <span className="text-xs font-medium text-emerald-700">{termsOpen ? 'Done' : 'Edit'}</span>
           </button>
           {termsOpen && (
             <div className="space-y-2 border-t border-slate-200 p-3">
               {terms.templates.length > 0 && (
                 <Select onValueChange={(id) => { const t = terms.templates.find((x) => x.id === id); if (t) setF((x) => ({ ...x, terms_text: t.text })); }}>
-                  <SelectTrigger className="h-10" data-testid="amc-quote-terms-template"><SelectValue placeholder="Use a saved AMC terms template…" /></SelectTrigger>
+                  <SelectTrigger className="h-10" data-testid="amc-quote-terms-template"><SelectValue placeholder="Use saved terms" /></SelectTrigger>
                   <SelectContent>{terms.templates.map((t) => <SelectItem key={t.id} value={t.id}>{t.title}{t.is_active ? ' (active)' : ''}</SelectItem>)}</SelectContent>
                 </Select>
               )}
               <textarea rows={8} value={f.terms_text} onChange={set('terms_text')} className="w-full rounded-md border border-slate-200 p-2 font-mono text-xs leading-relaxed outline-none focus:border-emerald-400" data-testid="amc-quote-terms-text" />
-              <div className="flex justify-between text-[11px] text-slate-500"><span>One term per line. Change it just for this quote, or save templates in Terms &amp; conditions (type AMC).</span>
+              <div className="flex justify-between text-[11px] text-slate-500"><span>One term per line. What you change here is for this quotation only.</span>
                 <button type="button" onClick={() => setF((x) => ({ ...x, terms_text: terms.default_text }))} className="shrink-0 font-medium text-slate-600 hover:text-slate-900">Reset</button></div>
             </div>
           )}
         </div>
         <div className="flex justify-end gap-2">
           <Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
-          <Button onClick={save} disabled={!ready || saving} className="bg-emerald-600 text-white hover:bg-emerald-700" data-testid="amc-quote-save">{saving ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Save quote'}</Button>
+          <Button onClick={save} disabled={!ready || saving} className="bg-emerald-600 text-white hover:bg-emerald-700" data-testid="amc-quote-save">{saving ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Save quotation'}</Button>
         </div>
       </DialogContent>
     </Dialog>

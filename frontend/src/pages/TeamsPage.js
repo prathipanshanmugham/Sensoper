@@ -1,230 +1,122 @@
+/* Internal teams: our own installation and service crews, who is in them and how their projects go. */
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowLeft, Plus, Users, Loader2, Pencil, Trash2, Save, Trophy } from 'lucide-react';
+import { ChevronRight, Pencil, Plus, Trash2, Users } from 'lucide-react';
 import { toast } from 'sonner';
-import { useAuth } from '../contexts/AuthContext';
 import { teamsAPI, usersAPI } from '../utils/api';
+import { useAuth } from '../contexts/AuthContext';
 import { Button } from '../components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card';
-import { Badge } from '../components/ui/badge';
-import { Input } from '../components/ui/input';
-import { Label } from '../components/ui/label';
-import { Checkbox } from '../components/ui/checkbox';
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '../components/ui/dialog';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui/select';
-
-import { errText } from '../components/kit/PageBits';
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '../components/ui/sheet';
+import { Card, Chip, Empty, errText, Field, fmtDate, inputCls, inr, Loading, PageHeader, Tile, Tiles } from '../components/kit/PageBits';
+import { FormSheet } from '../components/kit/FormDialog';
+import { Choice, Group } from '../components/accounts/bits';
+import { StatusChip } from '../components/project/bits';
 import { confirmAction } from '../components/kit/confirm';
-const inr = (v) => `₹${Math.round(v || 0).toLocaleString('en-IN')}`;
-const EMPTY = { name: '', description: '', lead_user_id: '', member_user_ids: [], specialities: '', status: 'active' };
+
+const blank = () => ({ name: '', description: '', lead_user_id: '', member_user_ids: [], specialities: '', status: 'active' });
+
+function TeamSheet({ id, canManage, isAdmin, onEdit, onClose, onDeleted }) {
+  const [t, setT] = useState(null);
+  useEffect(() => { teamsAPI.get(id).then((r) => setT(r.data)).catch((e) => { toast.error(errText(e, 'Could not open the team')); onClose(); }); }, [id, onClose]);
+  const remove = async () => {
+    if (!await confirmAction({ title: `Delete “${t.name}”?`, message: 'Finished projects stay as they are.', confirmLabel: 'Delete', tone: 'danger' })) return;
+    try { await teamsAPI.remove(t.id); toast.success('Team deleted'); onDeleted(); } catch (e) { toast.error(errText(e, 'Could not delete the team')); }
+  };
+  const p = t?.performance || {};
+  return (
+    <Sheet open onOpenChange={(o) => !o && onClose()}>
+      <SheetContent side="right" className="flex w-full flex-col gap-0 p-0 sm:max-w-lg" data-testid="team-detail">
+        <SheetHeader className="border-b border-slate-100 px-5 pb-3 pt-5 text-left"><SheetTitle className="pr-6 font-['Outfit']">{t?.name || 'Team'}</SheetTitle><SheetDescription>{t?.description || (t?.specialities || []).join(', ') || 'Our own crew'}</SheetDescription></SheetHeader>
+        {!t ? <Loading /> : (
+          <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-4">
+            <Tiles>
+              <Tile label="Running" value={p.projects_active || 0} /><Tile label="Finished" value={p.projects_completed || 0} />
+              <Tile label="On time" value={p.on_time_pct == null ? 'Not known' : `${p.on_time_pct}%`} /><Tile label="Days to finish" value={p.avg_days_to_complete ?? 'Not known'} sub={p.avg_days_to_complete != null ? 'on average' : ''} />
+            </Tiles>
+            <section><p className="mb-1 text-sm font-semibold text-slate-900">People</p>
+              {!t.members.length && !t.lead ? <p className="text-sm text-slate-500">Nobody yet.</p> : (
+                <ul className="divide-y divide-slate-100">{[...(t.lead ? [t.lead] : []), ...t.members.filter((m) => m.id !== t.lead_user_id)].map((m) => (
+                  <li key={m.id} className="flex items-center justify-between gap-3 py-2 text-sm text-slate-800"><span className="truncate">{m.name}</span><span className="flex gap-1.5">{m.id === t.lead_user_id && <Chip tone="green">Leads the team</Chip>}{m.left && <Chip tone="amber">Has left</Chip>}</span></li>))}</ul>)}
+            </section>
+            <section><p className="mb-1 text-sm font-semibold text-slate-900">Projects</p>
+              {!t.projects.length ? <p className="text-sm text-slate-500">None yet. Choose the team on a project’s page.</p> : (
+                <ul className="divide-y divide-slate-100">{t.projects.map((x) => (
+                  <li key={x.id} data-testid={`team-project-row-${x.id}`}><Link to={`/dashboard/projects/${x.id}`} className="flex items-center gap-3 py-2.5 hover:bg-slate-50"><span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium text-slate-900">{x.customer_name || x.reference_number}</span>
+                    <span className="block text-xs text-slate-500">{inr(x.total_cost)}{x.installation_date ? `, installation ${fmtDate(x.installation_date)}` : ''}</span></span><StatusChip status={x.status} /><ChevronRight className="h-4 w-4 shrink-0 text-slate-400" /></Link></li>))}</ul>)}
+            </section>
+          </div>
+        )}
+        {t && canManage && (
+          <div className="flex items-center gap-2 border-t border-slate-100 px-5 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+            {isAdmin && <Button variant="ghost" className="h-11 gap-1.5 text-rose-700 hover:bg-rose-50" onClick={remove} data-testid="team-delete"><Trash2 className="h-4 w-4" />Delete</Button>}
+            <span className="flex-1" /><Button className="h-11 gap-1.5 bg-emerald-600 text-white hover:bg-emerald-700" onClick={() => onEdit(t)} data-testid="team-edit"><Pencil className="h-4 w-4" />Edit</Button>
+          </div>
+        )}
+      </SheetContent>
+    </Sheet>
+  );
+}
 
 export default function TeamsPage() {
   const { isAdmin, isManager } = useAuth();
   const canManage = isAdmin || isManager;
-  const [teams, setTeams] = useState([]);
-  const [users, setUsers] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [editing, setEditing] = useState(null);
-  const [detail, setDetail] = useState(null);
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const [t, u] = await Promise.all([teamsAPI.list({ status: 'all' }), canManage ? usersAPI.directory() : Promise.resolve({ data: [] })]);
-      setTeams(t.data || []); setUsers(u.data || []);
-    } catch (e) { toast.error(errText(e, 'Failed to load teams')); }
-    finally { setLoading(false); }
-  }, [canManage]);
+  const [teams, setTeams] = useState(null);
+  const [people, setPeople] = useState([]);
+  const [form, setForm] = useState(null);
+  const [open, setOpen] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const close = useCallback(() => setOpen(null), []);
+  const load = useCallback(() => teamsAPI.list({ status: 'all' }).then((r) => setTeams(r.data || [])).catch((e) => { toast.error(errText(e, 'Could not load the teams')); setTeams([]); }), []);
   useEffect(() => { load(); }, [load]);
+  useEffect(() => { if (canManage) usersAPI.directory().then((r) => setPeople(r.data || [])).catch(() => {}); }, [canManage]);
 
-  const remove = async (t) => {
-    if (!await confirmAction(`Delete team "${t.name}"? Completed projects keep their history.`)) return;
-    try { await teamsAPI.remove(t.id); toast.success('Team deleted'); load(); }
-    catch (e) { toast.error(errText(e, 'Delete failed')); }
+  const edit = (t) => { setOpen(null); setForm({ id: t.id, name: t.name, description: t.description || '', lead_user_id: t.lead_user_id || '', member_user_ids: t.member_user_ids || [], specialities: (t.specialities || []).join(', '), status: t.status || 'active' }); };
+  const save = async () => {
+    if (!form.name.trim()) { toast.error('Give the team a name'); return; }
+    const { id, ...f } = form;
+    const body = { ...f, name: f.name.trim(), lead_user_id: f.lead_user_id || null, specialities: f.specialities.split(',').map((s) => s.trim()).filter(Boolean) };
+    setBusy(true);
+    try { await (id ? teamsAPI.update(id, body) : teamsAPI.create(body)); toast.success('Team saved'); setForm(null); load(); } catch (e) { toast.error(errText(e, 'Could not save the team')); } finally { setBusy(false); }
   };
-  const openDetail = async (t) => {
-    try { const r = await teamsAPI.get(t.id); setDetail(r.data); } catch (e) { toast.error('Failed to load team'); }
-  };
+  const flip = (id) => setForm((f) => ({ ...f, member_user_ids: f.member_user_ids.includes(id) ? f.member_user_ids.filter((x) => x !== id) : [...f.member_user_ids, id] }));
 
+  if (!teams) return <Loading />;
+  const rows = [...teams].sort((a, b) => (a.status === 'inactive') - (b.status === 'inactive') || (b.performance?.projects_active || 0) - (a.performance?.projects_active || 0));
   return (
-    <div className="p-4 max-w-7xl mx-auto space-y-4" data-testid="teams-page">
-      <div className="flex items-center justify-between flex-wrap gap-3">
-        <div className="flex items-center gap-3">
-          <Link to="/dashboard"><Button variant="ghost" size="icon"><ArrowLeft className="h-5 w-5" /></Button></Link>
-          <div>
-            <h1 className="text-2xl font-bold font-['Outfit'] flex items-center gap-2"><Users className="h-5 w-5 text-indigo-600" />Internal Teams</h1>
-            <p className="text-sm text-slate-500">Alpha, Beta… sub-teams with their own roster. Assign one or more teams to a project and track how each performs.</p>
-          </div>
-        </div>
-        {canManage && <Button onClick={() => setEditing({ ...EMPTY })} className="bg-indigo-600 hover:bg-indigo-700 text-white gap-1.5" data-testid="team-new-btn"><Plus className="h-4 w-4" />New Team</Button>}
-      </div>
-
-      {loading ? <div className="flex justify-center py-10"><Loader2 className="h-5 w-5 animate-spin text-indigo-600" /></div> : teams.length === 0 ? (
-        <Card><CardContent className="py-12 text-center text-sm text-slate-400" data-testid="teams-empty">No teams yet. Create “Alpha Team” to get started.</CardContent></Card>
-      ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-          {teams.map(t => <TeamCard key={t.id} team={t} canManage={canManage} isAdmin={isAdmin} onEdit={() => setEditing({ ...t, specialities: (t.specialities || []).join(', '), lead_user_id: t.lead_user_id || '' })} onDelete={() => remove(t)} onOpen={() => openDetail(t)} />)}
-        </div>
+    <div className="mx-auto max-w-4xl space-y-4 p-4 sm:p-6" data-testid="teams-page">
+      <PageHeader icon={Users} title="Internal teams" sub="Our own crews. Put one or more on a project and see how their work goes.">
+        {canManage && <Button className="h-11 w-full gap-1.5 bg-emerald-600 text-white hover:bg-emerald-700 sm:w-auto" onClick={() => setForm(blank())} data-testid="team-new-btn"><Plus className="h-4 w-4" />New team</Button>}
+      </PageHeader>
+      {rows.length === 0 ? <Empty icon={Users} title="No teams yet" text="Make one for each crew that goes out together, such as the rooftop crew or the service crew." /> : (
+        <Card className="!p-0"><ul className="divide-y divide-slate-100">
+          {rows.map((t) => {
+            const p = t.performance || {}, n = new Set([...(t.member_user_ids || []), ...(t.lead_user_id ? [t.lead_user_id] : [])]).size;
+            return (
+              <li key={t.id}><button type="button" onClick={() => setOpen(t.id)} className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-slate-50" data-testid={`team-card-${t.id}`}>
+                <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium text-slate-900">{t.name}</span>
+                  <span className="block truncate text-xs text-slate-500">{n} {n === 1 ? 'person' : 'people'}{t.lead ? `, led by ${t.lead.name}` : ''}</span></span>
+                <span className="shrink-0 text-right text-xs text-slate-500"><span className="block text-sm font-medium tabular-nums text-slate-900">{p.projects_active || 0} running</span>{p.projects_completed || 0} finished{p.on_time_pct != null ? `, ${p.on_time_pct}% on time` : ''}</span>
+                {t.status === 'inactive' && <Chip>Not used</Chip>}<ChevronRight className="h-4 w-4 shrink-0 text-slate-400" />
+              </button></li>
+            );
+          })}
+        </ul></Card>
       )}
 
-      {canManage && <PerformanceTable teams={teams} />}
-
-      <Dialog open={!!editing} onOpenChange={(v) => !v && setEditing(null)}>
-        <DialogContent className="max-w-2xl max-h-[85vh] overflow-y-auto" data-testid="team-editor">
-          <DialogHeader><DialogTitle>{editing?.id ? 'Edit team' : 'New team'}</DialogTitle></DialogHeader>
-          {editing && <TeamForm initial={editing} users={users} onDone={() => { setEditing(null); load(); }} onCancel={() => setEditing(null)} />}
-        </DialogContent>
-      </Dialog>
-
-      <Dialog open={!!detail} onOpenChange={(v) => !v && setDetail(null)}>
-        <DialogContent className="max-w-3xl max-h-[85vh] overflow-y-auto" data-testid="team-detail">
-          {detail && <TeamDetail team={detail} />}
-        </DialogContent>
-      </Dialog>
+      {open && <TeamSheet id={open} canManage={canManage} isAdmin={isAdmin} onEdit={edit} onClose={close} onDeleted={() => { setOpen(null); load(); }} />}
+      {form && (
+        <FormSheet open onClose={() => setForm(null)} title={form.id ? 'Change the team' : 'New team'} busy={busy} onSave={save} testid="team-form">
+          <Field label="Name"><input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className={inputCls} placeholder="Rooftop crew" data-testid="team-name-input" /></Field>
+          <Field label="What they do"><input value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} className={inputCls} placeholder="Rooftop installations in Erode and Salem" /></Field>
+          <Field label="Good at" hint="With a comma between them."><input value={form.specialities} onChange={(e) => setForm({ ...form, specialities: e.target.value })} className={inputCls} placeholder="Structures, wiring" /></Field>
+          <Field label="Who leads the team"><select value={form.lead_user_id} onChange={(e) => setForm({ ...form, lead_user_id: e.target.value })} className={inputCls} data-testid="team-lead-select"><option value="">Nobody yet</option>{people.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</select></Field>
+          <Group label={`People in the team (${form.member_user_ids.length})`}>
+            <ul className="max-h-72 divide-y divide-slate-100 overflow-y-auto rounded-md border border-slate-200" data-testid="team-roster">{people.map((u) => (
+              <li key={u.id}><label className="flex min-h-[44px] cursor-pointer items-center gap-3 px-3 text-sm text-slate-800"><input type="checkbox" className="h-5 w-5 accent-emerald-600" checked={form.member_user_ids.includes(u.id)} onChange={() => flip(u.id)} data-testid={`team-member-check-${u.id}`} /><span className="min-w-0 flex-1 truncate">{u.name}</span><span className="text-xs text-slate-500">{u.designation || ''}</span></label></li>))}</ul>
+          </Group>
+          {form.id && <Group label="In use"><Choice options={[['active', 'Yes'], ['inactive', 'No, keep it for the records']]} value={form.status} onChange={(v) => setForm({ ...form, status: v })} testid="team-status" /></Group>}
+        </FormSheet>
+      )}
     </div>
-  );
-}
-
-function TeamCard({ team, canManage, isAdmin, onEdit, onDelete, onOpen }) {
-  const p = team.performance || {};
-  return (
-    <Card className={team.status === 'inactive' ? 'opacity-60' : ''} data-testid={`team-card-${team.id}`}>
-      <CardHeader className="pb-2 flex flex-row items-start justify-between space-y-0">
-        <div>
-          <CardTitle className="text-base font-['Outfit'] flex items-center gap-2"><button type="button" onClick={onOpen} className="hover:underline text-left" data-testid={`team-open-${team.id}`}>{team.name}</button>
-            {team.status === 'inactive' && <Badge variant="outline" className="text-[10px]">Inactive</Badge>}</CardTitle>
-          <p className="text-xs text-slate-500 mt-0.5">{team.description || 'No description'}</p>
-        </div>
-        {canManage && (
-          <div className="flex gap-1">
-            <Button variant="ghost" size="icon" className="h-7 w-7" onClick={onEdit} data-testid={`team-edit-${team.id}`}><Pencil className="h-3.5 w-3.5" /></Button>
-            {isAdmin && <Button variant="ghost" size="icon" className="h-7 w-7 text-rose-500" onClick={onDelete} data-testid={`team-delete-${team.id}`}><Trash2 className="h-3.5 w-3.5" /></Button>}
-          </div>
-        )}
-      </CardHeader>
-      <CardContent className="space-y-2">
-        <div className="flex flex-wrap gap-1">
-          {team.lead && <Badge className="bg-indigo-600 text-white hover:bg-indigo-600 text-[10px]">Lead: {team.lead.name}</Badge>}
-          {(team.members || []).filter(m => m.id !== team.lead_user_id).map(m => <Badge key={m.id} variant="secondary" className="text-[10px]">{m.name}</Badge>)}
-          {(team.members || []).length === 0 && !team.lead && <span className="text-xs text-slate-400">No members yet</span>}
-        </div>
-        {(team.specialities || []).length > 0 && <p className="text-[11px] text-slate-500">{team.specialities.join(' · ')}</p>}
-        <div className="grid grid-cols-3 gap-2 pt-2 border-t border-slate-100 text-center">
-          <Stat label="Projects" value={p.projects_handled ?? 0} testid={`team-${team.id}-handled`} />
-          <Stat label="Completed" value={p.projects_completed ?? 0} testid={`team-${team.id}-completed`} />
-          <Stat label="On-time" value={p.on_time_pct == null ? '—' : `${p.on_time_pct}%`} testid={`team-${team.id}-ontime`} />
-        </div>
-      </CardContent>
-    </Card>
-  );
-}
-
-function Stat({ label, value, testid }) {
-  return <div><p className="text-lg font-bold text-slate-900 tabular-nums" data-testid={testid}>{value}</p><p className="text-[11px] text-slate-400">{label}</p></div>;
-}
-
-function TeamForm({ initial, users, onDone, onCancel }) {
-  const [form, setForm] = useState(initial);
-  const [saving, setSaving] = useState(false);
-  const [err, setErr] = useState('');
-  const set = (k, v) => setForm(f => ({ ...f, [k]: v }));
-  const toggleMember = (id) => set('member_user_ids', form.member_user_ids.includes(id) ? form.member_user_ids.filter(x => x !== id) : [...form.member_user_ids, id]);
-  const submit = async () => {
-    if (!form.name.trim()) { setErr('Team name is required'); return; }
-    setSaving(true); setErr('');
-    const payload = { name: form.name.trim(), description: form.description || '', lead_user_id: form.lead_user_id || null, member_user_ids: form.member_user_ids,
-      specialities: String(form.specialities || '').split(',').map(s => s.trim()).filter(Boolean), status: form.status || 'active' };
-    try {
-      if (form.id) await teamsAPI.update(form.id, payload); else await teamsAPI.create(payload);
-      toast.success(form.id ? 'Team updated' : 'Team created'); onDone();
-    } catch (e) { setErr(errText(e, 'Save failed')); }
-    finally { setSaving(false); }
-  };
-  return (
-    <div className="space-y-3">
-      {err && <div className="p-2 text-xs text-red-600 bg-red-50 border border-red-200 rounded" data-testid="team-form-error">{err}</div>}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        <div className="space-y-1"><Label className="text-xs">Team name *</Label><Input value={form.name} onChange={e => set('name', e.target.value)} placeholder="Alpha Team" className="h-9" data-testid="team-name-input" /></div>
-        <div className="space-y-1"><Label className="text-xs">Status</Label>
-          <Select value={form.status} onValueChange={v => set('status', v)}><SelectTrigger className="h-9" data-testid="team-status-select"><SelectValue /></SelectTrigger>
-            <SelectContent><SelectItem value="active">Active</SelectItem><SelectItem value="inactive">Inactive</SelectItem></SelectContent></Select></div>
-        <div className="space-y-1 sm:col-span-2"><Label className="text-xs">Description</Label><Input value={form.description} onChange={e => set('description', e.target.value)} placeholder="Rooftop installs, Erode & Salem" className="h-9" data-testid="team-description-input" /></div>
-        <div className="space-y-1"><Label className="text-xs">Team lead</Label>
-          <Select value={form.lead_user_id || 'none'} onValueChange={v => set('lead_user_id', v === 'none' ? '' : v)}><SelectTrigger className="h-9" data-testid="team-lead-select"><SelectValue placeholder="Pick a lead" /></SelectTrigger>
-            <SelectContent><SelectItem value="none">No lead</SelectItem>{users.map(u => <SelectItem key={u.id} value={u.id}>{u.name} · {u.role}</SelectItem>)}</SelectContent></Select></div>
-        <div className="space-y-1"><Label className="text-xs">Specialities <span className="text-slate-400">(comma separated)</span></Label><Input value={form.specialities} onChange={e => set('specialities', e.target.value)} placeholder="Rooftop, Pump, Commercial" className="h-9" data-testid="team-specialities-input" /></div>
-      </div>
-      <div className="space-y-1">
-        <Label className="text-xs">Roster ({form.member_user_ids.length} selected)</Label>
-        <div className="max-h-48 overflow-y-auto rounded-md border border-slate-200 divide-y divide-slate-100" data-testid="team-roster">
-          {users.map(u => (
-            <label key={u.id} className="flex items-center gap-2 px-2.5 py-1.5 text-sm cursor-pointer hover:bg-slate-50">
-              <Checkbox checked={form.member_user_ids.includes(u.id)} onCheckedChange={() => toggleMember(u.id)} data-testid={`team-member-check-${u.id}`} />
-              <span className="flex-1">{u.name}</span><span className="text-[11px] text-slate-400">{u.role}</span>
-            </label>
-          ))}
-        </div>
-      </div>
-      <DialogFooter>
-        <Button variant="ghost" onClick={onCancel} disabled={saving}>Cancel</Button>
-        <Button onClick={submit} disabled={saving} className="bg-indigo-600 hover:bg-indigo-700 text-white gap-1" data-testid="team-save-btn">{saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}Save</Button>
-      </DialogFooter>
-    </div>
-  );
-}
-
-function PerformanceTable({ teams }) {
-  const rows = [...teams].sort((a, b) => (b.performance?.projects_completed || 0) - (a.performance?.projects_completed || 0));
-  return (
-    <Card data-testid="teams-performance">
-      <CardHeader className="pb-2"><CardTitle className="text-base font-['Outfit'] flex items-center gap-2"><Trophy className="h-4 w-4 text-amber-500" />Team performance</CardTitle></CardHeader>
-      <CardContent className="p-0 overflow-x-auto">
-        <table className="w-full text-sm">
-          <thead className="bg-slate-50 border-y border-slate-200 text-[11px] text-slate-500">
-            <tr><th className="text-left px-3 py-2">Team</th><th className="text-right px-3 py-2">Handled</th><th className="text-right px-3 py-2">Active</th><th className="text-right px-3 py-2">Completed</th><th className="text-right px-3 py-2">Completion</th><th className="text-right px-3 py-2">On-time</th><th className="text-right px-3 py-2">Avg days</th><th className="text-right px-3 py-2">Revenue completed</th></tr>
-          </thead>
-          <tbody className="divide-y divide-slate-100">
-            {rows.map(t => { const p = t.performance || {}; return (
-              <tr key={t.id} data-testid={`team-perf-row-${t.id}`}>
-                <td className="px-3 py-2 font-medium text-slate-800">{t.name}</td>
-                <td className="px-3 py-2 text-right tabular-nums">{p.projects_handled ?? 0}</td>
-                <td className="px-3 py-2 text-right tabular-nums">{p.projects_active ?? 0}</td>
-                <td className="px-3 py-2 text-right tabular-nums">{p.projects_completed ?? 0}</td>
-                <td className="px-3 py-2 text-right tabular-nums">{p.completion_rate_pct ?? 0}%</td>
-                <td className="px-3 py-2 text-right tabular-nums">{p.on_time_pct == null ? '—' : `${p.on_time_pct}%`}</td>
-                <td className="px-3 py-2 text-right tabular-nums">{p.avg_days_to_complete ?? '—'}</td>
-                <td className="px-3 py-2 text-right tabular-nums font-medium text-emerald-700">{inr(p.revenue_completed)}</td>
-              </tr>); })}
-            {rows.length === 0 && <tr><td colSpan={8} className="px-3 py-6 text-center text-xs text-slate-400">No teams yet</td></tr>}
-          </tbody>
-        </table>
-      </CardContent>
-    </Card>
-  );
-}
-
-function TeamDetail({ team }) {
-  return (
-    <>
-      <DialogHeader><DialogTitle className="flex items-center gap-2"><Users className="h-4 w-4 text-indigo-600" />{team.name} — projects</DialogTitle></DialogHeader>
-      <div className="space-y-3">
-        <div className="flex flex-wrap gap-1">{(team.members || []).map(m => <Badge key={m.id} variant="secondary" className="text-[10px]">{m.name}</Badge>)}</div>
-        <table className="w-full text-sm">
-          <thead className="bg-slate-50 border-y border-slate-200 text-[11px] text-slate-500"><tr><th className="text-left px-3 py-2">Ref</th><th className="text-left px-3 py-2">Customer</th><th className="text-left px-3 py-2">Status</th><th className="text-left px-3 py-2">Install date</th><th className="text-right px-3 py-2">Value</th></tr></thead>
-          <tbody className="divide-y divide-slate-100">
-            {(team.projects || []).map(p => (
-              <tr key={p.id} data-testid={`team-project-row-${p.id}`}>
-                <td className="px-3 py-2"><Link to={`/dashboard/projects/${p.id}`} className="text-indigo-700 underline">{p.reference_number || p.id.slice(0, 8)}</Link></td>
-                <td className="px-3 py-2">{p.customer_name || '—'}</td>
-                <td className="px-3 py-2"><Badge variant="outline" className="text-[10px] capitalize">{p.status}</Badge></td>
-                <td className="px-3 py-2 text-xs text-slate-500">{p.installation_date || '—'}</td>
-                <td className="px-3 py-2 text-right tabular-nums">{inr(p.total_cost)}</td>
-              </tr>
-            ))}
-            {(team.projects || []).length === 0 && <tr><td colSpan={5} className="px-3 py-6 text-center text-xs text-slate-400">No projects assigned to this team yet</td></tr>}
-          </tbody>
-        </table>
-      </div>
-    </>
   );
 }

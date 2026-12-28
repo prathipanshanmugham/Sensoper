@@ -12,7 +12,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '.
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from './ui/dialog';
 
 import { errText } from './kit/PageBits';
-const DOT = { checked_in: 'bg-emerald-500', checked_out: 'bg-sky-500', absent: 'bg-slate-300' };
+import { DOT } from '../lib/presence';
 const ROLE_TONE = { admin: 'bg-amber-300 text-slate-900', manager: 'bg-sky-100 text-sky-800', staff: 'bg-emerald-100 text-emerald-800' };
 const initials = (n) => (n || '?').split(/\s+/).filter(Boolean).slice(0, 2).map((x) => x[0]).join('').toUpperCase();
 const STACK_AT = 5;   // more direct reports than this → list them in a column
@@ -46,7 +46,7 @@ function Node({ p, guessed, count, open, onToggle, onPick }) {
         </span>
         <span className="min-w-0">
           <span className="block truncate text-sm font-medium text-slate-900">{p.name}</span>
-          <span className="block truncate text-[11px] text-slate-500">{p.designation || p.role}{p.department ? ` · ${p.department}` : ''}</span>
+          <span className="block truncate text-[11px] text-slate-500">{p.designation || p.role}{p.department ? `, ${p.department}` : ''}</span>
           {p.on_notice && <span className="block text-[10px] font-medium text-amber-800">serving notice</span>}
         </span>
       </button>
@@ -115,7 +115,7 @@ export default function OrgChart({ data, canEdit, onChanged }) {
     <div className="space-y-2" data-testid="org-chart">
       <style>{CSS}</style>
       <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
-        <span>{people.length} people{guesses ? ` · ${guesses} line${guesses === 1 ? ' is a guess' : 's are guesses'} (dashed) — ` : ''}{guesses > 0 && (canEdit ? 'tap a person to set who they report to' : <Link to="/dashboard/hr?tab=people" className="text-emerald-700 underline">set them in HR</Link>)}</span>
+        <span>{people.length} people.{guesses > 0 && <> {guesses === 1 ? 'One dashed line is a guess' : `${guesses} dashed lines are guesses`}: {canEdit ? 'tap a person to set who they report to.' : <Link to="/dashboard/hr?tab=people" className="text-emerald-700 underline">set them in HR</Link>}</>}</span>
         <div className="ml-auto flex items-center gap-1">
           <Button size="icon" variant="outline" className="h-8 w-8" onClick={() => setZoom((z) => Math.max(0.5, +(z - 0.1).toFixed(1)))} aria-label="Zoom out"><Minus className="h-4 w-4" /></Button>
           <span className="w-10 text-center tabular-nums">{Math.round(zoom * 100)}%</span>
@@ -136,7 +136,7 @@ export default function OrgChart({ data, canEdit, onChanged }) {
             <label className="block space-y-1"><span className="text-xs font-medium text-slate-700">Reports to</span>
               <Select value={form.reports_to || '__top'} onValueChange={(v) => setForm({ ...form, reports_to: v === '__top' ? '' : v })}>
                 <SelectTrigger className="h-11" data-testid="oc-boss"><SelectValue /></SelectTrigger>
-                <SelectContent className="max-h-72"><SelectItem value="__top">Nobody (top of the chart)</SelectItem>{people.filter((p) => p.id !== pick?.id).map((p) => <SelectItem key={p.id} value={p.id}>{p.name}{p.designation ? ` · ${p.designation}` : ''}</SelectItem>)}</SelectContent>
+                <SelectContent className="max-h-72"><SelectItem value="__top">Nobody (top of the chart)</SelectItem>{people.filter((p) => p.id !== pick?.id).map((p) => <SelectItem key={p.id} value={p.id}>{p.name}{p.designation ? `, ${p.designation}` : ''}</SelectItem>)}</SelectContent>
               </Select></label>
           </div>
           <DialogFooter><Button variant="outline" onClick={() => setPick(null)}>Cancel</Button><Button onClick={save} disabled={saving} className="bg-emerald-600 text-white" data-testid="oc-save">{saving ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Save'}</Button></DialogFooter>

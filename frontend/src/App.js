@@ -32,7 +32,8 @@ import DashboardLayout from "./components/DashboardLayout";
 import DailyReportPage from "./pages/DailyReportPage";
 import SiteDiaryPage from "./pages/SiteDiaryPage";
 import AlertsDashboard from "./pages/AlertsDashboard";
-import CustomerCreditsPage from "./pages/CustomerCreditsPage";
+import AccountsPage from "./pages/AccountsPage";
+import DataCheckPage from "./pages/DataCheckPage";
 import PurchaseInboundPage from "./pages/PurchaseInboundPage";
 import DeliveryOutboundPage from "./pages/DeliveryOutboundPage";
 import BrandReturnsPage from "./pages/BrandReturnsPage";
@@ -61,7 +62,7 @@ import LeadsPage from "./pages/LeadsPage";
 import QuotationsPage from "./pages/QuotationsPage";
 import OdooSyncPage from "./pages/OdooSyncPage";
 import CeoReport from "./pages/CeoReport";
-import CeoDashboard from "./pages/CeoDashboard";
+import HealthScorePage from "./pages/HealthScorePage";
 import OdooDataPage from "./pages/OdooDataPage";
 import QuotationEditor from "./pages/QuotationEditor";
 import InvestorsPage from "./pages/InvestorsPage";
@@ -160,13 +161,14 @@ function AppRoutes() {
       <Route path="/dashboard/form-tabs" element={<ProtectedRoute module="module_form_builder"><DashboardLayout><FormTabsManager /></DashboardLayout></ProtectedRoute>} />
       <Route path="/dashboard/ceo" element={<Navigate to="/dashboard/ceo-report" replace />} />
       <Route path="/dashboard/ceo-report" element={<ProtectedRoute module="module_ceo_dashboard"><DashboardLayout><CeoReport /></DashboardLayout></ProtectedRoute>} />
-      <Route path="/dashboard/health-score" element={<ProtectedRoute module="module_ceo_dashboard"><DashboardLayout><CeoDashboard /></DashboardLayout></ProtectedRoute>} />
+      <Route path="/dashboard/health-score" element={<ProtectedRoute module="module_ceo_dashboard"><DashboardLayout><HealthScorePage /></DashboardLayout></ProtectedRoute>} />
+      <Route path="/dashboard/data-check" element={<ProtectedRoute module="admin_only"><DashboardLayout><DataCheckPage /></DashboardLayout></ProtectedRoute>} />
       <Route path="/dashboard/reports" element={<ProtectedRoute module="module_reports"><DashboardLayout><ReportsPage /></DashboardLayout></ProtectedRoute>} />
       <Route path="/dashboard/daily-report" element={<ProtectedRoute module="module_daily_updates"><DashboardLayout><DailyReportPage /></DashboardLayout></ProtectedRoute>} />
       <Route path="/dashboard/site-diary" element={<ProtectedRoute module="module_site_diary"><DashboardLayout><SiteDiaryPage /></DashboardLayout></ProtectedRoute>} />
       <Route path="/dashboard/daily-updates" element={<Navigate to="/dashboard/daily-report" replace />} />
       <Route path="/dashboard/alerts" element={<ProtectedRoute module="module_alerts"><DashboardLayout><AlertsDashboard /></DashboardLayout></ProtectedRoute>} />
-      <Route path="/dashboard/credits" element={<ProtectedRoute module="module_credits"><DashboardLayout><CustomerCreditsPage /></DashboardLayout></ProtectedRoute>} />
+      <Route path="/dashboard/credits" element={<ProtectedRoute module="module_credits"><DashboardLayout><AccountsPage /></DashboardLayout></ProtectedRoute>} />
       <Route path="/dashboard/purchase-inbound" element={<ProtectedRoute module="module_purchase_inbound"><DashboardLayout><PurchaseInboundPage /></DashboardLayout></ProtectedRoute>} />
       <Route path="/dashboard/delivery-outbound" element={<ProtectedRoute module="module_delivery_outbound"><DashboardLayout><DeliveryOutboundPage /></DashboardLayout></ProtectedRoute>} />
       <Route path="/dashboard/returns" element={<ProtectedRoute module="module_returns"><DashboardLayout><BrandReturnsPage /></DashboardLayout></ProtectedRoute>} />

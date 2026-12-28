@@ -41,7 +41,7 @@ function Overview({ go }) {
       </Tiles>
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
         <Card title="Payroll by month" sub="What each approved month cost, split three ways" className="lg:col-span-2" testid="pay-ov-trend">
-          {trend.length === 0 ? <p className="py-10 text-center text-xs text-slate-400">Nothing yet — the first payroll will show here.</p> : (
+          {trend.length === 0 ? <p className="py-10 text-center text-xs text-slate-400">The first payroll will show here.</p> : (
             <ResponsiveContainer width="100%" height={220}>
               <BarChart data={trend} margin={{ top: 4, right: 8, left: -6, bottom: 0 }}>
                 <CartesianGrid vertical={false} stroke="#e2e8f0" />
@@ -57,11 +57,11 @@ function Overview({ go }) {
         </Card>
         <Card title="To sort out" testid="pay-ov-todo">
           <ul className="space-y-2 text-sm">
-            {d.no_salary.length > 0 && <li className="flex gap-1.5"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-500" /><button type="button" className="text-left hover:underline" onClick={() => go('salaries')}>No salary for <b>{d.no_salary.slice(0, 3).join(', ')}</b>{d.no_salary.length > 3 ? ` and ${d.no_salary.length - 3} more` : ''} — set it, or mark them “not on payroll”</button></li>}
+            {d.no_salary.length > 0 && <li className="flex gap-1.5"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-500" /><button type="button" className="text-left hover:underline" onClick={() => go('salaries')}>No salary for <b>{d.no_salary.slice(0, 3).join(', ')}</b>{d.no_salary.length > 3 ? ` and ${d.no_salary.length - 3} more` : ''}. Set it, or mark them “not on payroll”</button></li>}
             {d.missing_uan > 0 && <li className="flex gap-1.5"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-500" /><button type="button" className="text-left hover:underline" onClick={() => go('salaries')}>{d.missing_uan} without a UAN (needed for the PF return)</button></li>}
             {d.missing_bank > 0 && <li className="flex gap-1.5"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-500" /><button type="button" className="text-left hover:underline" onClick={() => go('salaries')}>{d.missing_bank} without bank details</button></li>}
             {d.renewals.map((r) => <li key={r.id} className="flex gap-1.5"><ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-amber-500" /><button type="button" className="text-left hover:underline" onClick={() => go('insurance')}><b>{r.name}</b> ends {fmtDate(r.end_date)} ({r.days_left} days)</button></li>)}
-            {!d.no_salary.length && !d.missing_uan && !d.missing_bank && !d.renewals.length && <li className="text-xs text-slate-400">Nothing — everyone’s details are in.</li>}
+            {!d.no_salary.length && !d.missing_uan && !d.missing_bank && !d.renewals.length && <li className="text-xs text-slate-400">Nothing. Everyone’s details are in.</li>}
             <li className="flex gap-1.5 text-xs text-slate-500"><CalendarClock className="mt-0.5 h-4 w-4 shrink-0" />PF and ESI are due by the 15th of the next month.</li>
           </ul>
         </Card>
@@ -115,7 +115,7 @@ function SettingsDialog({ open, people, onOpenChange }) {
   return (
     <Dialog open onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[92vh] max-w-2xl overflow-y-auto" data-testid="pay-settings-dialog">
-        <DialogHeader><DialogTitle>Payroll settings</DialogTitle><DialogDescription>Rates change from time to time — check them with your auditor. Changes apply to payroll you prepare or recalculate from now on.</DialogDescription></DialogHeader>
+        <DialogHeader><DialogTitle>Payroll settings</DialogTitle><DialogDescription>Rates change from time to time. Check them with your auditor. Changes apply to payroll you prepare or recalculate from now on.</DialogDescription></DialogHeader>
         {!f ? <Loading /> : (
           <div className="space-y-5">
             <section className="space-y-2"><p className="text-sm font-semibold text-slate-900">Pay days</p>
@@ -164,7 +164,7 @@ function SettingsDialog({ open, people, onOpenChange }) {
                   <button key={m} type="button" onClick={() => setF((x) => { const cur = x.pt.months.includes(i + 1) ? x.pt.months.filter((y) => y !== i + 1) : [...x.pt.months, i + 1].slice(-2); return { ...x, pt: { ...x.pt, months: cur } }; })}
                     className={`rounded-full border px-2 py-0.5 text-[11px] ${f.pt.months.includes(i + 1) ? 'border-emerald-300 bg-emerald-50 text-emerald-800' : 'border-slate-200 text-slate-600'}`}>{m}</button>))}</div></Field>}
               </div>
-              <p className="text-[11px] text-slate-500">Half-year income → tax for the half-year. Tamil Nadu rates differ a little between corporations and municipalities — check yours (Coimbatore, Erode…).</p>
+              <p className="text-[11px] text-slate-500">Half-year income and the tax for the half-year. Tamil Nadu rates differ a little between corporations and municipalities, so check yours.</p>
               <SlabEditor rows={f.pt.slabs} onChange={(v) => sub('pt', 'slabs')(v)} valueLabel="₹" testid="pay-set-pt" />
             </section>
             <section className="space-y-2"><p className="text-sm font-semibold text-slate-900">Income tax (TDS, new regime)</p>
@@ -178,7 +178,7 @@ function SettingsDialog({ open, people, onOpenChange }) {
               <SlabEditor rows={f.tds.slabs} onChange={(v) => sub('tds', 'slabs')(v)} valueLabel="%" />
             </section>
             <section className="space-y-2"><p className="text-sm font-semibold text-slate-900">Who can open payroll</p>
-              <p className="text-[11px] text-slate-500">Admins always can. Roles given Payroll in Settings → Permissions can too — pick people here to allow only them.</p>
+              <p className="text-[11px] text-slate-500">Admins always can, and roles given Payroll under Permissions. Pick people here to allow only them.</p>
               <div className="flex max-h-40 flex-wrap gap-1.5 overflow-y-auto">{people.map((p) => (
                 <button key={p.id} type="button" onClick={() => setF((x) => ({ ...x, people_allowed: x.people_allowed.includes(p.id) ? x.people_allowed.filter((u) => u !== p.id) : [...x.people_allowed, p.id] }))}
                   className={`rounded-full border px-2.5 py-1 text-xs ${f.people_allowed.includes(p.id) ? 'border-emerald-300 bg-emerald-50 text-emerald-800' : 'border-slate-200 text-slate-600'}`}>{p.name}</button>))}</div>

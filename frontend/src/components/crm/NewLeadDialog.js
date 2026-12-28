@@ -6,7 +6,7 @@ import { toast } from 'sonner';
 import { ChevronDown, Loader2, UserPlus } from 'lucide-react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '../ui/dialog';
 import { Button } from '../ui/button';
-import { Field, inputCls, errText } from '../kit/PageBits';
+import { Field, inputCls, errText, box } from '../kit/PageBits';
 import { crmAPI } from '../../utils/api';
 import { useAuth } from '../../contexts/AuthContext';
 import { followUpChoices, loadMeta, leadsChanged, digits } from './leadBits';
@@ -52,7 +52,7 @@ export default function NewLeadDialog({ open, onOpenChange, onCreated, initial }
       if (!r.data.created) { setDup(r.data.existing); return; }
       const lead = r.data.lead;
       leadsChanged();
-      toast.success(`${lead.name || `+91 ${lead.phone}`} added — ${lead.number}`, {
+      toast.success(`${lead.name || `+91 ${lead.phone}`} added: ${lead.number}`, {
         action: onCreated ? undefined : { label: 'Open', onClick: () => navigate(`/dashboard/leads?lead=${lead.id}`) },
       });
       onOpenChange(false);
@@ -73,7 +73,7 @@ export default function NewLeadDialog({ open, onOpenChange, onCreated, initial }
 
         {dup ? (
           <div className="space-y-3 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950" data-testid="lead-duplicate">
-            <p><b>+91 {digits(f.phone)}</b> is already a lead: {dup.number}{dup.name ? ` — ${dup.name}` : ''}, {dup.status_label?.toLowerCase()}{dup.assigned_to_name ? `, with ${dup.assigned_to_name}` : ''}.</p>
+            <p><b>+91 {digits(f.phone)}</b> is already a lead: {dup.number}{dup.name ? `: ${dup.name}` : ''}, {dup.status_label?.toLowerCase()}{dup.assigned_to_name ? `, with ${dup.assigned_to_name}` : ''}.</p>
             <div className="flex flex-wrap gap-2">
               {dup.can_open && <Button className="h-10 bg-emerald-600 text-white hover:bg-emerald-700" onClick={() => { onOpenChange(false); navigate(`/dashboard/leads?lead=${dup.id}`); }} data-testid="lead-duplicate-open">Open that lead</Button>}
               <Button variant="outline" className="h-10" onClick={() => save(true)} disabled={busy}>Add a new one anyway</Button>
@@ -108,7 +108,7 @@ export default function NewLeadDialog({ open, onOpenChange, onCreated, initial }
             </div>
             {f.channel === 'referral' && <Field label="Referred by"><input className={inputCls} value={f.referred_by} onChange={set('referred_by')} placeholder="Who sent them" /></Field>}
             <Field label="What did they say?">
-              <textarea className={`${inputCls} h-auto min-h-[72px] py-2`} value={f.message} onChange={set('message')} placeholder="e.g. 3-phase, ₹6,000 bill, wants a site visit on Saturday" data-testid="new-lead-message" />
+              <textarea className={box('h-auto min-h-[72px] py-2')} value={f.message} onChange={set('message')} placeholder="e.g. 3-phase, ₹6,000 bill, wants a site visit on Saturday" data-testid="new-lead-message" />
             </Field>
             <div>
               <p className="mb-1.5 text-xs font-medium text-slate-700">Call back</p>
@@ -139,7 +139,7 @@ export default function NewLeadDialog({ open, onOpenChange, onCreated, initial }
                 <Field label="Size (kW)"><input className={inputCls} inputMode="decimal" value={f.kw} onChange={set('kw')} placeholder="5" /></Field>
                 <Field label="Likely value (₹)"><input className={inputCls} inputMode="numeric" value={f.value} onChange={set('value')} placeholder="3,00,000" /></Field>
                 <Field label="How keen">
-                  <select className={inputCls} value={f.heat} onChange={set('heat')}><option value="hot">Hot — ready to buy</option><option value="warm">Warm</option><option value="cold">Cold — just asking</option></select>
+                  <select className={inputCls} value={f.heat} onChange={set('heat')}><option value="hot">Hot, ready to buy</option><option value="warm">Warm</option><option value="cold">Cold, just asking</option></select>
                 </Field>
               </div>
             )}
