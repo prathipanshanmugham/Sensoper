@@ -25,6 +25,9 @@ import motor.motor_asyncio as _m  # noqa: E402
 _m.AsyncIOMotorClient = mongomock_motor.AsyncMongoMockClient
 from bson import ObjectId  # noqa: E402
 import server  # noqa: E402
+import project_pricing  # noqa: E402
+import routes.alerts  # noqa: E402
+import routes.projects  # noqa: E402
 import quick_calc  # noqa: E402
 import expansion  # noqa: E402
 import sales  # noqa: E402
@@ -51,9 +54,9 @@ def test_margin_and_gst_guards_in_the_calculator():
 def test_saved_quote_with_an_impossible_margin_is_flagged():
     cf = {"proposed_solution": {"total_cost": 210000, "system_size_kw": 3,
                                 "_quick": {"lines": {"structure": {"margin_pct": 24900}, "cabling": {"margin_pct": 12}}}}}
-    sysd = server._system_from_custom_fields(cf)
+    sysd = project_pricing._system_from_custom_fields(cf)
     assert any(i.startswith("Structure: margin 24900%") for i in sysd["pricing_issues"])
-    ce = server.calculate_cost_estimation([{"name": "Earthing kit", "category": "cables_accessories", "unit_price": 1000, "quantity": 1,
+    ce = project_pricing.calculate_cost_estimation([{"name": "Earthing kit", "category": "cables_accessories", "unit_price": 1000, "quantity": 1,
                                             "gst_percentage": 18, "margin_percentage": 5000}], [], cf)
     assert any("Earthing kit" in i and "5000%" in i for i in ce["pricing_issues"])
     assert not any("Earthing kit" in i and "margin% missing" in i for i in ce["pricing_issues"])   # one message, not two
@@ -61,15 +64,15 @@ def test_saved_quote_with_an_impossible_margin_is_flagged():
 
 
 def test_reference_figures_hide_impossible_savings_and_round():
-    bad = server._reference_metrics({"roi_pct": 2913.7, "payback_years": 0.82, "monthly_savings": 25532.4, "annual_generation_units": 7534.284598}, "5")
+    bad = routes.projects._reference_metrics({"roi_pct": 2913.7, "payback_years": 0.82, "monthly_savings": 25532.4, "annual_generation_units": 7534.284598}, "5")
     assert bad["roi_pct"] is None and bad["payback_years"] is None and bad["figures_need_refresh"]
     assert bad["annual_generation_units"] == 7534
-    good = server._reference_metrics({"roi_pct": 21.456, "payback_years": 4.66, "monthly_savings": 4200.0}, 5)
+    good = routes.projects._reference_metrics({"roi_pct": 21.456, "payback_years": 4.66, "monthly_savings": 4200.0}, 5)
     assert good["roi_pct"] == 21.46 and good["payback_years"] == 4.66 and "figures_need_refresh" not in good
-    pump = server._reference_metrics({"roi_pct": 180.0, "payback_years": 0.55, "monthly_savings": 19000.0}, 3.7, "solar-pump")
+    pump = routes.projects._reference_metrics({"roi_pct": 180.0, "payback_years": 0.55, "monthly_savings": 19000.0}, 3.7, "solar-pump")
     assert pump["payback_years"] == 0.55 and pump["monthly_savings"] == 19000 and "figures_need_refresh" not in pump   # diesel pumps can
-    assert server._completed_on({"status": "approved", "updated_at": "2026-10-01"}) is None
-    assert server._completed_on({"status": "completed", "completed_at": "2026-09-02", "updated_at": "2026-10-01"}) == "2026-09-02"
+    assert routes.projects._completed_on({"status": "approved", "updated_at": "2026-10-01"}) is None
+    assert routes.projects._completed_on({"status": "completed", "completed_at": "2026-09-02", "updated_at": "2026-10-01"}) == "2026-09-02"
 
 
 def test_state_spellings_are_one_row():
@@ -194,7 +197,8 @@ def test_direct_sale_margin_uses_stock_cost(app, loop, world):
         assert out["cost_price"] == 60.0 and out["margin_pct"] == 40.0
         # a sale saved before costs were copied in gets its cost filled once
         res = await server.db.sales.insert_one({"notes": TAG, "status": "completed", "lines": [sales._compute_line(dict(line, cost_price=0))]})
-        assert (await server.db.sales.find_one({"_id": res.inserted_id}))["lines"][0]["margin_pct"] == 100.0
+        old = (await server.db.sales.find_one({"_id": res.inserted_id}))["lines"][0]
+        assert old["margin_pct"] == 0 and old["cost_known"] is False
         assert await sales.backfill_missing_costs(server.db) >= 1
         ln = (await server.db.sales.find_one({"_id": res.inserted_id}))["lines"][0]
         assert ln["cost_price"] == 60.0 and ln["margin_pct"] == 40.0 and ln["cost_filled_later"]
@@ -233,14 +237,17 @@ def test_brand_report_counts_unbranded_stock(app, loop, world):
 
 def test_alert_margin_matches_profit_card(app, loop, world):
     async def go():
-        ce = {"system_cost": 200000, "system_margin_pct": 15, "system_gst": 10000, "total_cost": 210000, "gross_total": 210000, "total_gst": 10000,
-              "total_margin": 0, "margin_total": 0, "items_breakdown": [], "manual_costs": []}
+        from invoicing import cost_breakdown
+        lines = {"panels": {"amount": 105000, "margin_pct": 5, "gst_pct": 5}, "inverter": {"amount": 42000, "margin_pct": 5, "gst_pct": 5}, "installation": {"amount": 21000, "cost": 20000, "gst_pct": 18}}
+        ce = {"system_cost": 168000, "system_lines": lines, "system_gst": 11130, "gross_total": 179130, "payable_total": 179130, "total_gst": 11130, "taxable_total": 168000, "items_breakdown": [], "manual_costs": []}
         p = {"_id": ObjectId(), "status": "approved", "cost_estimation": ce, "created_at": "2026-11-01T00:00:00+00:00"}
-        alerts = await server._generate_project_alerts(p, await server._get_thresholds())
-        from invoicing import _cost_breakdown
-        pct = _cost_breakdown(ce)["gross_margin_pct"]
-        assert pct > 10
-        low = [x for x in alerts if x["type"] == "low_margin"]
-        assert not low or f"{round(pct, 1)}%" in low[0]["message"]
-        assert not any("Margin 0.0%" in x["message"] for x in alerts)
+        alerts = routes.alerts._generate_project_alerts(p, {**await routes.alerts._get_thresholds(), "min_margin_pct": 8, "underpriced_margin_pct": 5})
+        card = cost_breakdown(p)
+        assert card["gross_profit"] == 8000 and card["gross_margin_pct"] == 4.8          # the lines' own cost, not an assumed 15%
+        assert [x["type"] for x in alerts if "Margin" in x["message"]] == ["underpriced_quote"] and "4.8%" in alerts[0]["message"]
+        # market-rate lines have no cost: the card says so instead of showing a made-up profit
+        lines["panels"].update({"benchmark": True, "margin_pct": None})
+        card = cost_breakdown(p)
+        assert card["unknown"] == 105000 and card["gross_profit"] == 3000
+        assert [x["type"] for x in routes.alerts._generate_project_alerts(p, await routes.alerts._get_thresholds())][0] == "cost_unknown"
     run(loop, go())

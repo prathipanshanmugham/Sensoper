@@ -17,7 +17,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 BASE = (os.environ.get("REACT_APP_BACKEND_URL") or "http://localhost:8001").rstrip("/")
 API = f"{BASE}/api"
-ADMIN = {"email": os.environ.get("ADMIN_EMAIL", "admin@sensoper.com"), "password": os.environ.get("ADMIN_PASSWORD", TEST_ADMIN_PASSWORD)}
+ADMIN = {"email": TEST_ADMIN_EMAIL, "password": TEST_ADMIN_PASSWORD}
 TAG = uuid.uuid4().hex[:6]
 PIN = {"lat": 11.341036, "lng": 77.717163, "accuracy": 8}
 
@@ -197,9 +197,9 @@ def test_portal_link_needs_phone_and_rate_limits(admin, staff):
 def test_breakeven_maths_without_commissioning():
     from customer_portal import build_dashboard_numbers
     p = {"custom_fields": {"proposed_solution": {"system_size_kw": 5, "_quick": {"annual_generation_units": 8030, "annual_saving": 60000, "payback_years": 4.5}}},
-         "cost_estimation": {"total_cost": 270000, "subsidy": 78000}}
+         "cost_estimation": {"total_cost": 192000, "payable_total": 270000, "subsidy": 78000}}
     n = build_dashboard_numbers(p, [{"amount": 100000, "created_at": "2026-09-01"}], None, date(2026, 10, 10))
-    assert n["money"] == {"price": 270000, "subsidy": 78000, "paid": 100000, "balance": 170000, "paid_pct": 37,
+    assert n["money"] == {"price": 270000, "subsidy": 78000, "subsidy_to": "customer", "net_cost": 192000, "paid": 100000, "balance": 170000, "paid_pct": 37,
                           "payments": [{"date": "2026-09-01", "amount": 100000, "method": ""}]}
     assert n["savings"]["running"] is False and n["savings"]["so_far"] == 0 and n["savings"]["breakeven_date"] is None
     assert n["energy"]["co2_kg_per_year"] == round(8030 * 0.82) and n["energy"]["trees_per_year"] == round(8030 * 0.82 / 21.77)

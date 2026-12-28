@@ -154,17 +154,18 @@ def test_brands_trademarks_and_report(app, loop, world):
         assert (await a.put(f"/api/inventory/items/{world['items']['CBL-4']}", json={"brand_id": "6ad9" + "0" * 20})).status_code == 400
         # a counter sale and a PO for the dealer brand show up in the report
         await server.db.sales.insert_one({"sale_date": D(-2), "status": "paid", "lines": [{"inventory_item_id": world["items"]["WR-540"], "quantity": 4,
-                                                                                            "unit_price": 12100, "line_total": 54208, "margin_amount": 4400}]})
+                                                                                            "unit_price": 12100, "line_total": 54208, "gst_amount": 5808, "cost_price": 11000}]})
         await server.db.purchase_orders.insert_one({"status": "completed", "created_at": D(-5) + "T10:00:00+00:00", "supplier_name": "Waaree Dist",
                                                     "items": [{"inventory_item_id": world["items"]["WR-540"], "qty": 10, "unit_price": 10800}], "total_amount": 108000})
         await server.db.sales.insert_one({"sale_date": D(-1), "status": "paid", "lines": [{"inventory_item_id": world["items"]["CBL-4"], "quantity": 10,
                                                                                             "unit_price": 70, "line_total": 826}]})
         rep = (await a.get("/api/brands/report")).json()
         w = next(r for r in rep["rows"] if r["name"] == "Waaree")
-        assert w["counter_sales"] == 54208 and w["purchased_qty"] == 10 and w["purchased_value"] == 108000 and w["margin"] == 4400
-        assert w["target_pct"] == round(54208 / 500000 * 100, 1) and w["stock_value"] == 20 * 11000
+        # before GST, and the profit is worked out from the cost of the day
+        assert w["counter_sales"] == 48400 and w["purchased_qty"] == 10 and w["purchased_value"] == 108000 and w["margin"] == 4400
+        assert w["target_pct"] == round(48400 / 500000 * 100, 1) and w["stock_value"] == 20 * 11000
         assert rep["totals"]["unbranded_sales"] == 826 and any(r["brand_id"] is None for r in rep["rows"])
-        assert sum(m["sales"] for m in w["monthly"]) == 54208
+        assert sum(m["sales"] for m in w["monthly"]) == 48400
         # deleting: a brand with trademarks can't go; managers can't delete at all
         m = await login(app, "mgr3@example.com", PW)
         assert (await m.delete(f"/api/brands/{dealer['id']}")).status_code == 403
@@ -204,7 +205,7 @@ def test_vendors_ratings_tags_and_scorecard(app, loop, world):
         assert r.status_code == 200, r.text
         assert (await a.post(f"/api/vendors/{v1['id']}/ratings", json={"quality": 6, "delivery": 3, "price": 4, "service": 4})).status_code == 422
         sc = (await a.get(f"/api/vendors/{v1['id']}/scorecard")).json()
-        assert sc["orders"] == 2 and sc["spend"] == 70000 and sc["on_time_pct"] == 50.0 and sc["avg_delay_days"] == 1.5 and sc["qc_pass_pct"] == 50.0
+        assert sc["orders"] == 2 and sc["spend"] == 100 * 58 + 100 * 61 and sc["on_time_pct"] == 50.0 and sc["avg_delay_days"] == 1.5 and sc["qc_pass_pct"] == 50.0
         assert sc["rating"]["overall"] == 4.0
         cable = next(p for p in sc["prices"] if p["item"] is None or p["last_price"] == 61)
         assert cable["best_price"] == 55 and cable["above_best_pct"] == round((61 - 55) / 55 * 100, 1)
@@ -275,7 +276,10 @@ def test_purchase_request_needs_three_quotes(app, loop, world):
         qid = one["comparison"]["rows"][0]["id"]
         assert (await a.post(f"/api/purchase-requests/{p2['id']}/select", json={"quote_id": qid})).status_code == 400
         assert (await a.post(f"/api/purchase-requests/{p2['id']}/select", json={"quote_id": qid, "reason": "Only local supplier"})).status_code == 200
-        # the next request remembers what we paid
+        # the next request remembers what we paid — once the order is approved, not while it waits
+        waiting = (await m.post("/api/purchase-requests", json={"lines": [{"inventory_item_id": world["items"]["WR-540"], "name": "Waaree 540W panel", "qty": 5}]})).json()
+        assert waiting["last_paid"][0]["price"] == 10800
+        assert (await a.put(f"/api/purchase-orders/{po_doc['_id']}/approve", json={})).status_code == 200
         p3 = (await m.post("/api/purchase-requests", json={"lines": [{"inventory_item_id": world["items"]["WR-540"], "name": "Waaree 540W panel", "qty": 5}]})).json()
         assert p3["last_paid"][0]["price"] == 10500
         assert (await m.post(f"/api/purchase-requests/{p3['id']}/cancel", json={"reason": "Project on hold"})).status_code == 200
@@ -347,7 +351,8 @@ def test_hr_people_hiring_cover_exits_and_shifts(app, loop, world):
         row2 = next(r for r in ros["people"] if r["id"] == staff2["id"])
         assert row2["cells"][0]["shift_name"] == "General" and row2["cells"][6]["off"]
         row1 = next(r for r in ros["people"] if r["id"] == staff["id"])
-        assert all(c["shift_id"] == sh["id"] for c in row1["cells"])        # default shift fills the week
+        assert all(c["shift_id"] == sh["id"] for c in row1["cells"][:5] if not c["off"])          # the default shift fills the working days
+        assert row1["cells"][6]["off"]                                                           # and nobody is planned on their Sunday
         nxt = (TODAY + timedelta(days=7)).isoformat()
         assert (await m.post("/api/hr/roster/copy", json={"from_week": TODAY.isoformat(), "to_week": nxt})).json()["copied"] == 2
         # exits: managers don't get them by default
@@ -432,7 +437,7 @@ def test_calendar(app, loop, world):
         assert any(i["source"] == "brands" for i in cal_a) and any(i["source"] == "purchases" for i in cal_a)
         assert any(i["title"] == "Board meeting" for i in cal_a)
         jan = (await a.get("/api/calendar?start=2027-01-01&end=2027-01-31&sources=event")).json()["items"]
-        assert [i["title"] for i in jan] == ["Pongal"]
+        assert [i["title"] for i in jan if i["date"] == "2027-01-14"] == ["Pongal"]   # other January events depend on today's date
         # people change their own events; others need the edit switch
         m = await login(app, "mgr3@example.com", PW)
         assert (await s.put(f"/api/calendar/events/{ev['event_id']}", json={"title": "Safety training (PPE)", "type": "training", "date": D(4)})).status_code == 200

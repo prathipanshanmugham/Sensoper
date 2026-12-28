@@ -28,8 +28,8 @@ def admin():
 def _db():
     import pymongo
     from dotenv import dotenv_values
-    env = dict(zip(("MONGO_URL", "DB_NAME"), require_mongo()))
-    return pymongo.MongoClient(env["MONGO_URL"])[env["DB_NAME"]]
+    env = dict(zip(("TEST_MONGO_URL", "TEST_DB_NAME"), require_mongo()))
+    return pymongo.MongoClient(env["TEST_MONGO_URL"])[env["TEST_DB_NAME"]]
 
 
 def test_rotation_state_pure():

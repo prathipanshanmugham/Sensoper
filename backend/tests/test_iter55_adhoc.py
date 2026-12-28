@@ -71,7 +71,7 @@ class TestAdhocParity:
 
 class TestPromotion:
     def test_promote_creates_zero_stock_item_and_locks_price(self, admin, project):
-        assert admin.put(f"{API}/projects/{project}", json={"status": "approved"}, timeout=60).status_code == 200
+        assert admin.put(f"{API}/projects/{project}/status", json={"status": "approved", "anyway": True}, timeout=60).status_code == 200
         info = admin.get(f"{API}/projects/{project}/adhoc-lines", timeout=60).json()
         assert info["can_promote"] is True
         line_id = info["lines"][0]["line_id"]
@@ -111,7 +111,7 @@ class TestPromotion:
         base_id = base["id"]
         adhoc = {**ADHOC, "name": f"{TAG} Havells 6sqmm DC cable", "category": "cables", "unit_price": 95, "gst_percentage": 18, "hsn_code": "8544", "quantity": 100, "specification": None}
         pid = admin.post(f"{API}/projects", json=_project_payload([adhoc]), timeout=60).json()["id"]
-        admin.put(f"{API}/projects/{pid}", json={"status": "completed"}, timeout=60)
+        admin.put(f"{API}/projects/{pid}/status", json={"status": "completed", "anyway": True}, timeout=60)
         info = admin.get(f"{API}/projects/{pid}/adhoc-lines", timeout=60).json()
         line = info["lines"][0]
         assert any(s["id"] == base_id for s in line["similar"]), line["similar"]
@@ -129,15 +129,15 @@ class TestPromotion:
     def test_promote_all_and_add_to_kit_optional(self, admin):
         lines = [{**ADHOC, "name": f"{TAG} Item A {uuid.uuid4().hex[:4]}"}, {**ADHOC, "name": f"{TAG} Item B {uuid.uuid4().hex[:4]}", "category": "inverter", "specification": "5 kW hybrid"}]
         pid = admin.post(f"{API}/projects", json=_project_payload(lines), timeout=60).json()["id"]
-        admin.put(f"{API}/projects/{pid}", json={"status": "approved"}, timeout=60)
+        admin.put(f"{API}/projects/{pid}/status", json={"status": "approved", "anyway": True}, timeout=60)
         r = admin.post(f"{API}/projects/{pid}/adhoc-lines/promote", json={}, timeout=60)
         assert r.status_code == 200 and len(r.json()["promoted"]) == 2 and r.json()["remaining_adhoc"] == 0
         promoted = r.json()["promoted"]
-        kit = admin.post(f"{API}/material-kits", json={"name": f"{TAG} Kit", "system_type": "on-grid", "capacity_kw": 5, "lines": []}, timeout=60).json()
+        kit = admin.post(f"{API}/material-kits", json={"name": f"{TAG} Kit", "system_type": "on-grid", "capacity_kw": 5, "lines": [{"name": "Rail", "quantity": 1, "unit_price": 100, "gst_percentage": 18}]}, timeout=60).json()
         kr = admin.post(f"{API}/projects/{pid}/adhoc-lines/{promoted[0]['line_id']}/add-to-kit", json={"kit_id": kit["id"], "quantity": 2, "qty_formula": "1 per kW"}, timeout=60)
         assert kr.status_code == 200, kr.text
         k = admin.get(f"{API}/material-kits/{kit['id']}", timeout=60).json()
-        assert len(k["lines"]) == 1 and k["lines"][0]["inventory_item_id"] == promoted[0]["inventory_item_id"] and k["lines"][0]["qty_formula"] == "1 per kW"
+        assert len(k["lines"]) == 2 and k["lines"][1]["inventory_item_id"] == promoted[0]["inventory_item_id"] and k["lines"][1]["qty_formula"] == "1 per kW"
         # adding the same item twice is refused; second line simply never added (skip is the default)
         assert admin.post(f"{API}/projects/{pid}/adhoc-lines/{promoted[0]['line_id']}/add-to-kit", json={"kit_id": kit["id"]}, timeout=60).status_code == 400
         admin.delete(f"{API}/material-kits/{kit['id']}", timeout=60)

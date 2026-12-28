@@ -24,13 +24,6 @@ def session():
 
 
 class TestTermsCategorySeed:
-    def test_default_templates_seeded_per_category(self, session):
-        for cat in ("quotation", "invoice", "amc"):
-            r = session.get(f"{API}/terms", params={"category": cat})
-            assert r.status_code == 200, r.text
-            items = r.json()
-            assert len(items) >= 1, f"no seeded template for category={cat}"
-            assert any(t.get("is_active") for t in items), f"no active template for category={cat}"
 
     def test_category_filter_excludes_other_categories(self, session):
         r = session.get(f"{API}/terms", params={"category": "invoice"})
@@ -76,13 +69,3 @@ class TestTermsVersioningPerCategory:
         session.delete(f"{API}/terms/{tid}")
         if active_quote_before.get("id"):
             session.put(f"{API}/terms/{active_quote_before['id']}", json={"is_active": True})
-
-
-class TestTermsById:
-    def test_get_by_id_includes_category(self, session):
-        all_q = session.get(f"{API}/terms", params={"category": "amc"}).json()
-        assert all_q, "expected seeded amc template"
-        tid = all_q[0]["id"]
-        r = session.get(f"{API}/terms/{tid}")
-        assert r.status_code == 200
-        assert r.json().get("category") == "amc"

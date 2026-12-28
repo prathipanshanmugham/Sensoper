@@ -26,6 +26,7 @@ import motor.motor_asyncio as _m  # noqa: E402
 _m.AsyncIOMotorClient = mongomock_motor.AsyncMongoMockClient
 import amc_sales  # noqa: E402
 import server  # noqa: E402
+import core  # noqa: E402
 
 PW = "pw-" + secrets.token_hex(8)   # for the users this test creates (random per run)
 
@@ -272,11 +273,11 @@ def test_customer_support_is_its_own_page(app, loop, world):
         cur = (await a.get("/api/permissions")).json()["staff"]
         cur["module_support"] = {"view": True, "create": True, "edit": False, "delete": False, "export": False}
         assert (await a.put("/api/permissions/staff", json={"permissions": cur})).status_code == 200
-        server._PERM_CACHE.clear()
+        core._PERM_CACHE.clear()
         assert (await s.get("/api/support/tickets")).status_code == 200
         assert (await s.get("/api/amc/contracts")).status_code == 403
         cur["module_support"] = {"view": False, "create": False, "edit": False, "delete": False, "export": False}
-        await a.put("/api/permissions/staff", json={"permissions": cur}); server._PERM_CACHE.clear()
+        await a.put("/api/permissions/staff", json={"permissions": cur}); core._PERM_CACHE.clear()
     run(loop, go())
 
 

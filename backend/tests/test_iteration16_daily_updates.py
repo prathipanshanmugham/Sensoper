@@ -57,7 +57,7 @@ class TestDailyUpdates:
         response = requests.get(f"{BASE_URL}/api/projects", cookies=auth_cookies)
         assert response.status_code == 200
         projects = response.json()
-        non_draft = [p for p in projects if p.get("status") != "draft"]
+        non_draft = [p for p in projects if p.get("status") in ("submitted", "approved", "completed")]
         if non_draft:
             return non_draft[0]["id"]
         
@@ -227,7 +227,7 @@ class TestPayments:
     def test_project_id(self, auth_cookies):
         response = requests.get(f"{BASE_URL}/api/projects", cookies=auth_cookies)
         projects = response.json()
-        non_draft = [p for p in projects if p.get("status") != "draft"]
+        non_draft = [p for p in projects if p.get("status") in ("submitted", "approved", "completed")]
         if non_draft:
             return non_draft[0]["id"]
         return None
@@ -281,7 +281,7 @@ class TestMaterialUsage:
     def test_project_id(self, auth_cookies):
         response = requests.get(f"{BASE_URL}/api/projects", cookies=auth_cookies)
         projects = response.json()
-        non_draft = [p for p in projects if p.get("status") != "draft"]
+        non_draft = [p for p in projects if p.get("status") in ("submitted", "approved", "completed")]
         if non_draft:
             return non_draft[0]["id"]
         return None

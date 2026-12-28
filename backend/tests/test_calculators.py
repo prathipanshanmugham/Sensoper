@@ -63,9 +63,12 @@ def test_savings_export_credit_when_gen_exceeds_use():
 
 
 def test_pm_surya_ghar_slabs():
-    assert pm_surya_ghar_subsidy(0.5, "Domestic", "on-grid")["amount"] == 0
+    """₹30,000 a kW up to 2 kW, ₹18,000 for the third, nothing more; part of a kW counts pro rata."""
+    assert pm_surya_ghar_subsidy(0.5, "Domestic", "on-grid")["amount"] == 15000
     assert pm_surya_ghar_subsidy(1,   "Domestic", "on-grid")["amount"] == 30000
-    assert pm_surya_ghar_subsidy(2,   "Domestic", "on-grid")["amount"] == 48000
+    assert pm_surya_ghar_subsidy(1.5, "Domestic", "on-grid")["amount"] == 45000
+    assert pm_surya_ghar_subsidy(2,   "Domestic", "on-grid")["amount"] == 60000
+    assert pm_surya_ghar_subsidy(2.5, "Domestic", "on-grid")["amount"] == 69000
     assert pm_surya_ghar_subsidy(3,   "Domestic", "on-grid")["amount"] == 78000
     assert pm_surya_ghar_subsidy(10,  "Domestic", "on-grid")["amount"] == 78000  # capped
     # Off-grid not eligible

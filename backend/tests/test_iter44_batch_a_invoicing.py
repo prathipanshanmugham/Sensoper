@@ -47,11 +47,15 @@ def _create_test_project(admin_client, tag):
         "additional": {"cable_length_meters": 10, "inverter_to_panel_distance": 5},
         "selected_items": [{"name": "TestPanel", "category": "panel", "unit_price": 10000, "quantity": 5,
                              "gst_percentage": 18, "margin_percentage": 10}],
-        "manual_costs": [{"description": "Installation labour", "amount": 2000}],
+        "manual_costs": [{"description": "Installation labour", "amount": 2000, "gst_pct": 18}],
     }
     r = admin_client.post(f"{BASE_URL}/api/projects", json=payload, timeout=15)
     assert r.status_code == 200, r.text
-    return r.json()["id"]
+    pid = r.json()["id"]
+    for status in ("submitted", "approved"):          # only an approved quotation can be invoiced
+        r = admin_client.put(f"{BASE_URL}/api/projects/{pid}/status", json={"status": status, "anyway": True}, timeout=15)
+        assert r.status_code == 200, r.text
+    return pid
 
 
 @pytest.fixture(scope="module")

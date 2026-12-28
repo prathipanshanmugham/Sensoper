@@ -25,6 +25,7 @@ ADMIN = {"email": os.environ["ADMIN_EMAIL"], "password": os.environ["ADMIN_PASSW
 import motor.motor_asyncio as _m  # noqa: E402
 _m.AsyncIOMotorClient = mongomock_motor.AsyncMongoMockClient
 import server  # noqa: E402
+import core  # noqa: E402
 import odoo_sync  # noqa: E402
 from tests.fake_odoo import FakeOdoo, KEY, DB, LOGIN  # noqa: E402
 
@@ -145,7 +146,7 @@ def world(app, loop):
 
     w = run(loop, go())
     yield w
-    for t in list(server._odoo_router.running):
+    for t in list(core.features.odoo.running):
         run(loop, t)
     run(loop, tidy())
     odoo_sync.TRANSPORT = None
@@ -165,7 +166,7 @@ def test_connection_is_checked_and_the_key_never_comes_back(app, loop, world):
         r = await a.put("/api/odoo/connection", json={"url": f"{URL}/odoo/crm", "api_key": KEY})
         assert r.status_code == 200, r.text
         s = r.json()
-        assert s["has_key"] and s["api"] == "json2" and s["url"] == URL and s["odoo_user"] == "Prathipan" and s["key_last4"] == KEY[-4:]
+        assert s["has_key"] and s["api"] == "json2" and s["url"] == URL and s["odoo_user"] == "Owner Kumar" and s["key_last4"] == KEY[-4:]
         text = (await a.get("/api/odoo/settings")).text
         assert KEY not in text and "key_enc" not in text
         stored = await server.db.odoo_settings.find_one({"_id": "main"})
@@ -195,7 +196,7 @@ def test_first_sync_brings_everything_in(app, loop, world):
         m = cust["Murugan Textiles"]
         assert m["phone"] == "9876543210" and m["gstin"] == "33AAACM1234A1Z5" and m["state"] == "Tamil Nadu" and m["odoo"]["extra"]["x_studio_customer_code"] == "C-101"
         v = await db.vendors.find_one({"odoo.model": "res.partner", "odoo.id": 11})
-        assert v and v["name"] == "Sky Power" and v["phone"] == "9443322110" and v["active"] is True
+        assert v and v["name"] == "Blue Sky Traders" and v["phone"] == "9443322110" and v["active"] is True
         # products: SKU, cost, margin, GST from the tax group, HSN, stock and the category
         panel = await db.inventory_items.find_one({"sku_code": "WAR-605"})
         assert panel["unit_price"] == 16040.1 and panel["gst_percentage"] == 5 and panel["hsn_code"] == "85414300" and panel["quantity"] == 19
@@ -327,7 +328,7 @@ def test_custom_table_with_filter(app, loop, world):
 def test_hourly_runs_only_when_due_and_one_at_a_time(app, loop, world):
     async def go():
         a, db = world["admin"], server.db
-        router = server._odoo_router
+        router = core.features.odoo
         await db.odoo_settings.update_one({"_id": "main"}, {"$set": {"auto_hourly": True, "last_auto_at": None}})
         rid = await router.hourly_once()
         assert rid
@@ -381,7 +382,7 @@ def test_purchase_orders_and_confirmed_orders_reach_purchases_and_direct_sales(a
         assert done["status"] == "done", done
         p17 = await db.purchase_orders.find_one({"odoo.model": "purchase.order", "odoo.id": 600})
         p18 = await db.purchase_orders.find_one({"odoo.model": "purchase.order", "odoo.id": 601})
-        assert p17["po_number"] == "P00017" and p17["supplier_name"] == "Sky Power" and p17["read_only"] and p17["source"] == "odoo"
+        assert p17["po_number"] == "P00017" and p17["supplier_name"] == "Blue Sky Traders" and p17["read_only"] and p17["source"] == "odoo"
         assert p17["status"] == "arrived" and p18["status"] == "pending"          # partly received / still an RFQ
         assert p17["total_amount"] == 160401.0 and p17["grand_total"] == 168421.05 and len(p17["items"]) == 1   # the note line is left out
         assert p17["items"][0]["qty"] == 10 and p17["items"][0]["qty_received"] == 4 and p17["items"][0]["gst_pct"] == 5
@@ -488,7 +489,7 @@ def test_deleted_or_archived_in_odoo_leaves_sensoper(app, loop, world):
         assert not await db.website_leads.find_one({"odoo.model": "crm.lead", "odoo.id": 201})
         kept = await db.website_leads.find_one({"_id": big["_id"]})                       # has a Sensoper note → kept, closed, explained
         assert kept["odoo"]["removed"] and kept["status"] == "lost" and kept["lost_reason"] == "Removed in Odoo"
-        assert "kept here because it has Sensoper notes" in kept["activity"][-1]["text"]
+        assert "Kept here because it has Sensoper notes" in kept["activity"][-1]["text"]
         assert not await db.inventory_items.find_one({"_id": labour["_id"]})
         p = await db.inventory_items.find_one({"_id": panel["_id"]})                     # has stock → kept, switched off
         assert p and p["active"] is False and p["odoo"]["removed"] and p["odoo"]["kept_because"] == "has stock"

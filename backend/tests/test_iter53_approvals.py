@@ -96,7 +96,8 @@ class TestProjectSubmission:
 
     def test_approve(self, manager, admin):
         pid = self._make(manager, admin)
-        r = admin.post(f"{API}/approvals/inbox/project_submission/{pid}/approve", json={}, timeout=60)
+        assert admin.post(f"{API}/approvals/inbox/project_submission/{pid}/approve", json={}, timeout=60).status_code == 400          # it has no price yet
+        r = admin.post(f"{API}/approvals/inbox/project_submission/{pid}/approve", json={"anyway": True}, timeout=60)
         assert r.status_code == 200, r.text
         assert admin.get(f"{API}/projects/{pid}", timeout=60).json()["status"] == "approved"
         assert _find(_inbox(admin)["items"], "project_submission", pid) is None

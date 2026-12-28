@@ -26,6 +26,7 @@ import motor.motor_asyncio as _m  # noqa: E402
 _m.AsyncIOMotorClient = mongomock_motor.AsyncMongoMockClient
 from bson import ObjectId  # noqa: E402
 import server  # noqa: E402
+import core  # noqa: E402
 import website  # noqa: E402
 
 PW = "pw-" + secrets.token_hex(8)   # for the users this test creates (random per run)
@@ -44,7 +45,7 @@ def test_mobile_numbers_and_calculator_figures_are_cleaned():
     assert c == {"mode": "home", "bill": 4500.0, "kw": 3.04, "payback_years": 100}
     assert website.clean_calc("not a dict") == {}
     s = website.lead_summary({"kind": "home", "calc": {"bill": 4500, "kw": 3}, "area": "Perundurai"})
-    assert s == "Home rooftop — ₹4,500 bill, about 3 kW · Perundurai"
+    assert s == "Home rooftop: ₹4,500 bill, about 3 kW, Perundurai"
     assert website.inr(214760) == "₹2,14,760" and website.inr(4500) == "₹4,500" and website.inr(12345678) == "₹1,23,45,678" and website.inr(999) == "₹999"
     pw = website.temp_password()
     assert re.match(r"^[a-z]{4}[2-9]{4}$", pw) and not set(pw) & set("01ilo")
@@ -353,10 +354,10 @@ def test_website_page_is_on_the_permissions_page(app, loop, world):
             r = await world["admin"].get("/api/permissions/policy")
         keys = [p["key"] for s in r.json()["sections"] for p in s["pages"]] if r.status_code == 200 else []
         assert "module_website" in keys
-        perms = await server.get_permissions("staff")
+        perms = await core.get_permissions("staff")
         assert perms["module_website"]["view"] and perms["module_website"]["create"] and not perms["module_website"]["delete"]
         assert perms.get("can_manage_website") is False
-        assert (await server.get_permissions("manager")).get("can_manage_website") is True
+        assert (await core.get_permissions("manager")).get("can_manage_website") is True
     run(loop, go())
 
 
@@ -385,11 +386,11 @@ def test_review_fixes_for_public_inputs(app, loop, world):
         # pictures: only the shop's own live listings, only raster images, safe headers
         shop = await db.ecommerce_platforms.find_one({"platform_type": "custom_website"})
         amazon = await db.ecommerce_platforms.insert_one({"name": "Amazon", "platform_type": "marketplace", "active": True})
-        server.put_object(f"{server.APP_NAME}/images/w.png", b"\x89PNG fake", "image/png")
-        server.put_object(f"{server.APP_NAME}/images/x.svg", b"<svg onload=alert(1)>", "image/svg+xml")
-        a = await db.ecommerce_listings.insert_one({"platform_id": str(amazon.inserted_id), "status": "live", "images": [f"{server.APP_NAME}/images/w.png"], "inventory_item_id": "x"})
+        core.put_object(f"{core.APP_NAME}/images/w.png", b"\x89PNG fake", "image/png")
+        core.put_object(f"{core.APP_NAME}/images/x.svg", b"<svg onload=alert(1)>", "image/svg+xml")
+        a = await db.ecommerce_listings.insert_one({"platform_id": str(amazon.inserted_id), "status": "live", "images": [f"{core.APP_NAME}/images/w.png"], "inventory_item_id": "x"})
         b = await db.ecommerce_listings.insert_one({"platform_id": str(shop["_id"]) if shop else "none", "status": "live",
-                                                   "images": [f"{server.APP_NAME}/images/w.png", f"{server.APP_NAME}/images/x.svg", "https://cdn.example.in/p.webp"], "inventory_item_id": "x"})
+                                                   "images": [f"{core.APP_NAME}/images/w.png", f"{core.APP_NAME}/images/x.svg", "https://cdn.example.in/p.webp"], "inventory_item_id": "x"})
         assert (await pub.get(f"/api/public/shop/image/{a.inserted_id}/0")).status_code == 404
         if shop:
             ok = await pub.get(f"/api/public/shop/image/{b.inserted_id}/0")
@@ -496,13 +497,13 @@ def test_site_and_shop_addresses_in_settings(app, loop, world):
 def test_brands_on_the_website(app, loop, world):
     async def go():
         a, mgr = world["admin"], world["mgr"]
-        server.put_object(f"{server.APP_NAME}/images/wt-logo.png", b"\x89PNG fake logo", "image/png")
-        server.put_object(f"{server.APP_NAME}/images/wt-evil.png", b"<svg onload=alert(1)>", "image/svg+xml")
+        core.put_object(f"{core.APP_NAME}/images/wt-logo.png", b"\x89PNG fake logo", "image/png")
+        core.put_object(f"{core.APP_NAME}/images/wt-evil.png", b"<svg onload=alert(1)>", "image/svg+xml")
         made = {}
-        for name, kind, extra in (("WT Own Coat", "own", {}), ("WT Aasha Power", "dealership", {"logo_path": f"{server.APP_NAME}/images/wt-logo.png",
+        for name, kind, extra in (("WT Own Coat", "own", {}), ("WT Aasha Power", "dealership", {"logo_path": f"{core.APP_NAME}/images/wt-logo.png",
                                                                                                "categories": ["Inverters"], "website": "www.ashapower.in"}),
-                                  ("WT Hidden Dist", "distribution", {"on_website": False, "logo_path": f"{server.APP_NAME}/images/wt-logo.png"}),
-                                  ("WT Own Shown", "own", {"on_website": True, "logo_path": f"{server.APP_NAME}/images/wt-evil.png"}),
+                                  ("WT Hidden Dist", "distribution", {"on_website": False, "logo_path": f"{core.APP_NAME}/images/wt-logo.png"}),
+                                  ("WT Own Shown", "own", {"on_website": True, "logo_path": f"{core.APP_NAME}/images/wt-evil.png"}),
                                   ("WT Gone Dealer", "dealership", {"active": False}), ("WT bharat Cables", "distribution", {"website": "javascript:alert(1)"})):
             r = await a.post("/api/brands", json={"name": name, "kind": kind, **extra})
             assert r.status_code == 200, r.text
@@ -580,15 +581,15 @@ def test_testimonials_youtube_and_uploaded_video(app, loop, world, monkeypatch):
         r = await mgr.post(url, content=cut_short(), headers={"content-type": f"multipart/form-data; boundary={boundary}"})
         assert r.status_code == 400 and "didn't come through" in r.json()["detail"]
         monkeypatch.setattr(website, "VIDEO_MAX_BYTES", 100 * 1024 * 1024)
-        folder = server.STORAGE_ROOT / server.APP_NAME / "videos"
+        folder = core.STORAGE_ROOT / core.APP_NAME / "videos"
         assert not list(folder.glob("*.part"))                                        # nothing half-written is left behind
 
         clip = _mp4(300_000)
         r = await mgr.post(url, files={"file": ("Ravi testimonial.MP4", clip, "video/mp4")})
         assert r.status_code == 200, r.text
         up = r.json()
-        assert re.fullmatch(rf"{server.APP_NAME}/videos/[0-9a-f]{{32}}\.mp4", up["video_path"]) and up["size"] == len(clip)
-        assert up["content_type"] == "video/mp4" and (server.STORAGE_ROOT / up["video_path"]).read_bytes() == clip
+        assert re.fullmatch(rf"{core.APP_NAME}/videos/[0-9a-f]{{32}}\.mp4", up["video_path"]) and up["size"] == len(clip)
+        assert up["content_type"] == "video/mp4" and (core.STORAGE_ROOT / up["video_path"]).read_bytes() == clip
         r = await mgr.post(url, files={"file": ("x.webm", b"\x1a\x45\xdf\xa3" + b"\x00" * 500, "video/webm")})
         assert r.status_code == 200 and r.json()["video_path"].endswith(".webm") and r.json()["content_type"] == "video/webm"
         webm = r.json()["video_path"]
@@ -601,7 +602,7 @@ def test_testimonials_youtube_and_uploaded_video(app, loop, world, monkeypatch):
                ({"name": "Ravi Kumar", "youtube_url": "https://youtu.be/dQw4w9WgXcQ", "video_path": up["video_path"]}, "not both"),
                ({"name": "Ravi Kumar", "youtube_url": "https://vimeo.com/123456"}, "YouTube"),
                ({"name": "Ravi Kumar", "video_path": "../../etc/passwd"}, "Upload it again"),
-               ({"name": "Ravi Kumar", "video_path": f"{server.APP_NAME}/videos/{'0' * 32}.mp4"}, "Upload it again"),
+               ({"name": "Ravi Kumar", "video_path": f"{core.APP_NAME}/videos/{'0' * 32}.mp4"}, "Upload it again"),
                ({"name": "Ravi Kumar", "youtube_url": "https://youtu.be/dQw4w9WgXcQ", "quote": "x" * 401}, "400 characters"),
                ({"name": "Ravi Kumar", "youtube_url": "https://youtu.be/dQw4w9WgXcQ", "poster_path": "sensoper-solar/documents/a.pdf"}, "picture"),
                ({"name": "Ravi Kumar", "youtube_url": "https://youtu.be/dQw4w9WgXcQ", "status": "public"}, "draft"),
@@ -610,13 +611,13 @@ def test_testimonials_youtube_and_uploaded_video(app, loop, world, monkeypatch):
             r = await mgr.post(t, json=body_)
             assert r.status_code == 400 and word in r.json()["detail"], (body_, r.text)
 
-        server.put_object(f"{server.APP_NAME}/images/wt-poster.jpg", b"\xff\xd8\xff fake jpeg", "image/jpeg")
+        core.put_object(f"{core.APP_NAME}/images/wt-poster.jpg", b"\xff\xd8\xff fake jpeg", "image/jpeg")
         r = await mgr.post(t, json={"name": "Ravi Kumar", "place": "Perundurai", "system": "5 kW on-grid", "quote": "Bill went from ₹4,200 to ₹300.",
                                     "youtube_url": "https://www.youtube.com/shorts/dQw4w9WgXcQ?feature=share", "order": 2})
         assert r.status_code == 200, r.text
         yt = r.json()
         assert yt["youtube_url"] == "https://www.youtube.com/watch?v=dQw4w9WgXcQ" and yt["status"] == "live" and yt["video_path"] == ""
-        r = await mgr.post(t, json={"name": "Selvi K", "video_path": up["video_path"], "poster_path": f"{server.APP_NAME}/images/wt-poster.jpg", "order": 1})
+        r = await mgr.post(t, json={"name": "Selvi K", "video_path": up["video_path"], "poster_path": f"{core.APP_NAME}/images/wt-poster.jpg", "order": 1})
         assert r.status_code == 200 and r.json()["video_size"] == len(clip)
         filed = r.json()
         r = await mgr.post(t, json={"name": "Draft Person", "youtube_url": "https://youtu.be/dQw4w9WgXcQ", "status": "draft", "order": 0})
@@ -667,12 +668,12 @@ def test_testimonials_youtube_and_uploaded_video(app, loop, world, monkeypatch):
         assert (await pub.get("/api/public/testimonials/not-an-id/video")).status_code == 404
 
         # a video stored outside the videos folder is never served, even if the record is changed behind our back
-        await db.website_testimonials.update_one({"_id": ObjectId(filed["id"])}, {"$set": {"video_path": f"{server.APP_NAME}/images/wt-poster.jpg"}})
+        await db.website_testimonials.update_one({"_id": ObjectId(filed["id"])}, {"$set": {"video_path": f"{core.APP_NAME}/images/wt-poster.jpg"}})
         assert (await pub.get(vurl)).status_code == 404
         await db.website_testimonials.update_one({"_id": ObjectId(filed["id"])}, {"$set": {"video_path": up["video_path"]}})
 
         # swapping the video removes the old file; deleting the testimonial removes its file
-        old = server.STORAGE_ROOT / up["video_path"]
+        old = core.STORAGE_ROOT / up["video_path"]
         r = await mgr.put(f"{t}/{filed['id']}", json={"name": "Selvi K", "video_path": webm, "order": 1})
         assert r.status_code == 200 and r.json()["video_type"] == "video/webm" and r.json()["poster_path"] == ""
         assert not old.exists()
@@ -681,7 +682,7 @@ def test_testimonials_youtube_and_uploaded_video(app, loop, world, monkeypatch):
         assert r.status_code == 200 and r.json()["status"] == "live"
         assert (await st.delete(f"{t}/{filed['id']}")).status_code == 403
         assert (await mgr.delete(f"{t}/{filed['id']}")).status_code == 200
-        assert not (server.STORAGE_ROOT / webm).exists()
+        assert not (core.STORAGE_ROOT / webm).exists()
         assert (await pub.get(vurl)).status_code == 404
         assert (await mgr.put(f"{t}/{filed['id']}", json={"name": "Selvi K", "youtube_url": "https://youtu.be/dQw4w9WgXcQ"})).status_code == 404
         for x in (yt, draft, newer):

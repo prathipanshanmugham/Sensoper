@@ -29,6 +29,7 @@ import motor.motor_asyncio as _m  # noqa: E402
 _m.AsyncIOMotorClient = mongomock_motor.AsyncMongoMockClient
 import agents  # noqa: E402
 import server  # noqa: E402
+import bson  # noqa: E402
 
 PW = "pw-" + secrets.token_hex(8)   # for the users this test creates (random per run)
 BASE = "https://quote.example.in"
@@ -148,6 +149,8 @@ def test_po_vendor_comes_from_the_list(app, loop, world):
         assert (await a.post("/api/purchase-orders", json={**item, "vendor_id": world["blocked"]})).json()["detail"].startswith("Late Lines is blocked")
         assert "Pick the vendor" in (await a.post("/api/purchase-orders", json={**item, "supplier_name": "Someone New"})).json()["detail"]
         assert (await a.post("/api/purchase-orders", json={**item, "vendor_id": "nope"})).status_code == 400
+        assert (await a.post("/api/purchase-orders", json={**item, "vendor_id": world["vendor"]})).status_code == 409      # the same order a second time (a double click)
+        item["items"][0]["qty"] = 12
         r = await a.post("/api/purchase-orders", json={**item, "supplier_name": "erode solar traders"})     # older callers: exact name
         assert r.status_code == 200 and (await server.db.purchase_orders.find_one({"po_number": r.json()["po_number"]}))["vendor_id"] == world["vendor"]
     run(loop, go())
@@ -162,7 +165,7 @@ def test_agent_keys_access_levels_and_activity(app, loop, world):
         assert r.status_code == 200, r.text
         reader, key = r.json()["agent"], r.json()["key"]
         assert key.startswith("snp_key_") and reader["key_hint"] == key[-4:] and reader["run_as_role"] == "admin"
-        assert (await server.db.agent_tokens.find_one({"agent_id": server.ObjectId(reader["id"])}))["hash"] != key   # only the hash is kept
+        assert (await server.db.agent_tokens.find_one({"agent_id": bson.ObjectId(reader["id"])}))["hash"] != key   # only the hash is kept
         c = client(app, key)
         r = await c.get("/api/vendors")
         assert r.status_code == 403 and "switched off" in r.json()["detail"]          # off until an admin switches it on (403 keeps the token)
@@ -296,7 +299,7 @@ def test_oauth_connector_flow(app, loop, world):
         r = await anon.get("/api/oauth/authorize", params=q)
         rid = parse_qs(urlparse(r.headers["location"]).query)["request"][0]
         ct = (await a.get(f"/api/oauth/requests/{rid}")).json()["consent_token"]
-        mine = {"access": "write", "name": "Claude for Prathipan", "consent_token": ct}
+        mine = {"access": "write", "name": "Claude for the owner", "consent_token": ct}
         code = parse_qs(urlparse((await a.post(f"/api/oauth/requests/{rid}/approve", json=mine)).json()["redirect"]).query)["code"][0]
         tok = await anon.post("/api/oauth/token", data={**form, "code": code, "code_verifier": verifier})
         assert tok.status_code == 200, tok.text
@@ -304,21 +307,21 @@ def test_oauth_connector_flow(app, loop, world):
         assert t["token_type"] == "Bearer" and t["access_token"].startswith("snp_at_") and t["refresh_token"].startswith("snp_rt_")
         cc = client(app, t["access_token"])
         who = tool_json(await rpc(cc, "tools/call", {"name": "whoami", "arguments": {}}))
-        assert who["agent"] == "Claude for Prathipan" and who["access"] == "Read & write"
+        assert who["agent"] == "Claude for the owner" and who["access"] == "Read & write"
         # codes work once; a replayed code also signs out what the first use got (RFC 6749 §4.1.2)
         assert (await anon.post("/api/oauth/token", data={**form, "code": code, "code_verifier": verifier})).status_code == 400
         assert (await cc.post("/api/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "ping"})).status_code == 401
         r = await anon.get("/api/oauth/authorize", params=q)
         rid = parse_qs(urlparse(r.headers["location"]).query)["request"][0]
         ct = (await a.get(f"/api/oauth/requests/{rid}")).json()["consent_token"]
-        mine = {"access": "write", "name": "Claude for Prathipan", "consent_token": ct}
+        mine = {"access": "write", "name": "Claude for the owner", "consent_token": ct}
         code = parse_qs(urlparse((await a.post(f"/api/oauth/requests/{rid}/approve", json=mine)).json()["redirect"]).query)["code"][0]
         t = (await anon.post("/api/oauth/token", data={**form, "code": code, "code_verifier": verifier})).json()
         assert (await client(app, t["refresh_token"]).get("/api/vendors")).status_code == 401  # a refresh token isn't an access token
         r2 = (await anon.post("/api/oauth/token", data={"grant_type": "refresh_token", "refresh_token": t["refresh_token"], "client_id": cid})).json()
         assert r2["access_token"] != t["access_token"]
         conn = [x for x in (await a.get("/api/agents")).json()["agents"] if x["kind"] == "connector"]
-        assert {x["name"] for x in conn} >= {"Claude for Prathipan"} and all(x["client_name"] == "Claude" for x in conn)
+        assert {x["name"] for x in conn} >= {"Claude for the owner"} and all(x["client_name"] == "Claude" for x in conn)
         # connectors can be switched off on their own
         await a.put("/api/agents/settings", json={"allow_connectors": False})
         assert (await client(app, r2["access_token"]).post("/api/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "ping"})).status_code == 403

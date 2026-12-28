@@ -54,7 +54,7 @@ def _create_and_approve(session, suffix=''):
     assert r.status_code == 200, f'Submit failed: {r.status_code} {r.text}'
     # approve
     r = session.put(f'{BASE_URL}/api/projects/{pid}/status',
-                    json={'status': 'approved'})
+                    json={'status': 'approved', 'anyway': True})
     assert r.status_code == 200, f'Approve failed: {r.status_code} {r.text}'
     return pid
 

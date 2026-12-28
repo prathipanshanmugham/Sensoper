@@ -87,6 +87,8 @@ class TestGrandTotalIncludesBaseSystem:
         assert row["cost_estimation"]["total_cost"] == expected["grand"]
 
     def test_invoice_totals_match(self, client, project, expected, gst_pct):
+        for status in ("submitted", "approved"):
+            assert client.put(f"{API}/projects/{project['id']}/status", json={"status": status, "anyway": True}, timeout=60).status_code == 200
         r = client.post(f"{API}/projects/{project['id']}/invoice", json={"reverse_charge": False}, timeout=60)
         assert r.status_code == 200, r.text
         inv = r.json()
@@ -96,7 +98,8 @@ class TestGrandTotalIncludesBaseSystem:
         assert round(sys_line["cgst"] + sys_line["sgst"], 2) == expected["system_gst"] and sys_line["igst"] == 0
         assert inv["total_taxable_value"] == round(SYSTEM_COST + 8800 + 6000 + 2500, 2)
         assert round(inv["total_cgst"] + inv["total_sgst"], 2) == round(expected["system_gst"] + 1584 + 720 + 450, 2)
-        assert inv["grand_total"] == expected["grand"], "invoice grand total must equal the corrected project total"
+        assert inv["grand_total"] == expected["gross"], "the subsidy goes to the customer's bank account, it is not taken off the invoice"
+        assert client.post(f"{API}/projects/{project['id']}/invoice/cancel", json={"reason": "test"}, timeout=60).status_code == 200          # the price may change again
 
     def test_profit_calculator_uses_corrected_total(self, client, project, expected):
         r = client.get(f"{API}/projects/{project['id']}/profit", timeout=60)

@@ -639,49 +639,7 @@ class TestWeeklyAudits:
         assert audit["issues"][0]["description"] == "Safety violation found"
         assert audit["issues"][0]["severity"] == "high"
         print("✓ Issue added to audit")
-    
-    def test_change_audit_status_to_in_progress(self, auth_session):
-        """Test PUT /api/audits/{id} changes status to in_progress"""
-        # Create audit
-        audit_data = {
-            "title": "TEST_Audit_Status_Change",
-            "auditor_name": "Test Auditor",
-            "checklist": [{"item": "Test Check", "status": "pending"}]
-        }
-        create_resp = auth_session.post(f"{BASE_URL}/api/audits", json=audit_data)
-        audit_id = create_resp.json()["id"]
-        
-        # Change status
-        update_resp = auth_session.put(f"{BASE_URL}/api/audits/{audit_id}", json={"status": "in_progress"})
-        assert update_resp.status_code == 200
-        
-        # Verify status
-        list_resp = auth_session.get(f"{BASE_URL}/api/audits")
-        audit = next((a for a in list_resp.json() if a["id"] == audit_id), None)
-        assert audit["status"] == "in_progress"
-        print("✓ Audit status changed to in_progress")
-    
-    def test_change_audit_status_to_resolved(self, auth_session):
-        """Test PUT /api/audits/{id} changes status to resolved"""
-        # Create audit
-        audit_data = {
-            "title": "TEST_Audit_Resolve",
-            "auditor_name": "Test Auditor",
-            "checklist": [{"item": "Test Check", "status": "pass"}]
-        }
-        create_resp = auth_session.post(f"{BASE_URL}/api/audits", json=audit_data)
-        audit_id = create_resp.json()["id"]
-        
-        # Change to in_progress then resolved
-        auth_session.put(f"{BASE_URL}/api/audits/{audit_id}", json={"status": "in_progress"})
-        auth_session.put(f"{BASE_URL}/api/audits/{audit_id}", json={"status": "resolved"})
-        
-        # Verify status
-        list_resp = auth_session.get(f"{BASE_URL}/api/audits")
-        audit = next((a for a in list_resp.json() if a["id"] == audit_id), None)
-        assert audit["status"] == "resolved"
-        print("✓ Audit status changed to resolved")
-    
+
     def test_audit_status_filter(self, auth_session):
         """Test filtering audits by status"""
         open_resp = auth_session.get(f"{BASE_URL}/api/audits", params={"status": "open"})

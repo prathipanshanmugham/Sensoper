@@ -18,8 +18,8 @@ sys.path.insert(0, "/app/backend")
 def _db():
     import pymongo
     from dotenv import dotenv_values
-    env = dict(zip(("MONGO_URL", "DB_NAME"), require_mongo()))
-    return pymongo.MongoClient(env["MONGO_URL"])[env["DB_NAME"]]
+    env = dict(zip(("TEST_MONGO_URL", "TEST_DB_NAME"), require_mongo()))
+    return pymongo.MongoClient(env["TEST_MONGO_URL"])[env["TEST_DB_NAME"]]
 
 
 @pytest.fixture(scope="module")
@@ -128,7 +128,7 @@ class TestApi:
         listed = next(x for x in admin.get(f"{API}/material-kits", params={"category": slug}, timeout=60).json() if x["id"] == kit["id"])
         assert listed["slab_price"]["total"] == kit["slab_price"]["total"]
         # a kit whose size has no band → slab_price None
-        k2 = admin.post(f"{API}/material-kits", json={"name": f"{TAG} kit tiny", "category": slug, "size_value": 0.5, "lines": []}, timeout=60)
+        k2 = admin.post(f"{API}/material-kits", json={"name": f"{TAG} kit tiny", "category": slug, "size_value": 0.5, "lines": [{"name": "Cam", "quantity": 1}]}, timeout=60)
         assert admin.get(f"{API}/material-kits/{k2.json()['id']}", timeout=60).json()["slab_price"] is None
 
 
@@ -143,7 +143,7 @@ class TestCalculator:
         slab = compute_quick({**base, "pricing_mode": "slab"}, cfg, slab_doc=doc)
         assert slab["pricing_source"] == "slab" and slab["total_cost"] == 180000 and slab["total_gst"] == round(180000 * 0.138)
         assert slab["itemised_total"] == item["total_cost"] and slab["pricing_issues"] == []
-        assert slab["net_cost"] == 180000 and slab["payback_years"] != item["payback_years"]
+        assert slab["net_cost"] == 180000 + slab["total_gst"] and slab["payback_years"] != item["payback_years"]
         # no slab doc → mode ignored, itemised
         none = compute_quick({**base, "pricing_mode": "slab"}, cfg)
         assert none["pricing_source"] == "itemised" and none["slab"] is None

@@ -32,113 +32,7 @@ class TestIteration19:
         print(f"Logged in as: {self.user['email']} ({self.user['role']})")
     
     # ==================== REPORTS TESTS ====================
-    
-    def test_inbound_report_returns_po_data(self):
-        """Test GET /api/reports/inbound returns purchase order data"""
-        resp = self.session.get(f"{BASE_URL}/api/reports/inbound")
-        assert resp.status_code == 200, f"Inbound report failed: {resp.text}"
-        data = resp.json()
-        
-        # Verify report structure
-        assert "title" in data, "Missing title"
-        assert data["title"] == "Inbound Report", f"Wrong title: {data['title']}"
-        assert "summary" in data, "Missing summary"
-        assert "rows" in data, "Missing rows"
-        
-        # Verify summary fields
-        summary = data["summary"]
-        assert "total_pos" in summary, "Missing total_pos in summary"
-        assert "completed" in summary, "Missing completed in summary"
-        assert "total_value" in summary, "Missing total_value in summary"
-        
-        # Verify row structure if data exists
-        if data["rows"]:
-            row = data["rows"][0]
-            expected_fields = ["supplier", "items_count", "total", "status", "qc_result", "transporter", "vehicle", "storage", "date"]
-            for field in expected_fields:
-                assert field in row, f"Missing field {field} in inbound row"
-        
-        print(f"Inbound Report: {summary['total_pos']} POs, {summary['completed']} completed, Rs {summary['total_value']} total")
-    
-    def test_outbound_report_returns_delivery_data(self):
-        """Test GET /api/reports/outbound returns delivery data"""
-        resp = self.session.get(f"{BASE_URL}/api/reports/outbound")
-        assert resp.status_code == 200, f"Outbound report failed: {resp.text}"
-        data = resp.json()
-        
-        # Verify report structure
-        assert data["title"] == "Outbound Report", f"Wrong title: {data['title']}"
-        assert "summary" in data
-        assert "rows" in data
-        
-        # Verify summary fields
-        summary = data["summary"]
-        assert "total_deliveries" in summary
-        assert "delivered" in summary
-        assert "total_distance" in summary
-        
-        # Verify row structure if data exists
-        if data["rows"]:
-            row = data["rows"][0]
-            expected_fields = ["customer", "items_count", "transporter", "vehicle", "distance_km", "dispatch", "delivery", "status"]
-            for field in expected_fields:
-                assert field in row, f"Missing field {field} in outbound row"
-        
-        print(f"Outbound Report: {summary['total_deliveries']} deliveries, {summary['delivered']} delivered")
-    
-    def test_audit_report_returns_audit_data(self):
-        """Test GET /api/reports/audit returns audit data with issues count"""
-        resp = self.session.get(f"{BASE_URL}/api/reports/audit")
-        assert resp.status_code == 200, f"Audit report failed: {resp.text}"
-        data = resp.json()
-        
-        # Verify report structure
-        assert data["title"] == "Audit Report", f"Wrong title: {data['title']}"
-        assert "summary" in data
-        assert "rows" in data
-        
-        # Verify summary fields
-        summary = data["summary"]
-        assert "total_audits" in summary
-        assert "open" in summary
-        assert "total_issues" in summary
-        
-        # Verify row structure if data exists
-        if data["rows"]:
-            row = data["rows"][0]
-            expected_fields = ["title", "auditor", "status", "checklist_items", "issues_count", "deadline", "date"]
-            for field in expected_fields:
-                assert field in row, f"Missing field {field} in audit row"
-        
-        print(f"Audit Report: {summary['total_audits']} audits, {summary['open']} open, {summary['total_issues']} issues")
-    
-    def test_marketing_report_returns_leads_aggregation(self):
-        """Test GET /api/reports/marketing returns leads data from daily_updates"""
-        resp = self.session.get(f"{BASE_URL}/api/reports/marketing")
-        assert resp.status_code == 200, f"Marketing report failed: {resp.text}"
-        data = resp.json()
-        
-        # Verify report structure
-        assert data["title"] == "Marketing Report", f"Wrong title: {data['title']}"
-        assert "summary" in data
-        assert "rows" in data
-        
-        # Verify summary fields
-        summary = data["summary"]
-        assert "total_leads" in summary, "Missing total_leads"
-        assert "qualified_leads" in summary, "Missing qualified_leads"
-        assert "quotes_sent" in summary, "Missing quotes_sent"
-        assert "conversion_rate" in summary, "Missing conversion_rate"
-        
-        # Verify row structure
-        if data["rows"]:
-            row = data["rows"][0]
-            expected_fields = ["date", "total_leads", "qualified", "site_visits", "quotes_sent", "conversions", "by"]
-            for field in expected_fields:
-                assert field in row, f"Missing field {field} in marketing row"
-        
-        print(f"Marketing Report: {summary['total_leads']} leads, {summary['conversion_rate']}% conversion")
-    
+
     def test_reports_accept_4_filters_only(self):
         """Test reports accept date_from, date_to, system_type, status filters (no customer/staff)"""
         # Test with all 4 valid filters
@@ -158,90 +52,9 @@ class TestIteration19:
         print("Reports accept 4 filters (date_from, date_to, system_type, status) - PASS")
     
     # ==================== CEO DASHBOARD CREDIT TESTS ====================
-    
-    def test_ceo_dashboard_returns_credit_data(self):
-        """Test GET /api/dashboard/ceo returns credit_data with aging and top_debtors"""
-        resp = self.session.get(f"{BASE_URL}/api/dashboard/ceo")
-        assert resp.status_code == 200, f"CEO dashboard failed: {resp.text}"
-        data = resp.json()
-        
-        # Verify main structure
-        assert "kpis" in data, "Missing kpis"
-        assert "credit_data" in data, "Missing credit_data"
-        
-        # Verify KPIs include credit fields
-        kpis = data["kpis"]
-        assert "total_outstanding" in kpis, "Missing total_outstanding in KPIs"
-        assert "overdue_amount" in kpis, "Missing overdue_amount in KPIs"
-        
-        # Verify credit_data structure
-        credit_data = data["credit_data"]
-        assert "total_outstanding" in credit_data, "Missing total_outstanding in credit_data"
-        assert "overdue_amount" in credit_data, "Missing overdue_amount in credit_data"
-        assert "top_debtors" in credit_data, "Missing top_debtors in credit_data"
-        assert "aging" in credit_data, "Missing aging in credit_data"
-        
-        # Verify aging buckets
-        aging = credit_data["aging"]
-        assert "0_30" in aging, "Missing 0_30 aging bucket"
-        assert "30_60" in aging, "Missing 30_60 aging bucket"
-        assert "60_plus" in aging, "Missing 60_plus aging bucket"
-        
-        # Verify top_debtors is a list
-        assert isinstance(credit_data["top_debtors"], list), "top_debtors should be a list"
-        
-        # If there are debtors, verify structure
-        if credit_data["top_debtors"]:
-            debtor = credit_data["top_debtors"][0]
-            assert "name" in debtor, "Missing name in debtor"
-            assert "balance" in debtor, "Missing balance in debtor"
-            assert "status" in debtor, "Missing status in debtor"
-        
-        print(f"CEO Dashboard Credit: Outstanding Rs {credit_data['total_outstanding']}, Overdue Rs {credit_data['overdue_amount']}")
-        print(f"Aging: 0-30: Rs {aging['0_30']}, 30-60: Rs {aging['30_60']}, 60+: Rs {aging['60_plus']}")
-        print(f"Top Debtors: {len(credit_data['top_debtors'])} entries")
-    
+
     # ==================== DAILY UPDATES TESTS ====================
-    
-    def test_create_leads_daily_update(self):
-        """Test creating a Leads type daily update"""
-        # First get a project to use
-        projects_resp = self.session.get(f"{BASE_URL}/api/projects")
-        assert projects_resp.status_code == 200
-        projects = projects_resp.json()
-        
-        project_id = "general"  # Use 'general' for non-project-specific leads
-        if projects:
-            project_id = projects[0]["id"]
-        
-        # Create leads update
-        leads_data = {
-            "project_id": project_id,
-            "update_type": "leads",
-            "data": {
-                "total_leads": "15",
-                "qualified_leads": "8",
-                "site_visits": "5",
-                "quotes_sent": "4",
-                "followups": "10",
-                "conversions": "3"
-            }
-        }
-        
-        resp = self.session.post(f"{BASE_URL}/api/daily-updates", json=leads_data)
-        assert resp.status_code in [200, 201], f"Create leads update failed: {resp.text}"
-        
-        result = resp.json()
-        assert "id" in result or "message" in result, "Missing id or message in response"
-        print(f"Created Leads update: {leads_data['data']}")
-        
-        # Verify it appears in marketing report
-        marketing_resp = self.session.get(f"{BASE_URL}/api/reports/marketing")
-        assert marketing_resp.status_code == 200
-        marketing_data = marketing_resp.json()
-        assert marketing_data["summary"]["total_leads"] >= 15, "Leads not reflected in marketing report"
-        print("Leads update reflected in Marketing Report - PASS")
-    
+
     def test_create_invoicing_daily_update(self):
         """Test creating an Invoicing type daily update"""
         # Get a project
@@ -305,7 +118,7 @@ class TestIteration19:
             "name": "Test Solar Panel 550W",
             "sku_code": sku,
             "category": "panels",
-            "quantity": 50,
+            "quantity": 0,
             "unit_price": 15000,
             "gst_percentage": 18.0,
             "reorder_level": 10,

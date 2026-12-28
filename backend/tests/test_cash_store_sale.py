@@ -25,7 +25,8 @@ import motor.motor_asyncio as _m  # noqa: E402
 _m.AsyncIOMotorClient = mongomock_motor.AsyncMongoMockClient
 from bson import ObjectId  # noqa: E402
 import server  # noqa: E402
-import cash_book  # noqa: E402
+import dates  # noqa: E402
+import money  # noqa: E402
 
 PW = "pw-" + secrets.token_hex(8)
 TAG = "cash-store-test"
@@ -41,12 +42,12 @@ def days_ago(n):
 
 
 def test_ist_day_and_ordering():
-    assert cash_book._ist_day("2026-11-30T20:00:00+00:00") == "2026-12-01"   # 1:30 am IST next day
-    assert cash_book._ist_day("2026-11-30") == "2026-11-30"
+    assert dates.ist_day("2026-11-30T20:00:00+00:00") == "2026-12-01"   # 1:30 am IST next day
+    assert dates.ist_day("2026-11-30") == "2026-11-30"
     anchor = {"entry_date": "2026-11-30", "created_at": "2026-11-30T06:00:00+00:00"}
-    assert cash_book._after("2026-12-01", "", anchor) and not cash_book._after("2026-11-29", "z", anchor)
-    assert cash_book._after("2026-11-30", "2026-11-30T07:00:00+00:00", anchor)
-    assert not cash_book._after("2026-11-30", "2026-11-30T05:00:00+00:00", anchor)
+    assert money.after_count("2026-12-01", "", anchor) and not money.after_count("2026-11-29", "z", anchor)
+    assert money.after_count("2026-11-30", "2026-11-30T07:00:00+00:00", anchor)
+    assert not money.after_count("2026-11-30", "2026-11-30T05:00:00+00:00", anchor)
 
 
 @pytest.fixture(scope="module")

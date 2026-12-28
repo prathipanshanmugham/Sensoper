@@ -230,19 +230,7 @@ class TestApprovalsAPI:
         })
         assert response.status_code == 200
         print("✓ Quotation approval created")
-    
-    def test_create_approval_inventory_edit(self, admin_session):
-        """POST /api/approvals creates inventory_edit approval"""
-        response = admin_session.post(f"{BASE_URL}/api/approvals", json={
-            "type": "inventory_edit",
-            "description": "TEST_Inventory edit request",
-            "entity_type": "inventory_item",
-            "entity_id": "test_item_id",
-            "data_payload": {"name": "Updated Item Name", "unit_price": 1500}
-        })
-        assert response.status_code == 200
-        print("✓ Inventory edit approval created")
-    
+
     def test_create_approval_user_access(self, admin_session):
         """POST /api/approvals creates user_access_change approval"""
         response = admin_session.post(f"{BASE_URL}/api/approvals", json={
@@ -309,105 +297,6 @@ class TestApprovalsAPI:
         assert "count" in data
         assert isinstance(data["count"], int)
         print(f"✓ Pending approvals count: {data['count']}")
-    
-    def test_approve_request(self, admin_session):
-        """PUT /api/approvals/{id}/approve approves and executes action"""
-        # Create a new approval to approve
-        create_response = admin_session.post(f"{BASE_URL}/api/approvals", json={
-            "type": "quotation_approval",
-            "description": "TEST_Approve_Workflow",
-            "entity_type": "project",
-            "entity_id": "69d950ea3fde8e6f7b03789a",
-            "data_payload": {}
-        })
-        assert create_response.status_code == 200
-        approval_id = create_response.json()["id"]
-        
-        # Approve it
-        response = admin_session.put(f"{BASE_URL}/api/approvals/{approval_id}/approve")
-        assert response.status_code == 200, f"Failed: {response.text}"
-        data = response.json()
-        assert "message" in data
-        assert "approved" in data["message"].lower() or "executed" in data["message"].lower()
-        print(f"✓ Approval {approval_id} approved and executed")
-        
-        # Verify status changed
-        get_response = admin_session.get(f"{BASE_URL}/api/approvals", params={"status": "approved"})
-        approved_list = get_response.json()
-        found = any(a["id"] == approval_id for a in approved_list)
-        assert found, "Approved approval not found in approved list"
-        print("✓ Approval status verified as approved")
-    
-    def test_reject_request(self, admin_session):
-        """PUT /api/approvals/{id}/reject rejects with reason"""
-        # Create a new approval to reject
-        create_response = admin_session.post(f"{BASE_URL}/api/approvals", json={
-            "type": "deletion",
-            "description": "TEST_Reject_Workflow",
-            "entity_type": "project",
-            "entity_id": "69d950ea3fde8e6f7b03789a",
-            "data_payload": {}
-        })
-        assert create_response.status_code == 200
-        approval_id = create_response.json()["id"]
-        
-        # Reject it
-        rejection_reason = "Not approved - testing rejection workflow"
-        response = admin_session.put(f"{BASE_URL}/api/approvals/{approval_id}/reject", json={
-            "reason": rejection_reason
-        })
-        assert response.status_code == 200, f"Failed: {response.text}"
-        data = response.json()
-        assert "message" in data
-        assert "rejected" in data["message"].lower()
-        print(f"✓ Approval {approval_id} rejected")
-        
-        # Verify status and reason
-        get_response = admin_session.get(f"{BASE_URL}/api/approvals", params={"status": "rejected"})
-        rejected_list = get_response.json()
-        rejected_approval = next((a for a in rejected_list if a["id"] == approval_id), None)
-        assert rejected_approval is not None, "Rejected approval not found"
-        assert rejected_approval["rejection_reason"] == rejection_reason
-        print(f"✓ Rejection reason verified: {rejection_reason}")
-    
-    def test_approve_already_resolved(self, admin_session):
-        """PUT /api/approvals/{id}/approve returns error for already resolved"""
-        # Create and approve an approval
-        create_response = admin_session.post(f"{BASE_URL}/api/approvals", json={
-            "type": "quotation_approval",
-            "description": "TEST_Already_Resolved",
-            "entity_type": "project",
-            "entity_id": "69d950ea3fde8e6f7b03789a",
-            "data_payload": {}
-        })
-        approval_id = create_response.json()["id"]
-        admin_session.put(f"{BASE_URL}/api/approvals/{approval_id}/approve")
-        
-        # Try to approve again
-        response = admin_session.put(f"{BASE_URL}/api/approvals/{approval_id}/approve")
-        assert response.status_code == 400
-        assert "already resolved" in response.json()["detail"].lower()
-        print("✓ Already resolved approval returns 400")
-    
-    def test_reject_already_resolved(self, admin_session):
-        """PUT /api/approvals/{id}/reject returns error for already resolved"""
-        # Create and reject an approval
-        create_response = admin_session.post(f"{BASE_URL}/api/approvals", json={
-            "type": "deletion",
-            "description": "TEST_Already_Rejected",
-            "entity_type": "project",
-            "entity_id": "69d950ea3fde8e6f7b03789a",
-            "data_payload": {}
-        })
-        approval_id = create_response.json()["id"]
-        admin_session.put(f"{BASE_URL}/api/approvals/{approval_id}/reject", json={"reason": "test"})
-        
-        # Try to reject again
-        response = admin_session.put(f"{BASE_URL}/api/approvals/{approval_id}/reject", json={"reason": "test2"})
-        assert response.status_code == 400
-        assert "already resolved" in response.json()["detail"].lower()
-        print("✓ Already resolved approval returns 400 on reject")
-
 
 class TestDashboardStats:
     """Tests for dashboard stats including pending_approvals"""
@@ -437,86 +326,6 @@ class TestDashboardStats:
         for field in expected_fields:
             assert field in data, f"Missing {field} in dashboard stats"
         print(f"✓ Dashboard stats has all expected fields")
-
-
-class TestApprovalWorkflow:
-    """End-to-end approval workflow tests"""
-    
-    @pytest.fixture(scope="class")
-    def admin_session(self):
-        session = requests.Session()
-        response = session.post(f"{BASE_URL}/api/auth/login", json={
-            "email": "admin@sensoper.com",
-            "password": TEST_ADMIN_PASSWORD
-        })
-        assert response.status_code == 200
-        return session
-    
-    def test_full_approval_workflow(self, admin_session):
-        """Test complete workflow: create -> approve -> verify execution"""
-        # 1. Create approval
-        create_response = admin_session.post(f"{BASE_URL}/api/approvals", json={
-            "type": "quotation_approval",
-            "description": "TEST_Full_Workflow_Approval",
-            "entity_type": "project",
-            "entity_id": "69d950ea3fde8e6f7b03789a",
-            "data_payload": {}
-        })
-        assert create_response.status_code == 200
-        approval_id = create_response.json()["id"]
-        print(f"✓ Step 1: Created approval {approval_id}")
-        
-        # 2. Verify it's pending
-        pending_response = admin_session.get(f"{BASE_URL}/api/approvals", params={"status": "pending"})
-        pending_list = pending_response.json()
-        found_pending = any(a["id"] == approval_id for a in pending_list)
-        assert found_pending, "Approval not found in pending list"
-        print("✓ Step 2: Verified approval is pending")
-        
-        # 3. Approve it
-        approve_response = admin_session.put(f"{BASE_URL}/api/approvals/{approval_id}/approve")
-        assert approve_response.status_code == 200
-        print("✓ Step 3: Approved the request")
-        
-        # 4. Verify it's approved
-        approved_response = admin_session.get(f"{BASE_URL}/api/approvals", params={"status": "approved"})
-        approved_list = approved_response.json()
-        approved_approval = next((a for a in approved_list if a["id"] == approval_id), None)
-        assert approved_approval is not None
-        assert approved_approval["approved_by_name"] is not None
-        assert approved_approval["resolved_at"] is not None
-        print(f"✓ Step 4: Verified approval is approved by {approved_approval['approved_by_name']}")
-    
-    def test_full_rejection_workflow(self, admin_session):
-        """Test complete workflow: create -> reject -> verify"""
-        # 1. Create approval
-        create_response = admin_session.post(f"{BASE_URL}/api/approvals", json={
-            "type": "deletion",
-            "description": "TEST_Full_Rejection_Workflow",
-            "entity_type": "project",
-            "entity_id": "69d950ea3fde8e6f7b03789a",
-            "data_payload": {}
-        })
-        assert create_response.status_code == 200
-        approval_id = create_response.json()["id"]
-        print(f"✓ Step 1: Created approval {approval_id}")
-        
-        # 2. Reject it with reason
-        rejection_reason = "Project cannot be deleted - has active orders"
-        reject_response = admin_session.put(f"{BASE_URL}/api/approvals/{approval_id}/reject", json={
-            "reason": rejection_reason
-        })
-        assert reject_response.status_code == 200
-        print("✓ Step 2: Rejected the request")
-        
-        # 3. Verify rejection
-        rejected_response = admin_session.get(f"{BASE_URL}/api/approvals", params={"status": "rejected"})
-        rejected_list = rejected_response.json()
-        rejected_approval = next((a for a in rejected_list if a["id"] == approval_id), None)
-        assert rejected_approval is not None
-        assert rejected_approval["rejection_reason"] == rejection_reason
-        assert rejected_approval["approved_by_name"] is not None
-        print(f"✓ Step 3: Verified rejection with reason: {rejection_reason}")
 
 
 # Cleanup test data

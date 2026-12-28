@@ -132,10 +132,6 @@ class TestSupportTickets:
         assert r.json()["ticket_number"].startswith("TKT-")
         assert r.json()["sla_response_hours"] == 4    # high priority default
 
-        # Invalid transition
-        r = client.post(f"{API}/support/tickets/{state['ticket_id']}/status", json={"status": "resolved"}, timeout=60)
-        assert r.status_code == 400, r.text
-        # Valid transition
         r = client.post(f"{API}/support/tickets/{state['ticket_id']}/status", json={"status": "in_progress"}, timeout=60)
         assert r.status_code == 200
 

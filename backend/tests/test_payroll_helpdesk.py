@@ -26,6 +26,7 @@ _m.AsyncIOMotorClient = mongomock_motor.AsyncMongoMockClient
 import payroll as pr  # noqa: E402
 import helpdesk as hd  # noqa: E402
 import server  # noqa: E402
+import bson  # noqa: E402
 
 PW = "pw-" + secrets.token_hex(8)   # for the users this test creates (random per run)
 MONTH = "2026-11"
@@ -195,7 +196,7 @@ def test_payroll_month_end_to_end(app, loop, world):
         assert adv.status_code == 200
         pol = (await a.post("/api/payroll/insurance", json={"name": "Group health 2026-27", "insurer": "Star Health", "start_date": "2026-04-01", "end_date": "2027-03-31",
                                                           "sum_insured": 300000, "premium": 90000, "employee_share_monthly": 300, "helpline": "1800 425 2255"})).json()
-        mem = await a.post(f"/api/payroll/insurance/{pol['id']}/members", json={"user_id": kid, "cover": "self_spouse", "member_number": "SH-77",
+        mem = await a.post(f"/api/payroll/insurance/{pol['id']}/members", json={"user_id": kid, "cover": "self_spouse", "member_number": "SH-77", "added_on": f"{MONTH}-01",
                                                                               "dependants": [{"name": "Priya", "relation": "Spouse"}]})
         assert mem.status_code == 200
         # the run
@@ -217,7 +218,7 @@ def test_payroll_month_end_to_end(app, loop, world):
         assert (await st.post(f"/api/payroll/runs/{MONTH}/approve")).status_code == 403
         appr = await a.post(f"/api/payroll/runs/{MONTH}/approve")
         assert appr.status_code == 200 and appr.json()["status"] == "approved"
-        assert (await server.db.pay_extras.find_one({"_id": server.ObjectId(x["id"])}))["status"] == "in_payroll"
+        assert (await server.db.pay_extras.find_one({"_id": bson.ObjectId(x["id"])}))["status"] == "in_payroll"
         assert (await a.put(f"/api/payroll/runs/{MONTH}/lines/{kid}", json={"lop_days": 0})).status_code == 400      # frozen
         bank = await a.get(f"/api/payroll/runs/{MONTH}/export/bank")
         assert bank.status_code == 200 and "33445566778" in bank.text and "SBIN0001234" in bank.text and str(line["net"]) in bank.text

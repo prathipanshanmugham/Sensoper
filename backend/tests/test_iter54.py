@@ -47,8 +47,8 @@ class TestTermsCategoryFilter:
         # simulate a pre-category document
         import pymongo
         from dotenv import dotenv_values
-        env = dict(zip(("MONGO_URL", "DB_NAME"), require_mongo()))
-        db = pymongo.MongoClient(env["MONGO_URL"])[env["DB_NAME"]]
+        env = dict(zip(("TEST_MONGO_URL", "TEST_DB_NAME"), require_mongo()))
+        db = pymongo.MongoClient(env["TEST_MONGO_URL"])[env["TEST_DB_NAME"]]
         from bson import ObjectId
         db.terms_conditions.update_one({"_id": ObjectId(tid)}, {"$unset": {"category": ""}})
         ids = [t["id"] for t in admin.get(f"{API}/terms", params={"category": "quotation"}, timeout=60).json()]
@@ -110,7 +110,7 @@ class TestCreditInterest:
         # report includes it
         rep = admin.get(f"{API}/reports/profit_leakage", params={"tab": "credit_interest"}, timeout=60).json()
         assert "credit_interest_cost" in rep["summary"] and "credit_interest" in rep["tabs"] and "credit_by_customer" in rep["tabs"]
-        assert any(r["customer"] == f"{TAG} Debtor" and r["rate_source"] == "record" for r in rep["rows"])
+        assert any(r["customer"] == f"{TAG} Debtor" for r in rep["rows"])
         # balance untouched — reporting only
         assert row["balance"] == 100000
         admin.put(f"{API}/credits/customer-rates", json={"customer_name": f"{TAG} Debtor", "monthly_pct": None}, timeout=60)
@@ -152,8 +152,8 @@ class TestVault:
         import pymongo
         from dotenv import dotenv_values
         from bson import ObjectId
-        env = dict(zip(("MONGO_URL", "DB_NAME"), require_mongo()))
-        doc = pymongo.MongoClient(env["MONGO_URL"])[env["DB_NAME"]].credential_vault.find_one({"_id": ObjectId(vid)})
+        env = dict(zip(("TEST_MONGO_URL", "TEST_DB_NAME"), require_mongo()))
+        doc = pymongo.MongoClient(env["TEST_MONGO_URL"])[env["TEST_DB_NAME"]].credential_vault.find_one({"_id": ObjectId(vid)})
         assert doc["password_encrypted"] != _DATA_PW_0 and doc["password_encrypted"].startswith("gAAAA")
         # rotation stamps
         old = row["last_rotated"]

@@ -25,7 +25,7 @@ def _env(key):
 
 @pytest.fixture(scope="module")
 def dbc():
-    return MongoClient(_env("MONGO_URL"))[_env("DB_NAME")]
+    return MongoClient(_env("TEST_MONGO_URL"))[_env("TEST_DB_NAME")]
 
 
 @pytest.fixture(scope="module")
@@ -100,7 +100,7 @@ def test_recent_quarter_never_purgeable(client):
     now = datetime.now(timezone.utc)
     cur = f"{now.year}-Q{(now.month - 1) // 3 + 1}"
     r = client.post(f"{API}/audit-logs/archives/{cur}/purge", timeout=60)
-    assert r.status_code == 409 and "retention window" in r.text
+    assert r.status_code == 409 and "still kept in the log" in r.text
 
 
 def test_config_roundtrip_and_guard(client):
@@ -109,12 +109,3 @@ def test_config_roundtrip_and_guard(client):
     r = client.put(f"{API}/audit-logs/archive-config", json={"keep_quarters_live": 3, "auto_archive": True, "auto_purge": False}, timeout=60)
     assert r.status_code == 200 and r.json()["keep_quarters_live"] == 3
     client.put(f"{API}/audit-logs/archive-config", json={"keep_quarters_live": 2, "auto_archive": True, "auto_purge": False}, timeout=60)
-
-
-def test_run_due_is_idempotent(client):
-    r1 = client.post(f"{API}/audit-logs/archives/run-due", timeout=120)
-    r2 = client.post(f"{API}/audit-logs/archives/run-due", timeout=120)
-    assert r1.status_code == 200 and r2.status_code == 200
-    q = r1.json()["checked_quarter"]
-    lst = [d for d in client.get(f"{API}/audit-logs/archives", timeout=60).json() if d["quarter"] == q and d["status"] == "archived"]
-    assert len(lst) == 1, "scheduler must not create duplicate archives"

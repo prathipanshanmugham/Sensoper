@@ -1,6 +1,7 @@
 """Iter 53 — terms→documents linkage, 2FA + credentials management, AMC scheduling/notifications/batching, structured inbound location."""
 import os
 import uuid
+from datetime import datetime, timedelta, timezone
 
 import pyotp
 import pytest
@@ -117,12 +118,18 @@ class TestCredentialsAnd2FA:
         admin.put(f"{API}/security/config", json={"password_rotation_days": 90}, timeout=60)
 
 
+TODAY = datetime.now(timezone(timedelta(hours=5, minutes=30))).date()
+VISIT = TODAY + timedelta(days=10)
+
+
 class TestAmcOps:
     @pytest.fixture(scope="class")
     def contract(self, admin):
         pid = _project(admin, f"{TAG} AMC")
+        for status in ("submitted", "approved"):          # a contract needs an approved project
+            assert admin.put(f"{API}/projects/{pid}/status", json={"status": status, "anyway": True}, timeout=60).status_code == 200
         r = admin.post(f"{API}/amc/contracts", json={"project_id": pid, "customer_name": f"{TAG} AMC", "contact": "9876543210", "district": "Namakkal", "pincode": "637001",
-                                                       "system_type": "on-grid", "system_capacity_kw": 3, "annual_value": 6000, "visits_per_year": 2, "start_date": "2026-09-01", "duration_months": 12}, timeout=60)
+                                                       "system_type": "on-grid", "system_capacity_kw": 3, "annual_value": 6000, "visits_per_year": 2, "start_date": (TODAY - timedelta(days=60)).isoformat(), "duration_months": 12}, timeout=60)
         assert r.status_code in (200, 201), r.text
         yield r.json().get("id") or r.json().get("contract_id"), pid
         admin.delete(f"{API}/projects/{pid}", timeout=60)
@@ -139,15 +146,14 @@ class TestAmcOps:
     def test_schedule_creates_lead_time_notifications(self, admin, contract):
         cid, _ = contract
         me = admin.get(f"{API}/auth/me", timeout=60).json()
-        r = admin.post(f"{API}/amc/contracts/{cid}/schedule", json={"scheduled_date": "2026-09-20", "technician_id": me["id"], "technician_name": me["name"], "lead_days": [3, 1]}, timeout=60)
+        r = admin.post(f"{API}/amc/contracts/{cid}/schedule", json={"scheduled_date": VISIT.isoformat(), "technician_id": me["id"], "technician_name": me["name"], "lead_days": [3, 1]}, timeout=60)
         assert r.status_code == 200, r.text
         d = r.json()
         assert d["notifications_created"] == 4  # (tech + customer) × (3d, 1d)
         by = {(n["audience"], n["lead_days"]): n for n in d["notifications"]}
-        assert by[("technician", 3)]["notify_at"].startswith("2026-09-17") and by[("customer", 1)]["notify_at"].startswith("2026-09-19")
+        assert by[("technician", 3)]["notify_at"].startswith((VISIT - timedelta(days=3)).isoformat()) and by[("customer", 1)]["notify_at"].startswith((VISIT - timedelta(days=1)).isoformat())
         assert by[("customer", 3)]["whatsapp_url"].startswith("https://wa.me/919876543210?text=")
-        assert "20 Sep 2026" in by[("customer", 1)]["message"]
-        # technician sees it in-app (it is already due — dates are in the past relative to now)
+        assert f"{VISIT:%b %Y}" in by[("customer", 1)]["message"]
         mine = admin.get(f"{API}/notifications", params={"include_upcoming": True}, timeout=60).json()["rows"]
         assert any(n["visit_id"] == d["visit"]["id"] for n in mine)
         # customer reminder sits in the outbox until staff mark it sent
@@ -155,8 +161,8 @@ class TestAmcOps:
         item = next(n for n in ob if n["visit_id"] == d["visit"]["id"])
         assert admin.post(f"{API}/amc/outbox/{item['id']}/sent", timeout=60).status_code == 200
         assert all(n["id"] != item["id"] for n in admin.get(f"{API}/amc/outbox", params={"all_pending": True}, timeout=60).json()["rows"])
-        cal = admin.get(f"{API}/amc/schedule", params={"start": "2026-09-01", "end": "2026-09-30"}, timeout=60).json()
-        assert any(v["contract_id"] == cid and v["scheduled_date"] == "2026-09-20" for v in cal)
+        cal = admin.get(f"{API}/amc/schedule", params={"start": TODAY.isoformat(), "end": (VISIT + timedelta(days=5)).isoformat()}, timeout=60).json()
+        assert any(v["contract_id"] == cid and v["scheduled_date"] == VISIT.isoformat() for v in cal)
 
     def test_batching_groups_by_district_with_cost_comparison(self, admin, contract):
         cid, _ = contract
@@ -165,7 +171,7 @@ class TestAmcOps:
         cl = next(g for g in d["clusters"] if any(c["contract_id"] == cid for c in g["contracts"]))
         assert cl["cluster"] == "Namakkal" and "suggestion" in cl and cl["visit_revenue"] >= 3000
         c = next(c for c in cl["contracts"] if c["contract_id"] == cid)
-        assert c["already_scheduled"] is True and c["due_date"] == "2026-09-20"
+        assert c["already_scheduled"] is True and c["due_date"] == VISIT.isoformat()
         if d["hq_geocoded"] and c["distance_km"] is not None:
             assert cl["batched_trip_cost"] <= cl["separate_trip_cost"]
 

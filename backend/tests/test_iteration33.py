@@ -18,13 +18,13 @@ from bson import ObjectId
 from pymongo import MongoClient
 from http_env import require_server, throwaway_password, TEST_ADMIN_EMAIL, TEST_MANAGER_EMAIL, TEST_MANAGER_PASSWORD, TEST_STAFF_EMAIL, TEST_STAFF_PASSWORD  # noqa: E402,F401
 _SERVER_URL, TEST_ADMIN_PASSWORD = require_server(manager=False, staff=False)
-BASE_URL = os.environ.get("REACT_APP_BACKEND_URL", "https://solar-ops-management.preview.emergentagent.com").rstrip("/")
+BASE_URL = os.environ.get("REACT_APP_BACKEND_URL", "http://127.0.0.1:1").rstrip("/")
 ADMIN_EMAIL = "admin@sensoper.com"
 ADMIN_PASSWORD = TEST_ADMIN_PASSWORD
 
 # Mongo direct — for status mutation (completed) which has no public endpoint
-MONGO_URL = os.environ.get("MONGO_URL", "mongodb://localhost:27017")
-DB_NAME = os.environ.get("DB_NAME", "test_database")
+MONGO_URL = os.environ.get("TEST_MONGO_URL", "mongodb://localhost:27017")
+DB_NAME = os.environ.get("TEST_DB_NAME", "test_database")
 
 
 # --------------------------- fixtures ---------------------------
@@ -41,13 +41,13 @@ def session():
 
 @pytest.fixture(scope="session")
 def mongo_db():
-    if not os.environ.get("MONGO_URL"):
-        pytest.skip("set MONGO_URL / DB_NAME (the MongoDB of the server under test) to run the direct-database checks")
+    if not os.environ.get("TEST_MONGO_URL"):
+        pytest.skip("set TEST_MONGO_URL and TEST_DB_NAME (the MongoDB of the server under test) to run the direct-database checks")
     # Resolve actual DB name from backend/.env (preferred)
     try:
         with open("/app/backend/.env") as f:
             for line in f:
-                if line.startswith("DB_NAME"):
+                if line.startswith("TEST_DB_NAME"):
                     name = line.split("=", 1)[1].strip().strip('"').strip("'")
                     db_name = name
                     break
@@ -55,7 +55,7 @@ def mongo_db():
                 db_name = DB_NAME
             f.seek(0)
             for line in f:
-                if line.startswith("MONGO_URL"):
+                if line.startswith("TEST_MONGO_URL"):
                     url = line.split("=", 1)[1].strip().strip('"').strip("'")
                     break
             else:

@@ -116,7 +116,7 @@ class TestInventoryItems:
             "name": "Test Item with Image",
             "sku_code": unique_sku,
             "category": "solar_panels",
-            "quantity": 10,
+            "quantity": 0,
             "unit_price": 15000,
             "gst_percentage": 18,
             "reorder_level": 5,

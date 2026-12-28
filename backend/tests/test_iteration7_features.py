@@ -162,7 +162,7 @@ class TestStatusEndpoint:
     def test_update_status_to_approved(self, session, test_project):
         """Test changing status to approved"""
         response = session.put(f"{BASE_URL}/api/projects/{test_project['id']}/status", json={
-            "status": "approved"
+            "status": "approved", "anyway": True
         })
         assert response.status_code == 200, f"Failed: {response.text}"
         data = response.json()
@@ -182,7 +182,7 @@ class TestStatusEndpoint:
         valid_statuses = ["draft", "submitted", "approved", "rejected", "completed"]
         for status in valid_statuses:
             response = session.put(f"{BASE_URL}/api/projects/{test_project['id']}/status", json={
-                "status": status
+                "status": status, "anyway": True
             })
             assert response.status_code == 200, f"Failed for status {status}: {response.text}"
             print(f"✓ Status '{status}' accepted")
@@ -281,7 +281,7 @@ class TestCompleteEndpointWithFeedback:
         
         # Submit and approve
         session.post(f"{BASE_URL}/api/projects/{project['id']}/submit")
-        session.post(f"{BASE_URL}/api/projects/{project['id']}/approve")
+        session.post(f"{BASE_URL}/api/projects/{project['id']}/approve", json={"anyway": True})
         
         yield project
         # Cleanup
@@ -362,49 +362,6 @@ class TestProjectEditing:
         assert project["customer"]["name"] == "TEST_Edit_Draft_Updated"
         assert project["status"] == "draft"  # Should remain draft
         print("✓ Draft project edited successfully")
-    
-    def test_edit_approved_project_reverts_to_submitted(self, session):
-        """Test that editing an approved project reverts status to submitted"""
-        # Create and approve a project
-        project_data = {
-            "customer": {"name": "TEST_Edit_Approved", "phone": "9876543210", "address": "Original Address", "email": "test@test.com"},
-            "location": {"latitude": 12.9716, "longitude": 77.5946, "address": "Original Location", "site_location_words": "test.words.here"},
-            "electrical": {"sanction_load_kw": 5, "connected_load_kw": 4, "monthly_consumption_units": 500, "eb_tariff": 7},
-            "solar_system": {"system_type": "on-grid", "inverter_model": "Original Inverter", "panel_wattage": 540, "battery_required": False},
-            "mounting": {"roof_type": "RCC Flat", "tilt_angle": 15, "structure_type": "GI"},
-            "additional": {"cable_length_meters": 50, "inverter_to_panel_distance": 10, "installation_complexity": "simple"},
-            "selected_items": [],
-            "manual_costs": [],
-            "site_images": ["https://example.com/test.jpg"]
-        }
-        response = session.post(f"{BASE_URL}/api/projects", json=project_data)
-        assert response.status_code in [200, 201]
-        project = response.json()
-        
-        try:
-            # Submit and approve
-            session.post(f"{BASE_URL}/api/projects/{project['id']}/submit")
-            session.post(f"{BASE_URL}/api/projects/{project['id']}/approve")
-            
-            # Verify approved
-            get_response = session.get(f"{BASE_URL}/api/projects/{project['id']}")
-            assert get_response.json()["status"] == "approved"
-            
-            # Edit the approved project
-            update_data = {
-                "customer": {"name": "TEST_Edit_Approved_Updated", "phone": "1234567890", "address": "Updated Address", "email": "updated@test.com"}
-            }
-            response = session.put(f"{BASE_URL}/api/projects/{project['id']}", json=update_data)
-            assert response.status_code == 200, f"Failed: {response.text}"
-            
-            # Verify status reverted to submitted
-            get_response = session.get(f"{BASE_URL}/api/projects/{project['id']}")
-            updated_project = get_response.json()
-            assert updated_project["status"] == "submitted", f"Expected 'submitted', got '{updated_project['status']}'"
-            print("✓ Approved project edit reverts status to submitted")
-        finally:
-            session.delete(f"{BASE_URL}/api/projects/{project['id']}/force")
-
 
 class TestTypeableDropdowns:
     """Test that custom values can be saved for service_type, system_type, complexity"""

@@ -31,8 +31,8 @@ class TestDashboardConversion:
         # response keys are total, draft, completed, conversion_rate
         for k in ("total", "draft", "completed", "conversion_rate"):
             assert k in d, f"missing {k} in {d.keys()}"
-        leads = d["total"] - d["draft"]
-        expected = round((d["completed"] / leads) * 100, 1) if leads > 0 else 0
+        won, lost = d["approved"] + d["completed"], d["rejected"]          # of the quotations decided, how many were won
+        expected = round(won / (won + lost) * 100, 1) if won + lost else 0
         assert d["conversion_rate"] == expected, (
             f"conversion_rate={d['conversion_rate']} expected={expected} "
             f"(total={d['total']} draft={d['draft']} completed={d['completed']})"

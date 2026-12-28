@@ -5,7 +5,7 @@ from http_env import require_server, throwaway_password, TEST_ADMIN_EMAIL, TEST_
 _SERVER_URL, TEST_ADMIN_PASSWORD = require_server(manager=False, staff=False)
 
 BASE = (os.environ.get("REACT_APP_BACKEND_URL") or "http://localhost:8001").rstrip("/")
-CREDS = {"email": os.environ.get("ADMIN_EMAIL", "admin@sensoper.com"), "password": os.environ.get("ADMIN_PASSWORD", TEST_ADMIN_PASSWORD)}
+CREDS = {"email": TEST_ADMIN_EMAIL, "password": TEST_ADMIN_PASSWORD}
 
 
 def _cookies(headers):

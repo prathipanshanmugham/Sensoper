@@ -9,7 +9,7 @@ import requests
 from http_env import require_server, throwaway_password, TEST_ADMIN_EMAIL, TEST_MANAGER_EMAIL, TEST_MANAGER_PASSWORD, TEST_STAFF_EMAIL, TEST_STAFF_PASSWORD  # noqa: E402,F401
 _SERVER_URL, TEST_ADMIN_PASSWORD = require_server(manager=False, staff=False)
 _DATA_PW_6 = throwaway_password()   # test data, random per run
-BASE_URL = os.environ.get('REACT_APP_BACKEND_URL', 'https://solar-ops-management.preview.emergentagent.com').rstrip('/')
+BASE_URL = os.environ.get('REACT_APP_BACKEND_URL', "http://127.0.0.1:1").rstrip('/')
 ADMIN_EMAIL = 'admin@sensoper.com'
 ADMIN_PASSWORD = TEST_ADMIN_PASSWORD
 
@@ -115,7 +115,7 @@ class TestCompleteProjectRegression:
         assert r.status_code in (200, 201), r.text
         pid = r.json()['id']
         assert session.put(f'{BASE_URL}/api/projects/{pid}/status', json={'status': 'submitted'}).status_code == 200
-        assert session.put(f'{BASE_URL}/api/projects/{pid}/status', json={'status': 'approved'}).status_code == 200
+        assert session.put(f'{BASE_URL}/api/projects/{pid}/status', json={'status': 'approved', 'anyway': True}).status_code == 200
         return pid
 
     def test_complete_missing_drive_link_400(self, session, project_payload):
