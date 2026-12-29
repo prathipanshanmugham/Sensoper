@@ -133,7 +133,7 @@ async def receipts(db, loc: Optional[Dict[str, Any]] = None, start: Optional[str
     # direct sales. A cancelled sale was entered by mistake, so its payments never happened; a returned one was really paid
     # (and shows again as a refund).
     async for s in db.sales.find({**loc, "status": {"$ne": "cancelled"}, "payments.0": {"$exists": True}},
-                                 {"payments": 1, "sale_date": 1, "created_at": 1, "invoice_number": 1, "customer.name": 1, "location_id": 1, "sold_by_name": 1}):
+                                 {"payments": 1, "sale_date": 1, "created_at": 1, "invoice_number": 1, "customer.name": 1, "customer.phone": 1, "location_id": 1, "sold_by_name": 1}):
         who = (s.get("customer") or {}).get("name") or "Customer"
         for i, p in enumerate(s.get("payments") or []):
             if p.get("voided"):
@@ -142,35 +142,37 @@ async def receipts(db, loc: Optional[Dict[str, Any]] = None, start: Optional[str
             if between(day, start, end):
                 at = p.get("recorded_at") or (p.get("date") if len(str(p.get("date") or "")) > 10 else None) or s.get("created_at")
                 rows.append(_line("sale", day, at, _f(p.get("amount")), mode_of(p.get("mode")), who, s.get("invoice_number"), f"/dashboard/sales?sale={s['_id']}",
-                                  s.get("location_id"), p.get("received_by_name") or s.get("sold_by_name"), s["_id"], item=i, reference=p.get("reference"), repeat_ok=bool(p.get("repeat_ok")), odoo_payment=p.get("odoo_payment")))
+                                  s.get("location_id"), p.get("received_by_name") or s.get("sold_by_name"), s["_id"], item=i, phone=(s.get("customer") or {}).get("phone"), reference=p.get("reference"), repeat_ok=bool(p.get("repeat_ok")), odoo_payment=p.get("odoo_payment")))
 
     # projects and maintenance contracts
     pays = await db.payments.find({"voided": {"$ne": True}, **({"$or": [{"paid_on": {"$gte": start}}, {"created_at": {"$gte": floor}}]} if start else {})}).to_list(None)
     pays = [p for p in pays if between(pay_day(p), start, end)]
-    projects = await _by_id(db.projects, [p.get("project_id") for p in pays], {"customer.name": 1, "reference_number": 1, "location_id": 1})
-    contracts = await _by_id(db.amc_contracts, [p.get("amc_contract_id") for p in pays], {"customer_name": 1, "contract_number": 1, "location_id": 1})
+    projects = await _by_id(db.projects, [p.get("project_id") for p in pays], {"customer.name": 1, "customer.phone": 1, "reference_number": 1, "location_id": 1})
+    contracts = await _by_id(db.amc_contracts, [p.get("amc_contract_id") for p in pays], {"customer_name": 1, "contact": 1, "contract_number": 1, "location_id": 1})
     for p in pays:
         if p.get("amc_contract_id"):
             c = contracts.get(str(p["amc_contract_id"])) or {}
+            tel = c.get("contact")
             who, ref, link, where, kind = c.get("customer_name"), c.get("contract_number"), f"/dashboard/amc?contract={p['amc_contract_id']}", c.get("location_id"), "amc"
         else:
             pr = projects.get(str(p.get("project_id"))) or {}
+            tel = (pr.get("customer") or {}).get("phone")
             who, ref, link, where, kind = (pr.get("customer") or {}).get("name"), pr.get("reference_number"), f"/dashboard/projects/{p.get('project_id')}", pr.get("location_id"), "project"
         if _in_branch(loc, where):
             rows.append(_line(kind, pay_day(p), p.get("created_at"), _f(p.get("amount")), mode_of(p.get("payment_method")), who or "Customer", ref, link, where,
-                              p.get("recorded_by_name"), p["_id"], reference=p.get("reference") or p.get("notes"), payer=p.get("payer") or "customer", repeat_ok=bool(p.get("repeat_ok")), odoo_payment=p.get("odoo_payment")))
+                              p.get("recorded_by_name"), p["_id"], phone=tel, reference=p.get("reference") or p.get("notes"), payer=p.get("payer") or "customer", repeat_ok=bool(p.get("repeat_ok")), odoo_payment=p.get("odoo_payment")))
 
     # customer dues entered by hand (the ones made by a sale are paid on the sale itself, counted above)
     cps = await db.credit_payments.find({"voided": {"$ne": True}, **({"$or": [{"paid_on": {"$gte": start}}, {"created_at": {"$gte": floor}}]} if start else {})}).to_list(None)
     cps = [p for p in cps if between(pay_day(p), start, end)]
-    credits = await _by_id(db.customer_credits, [p.get("credit_id") for p in cps], {"customer_name": 1, "invoice_ref": 1, "invoice_number": 1, "reference_type": 1, "location_id": 1})
+    credits = await _by_id(db.customer_credits, [p.get("credit_id") for p in cps], {"customer_name": 1, "customer_phone": 1, "invoice_ref": 1, "invoice_number": 1, "reference_type": 1, "location_id": 1})
     for p in cps:
         c = credits.get(str(p.get("credit_id")))
         if c is None or c.get("reference_type") == "sale" or not _in_branch(loc, c.get("location_id")):
             continue
         rows.append(_line("credit", pay_day(p), p.get("created_at"), _f(p.get("amount")), mode_of(p.get("payment_method")), c.get("customer_name") or "Customer",
                           c.get("invoice_ref") or c.get("invoice_number"), "/dashboard/credits?section=dues", c.get("location_id"), p.get("recorded_by"), p["_id"],
-                          reference=p.get("reference") or p.get("notes"), repeat_ok=bool(p.get("repeat_ok")), odoo_payment=p.get("odoo_payment")))
+                          phone=c.get("customer_phone"), reference=p.get("reference") or p.get("notes"), repeat_ok=bool(p.get("repeat_ok")), odoo_payment=p.get("odoo_payment")))
 
     # online orders, on the day the marketplace paid out
     async for o in db.ecommerce_orders.find({**loc, "payment_status": "settled", "order_status": {"$nin": ["cancelled", "returned", "refunded"]}},
@@ -562,20 +564,30 @@ async def paid_by_contract(db, ids: Iterable[str]) -> Dict[str, float]:
     return out
 
 
+def by_customer(rows: List[Dict[str, Any]]) -> Dict[str, List[Dict[str, Any]]]:
+    """{customer key: their rows of dues()}. A bill without a phone goes with the one customer of that name who has one."""
+    phones: Dict[str, set] = {}
+    for r in rows:
+        if phone_key(r["phone"]):
+            phones.setdefault(customer_key(r["customer"]), set()).add(phone_key(r["phone"]))
+    out: Dict[str, List[Dict[str, Any]]] = {}
+    for r in rows:
+        k = customer_key(r["customer"], r["phone"])
+        same = phones.get(k) or () if not phone_key(r["phone"]) else ()
+        out.setdefault(next(iter(same)) if len(same) == 1 else k, []).append(r)
+    return out
+
+
 def owed_summary(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
     """The headline: owed now (bills), how much of it is late, by age, by customer — and separately what running projects will bring."""
     now = [r for r in rows if not r["running"]]
-    by: Dict[str, Dict[str, Any]] = {}
-    for r in now:
-        k = customer_key(r["customer"], r["phone"])
-        b = by.setdefault(k, {"name": r["customer"], "value": 0.0})
-        b["value"] += r["balance"]
+    people = by_customer(now)
     late = [r for r in now if r["overdue_days"] > 0]
-    return {"total": round(sum(r["balance"] for r in now), 2), "customers": len(by), "bills": len(now),
-            "overdue": round(sum(r["balance"] for r in late), 2), "overdue_bills": len(late), "overdue_customers": len({customer_key(r["customer"], r["phone"]) for r in late}),
+    return {"total": round(sum(r["balance"] for r in now), 2), "customers": len(people), "bills": len(now),
+            "overdue": round(sum(r["balance"] for r in late), 2), "overdue_bills": len(late), "overdue_customers": sum(1 for v in people.values() if any(r["overdue_days"] > 0 for r in v)),
             "running": round(sum(r["balance"] for r in rows if r["running"]), 2), "running_projects": len({r["id"] for r in rows if r["running"]}),
             "bands": [{"key": k, "label": lab, "value": round(sum(r["balance"] for r in now if a <= r["age_days"] <= z), 2)} for k, lab, a, z in AGE_BANDS],
-            "top": sorted(({"name": b["name"], "value": round(b["value"], 2)} for b in by.values()), key=lambda x: -x["value"])[:5]}
+            "top": sorted(({"name": v[0]["customer"], "value": round(sum(r["balance"] for r in v), 2)} for v in people.values()), key=lambda x: -x["value"])[:5]}
 
 
 def phone_key(v: Any) -> str:

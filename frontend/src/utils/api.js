@@ -554,6 +554,14 @@ export const accountsAPI = {
   toReceipt: (id, data) => api.post(`/accounts/${id}/to-receipt`, data)
 };
 
+// Asking customers for the money they owe
+export const collectAPI = {
+  list: (params = {}) => api.get('/accounts/collect', { params }),
+  customer: (key) => api.get('/accounts/collect/customer', { params: { key } }),
+  said: (data) => api.post('/accounts/collect/said', data),               // { key, how, said, text, promise_amount, promise_on, next_on }
+  remove: (id) => api.delete(`/accounts/collect/said/${id}`)
+};
+
 // Data check (admins): older records that make the figures wrong
 export const dataCheckAPI = {
   run: () => api.get('/data-check'),

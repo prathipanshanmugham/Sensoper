@@ -22,7 +22,7 @@ import feature_routers
 import middleware
 import twice
 from routes import (
-    accounts, action_requests, alerts, approvals, audit_logs, audits, auth, branch_expansion, company, credits, daily_updates, dashboards, data_check,
+    accounts, action_requests, alerts, approvals, audit_logs, audits, auth, branch_expansion, collect, company, credits, daily_updates, dashboards, data_check,
     deliveries, employee_scores, files, form_tabs, hard_delete, inventory, kits, marketing, odoo_match, permissions, project_costs, project_deletion, project_payments,
     project_progress, projects, purchases, readings, reports, returns, serials, solar_calculators, solar_tools, subsidy, terms, users,
 )
@@ -86,7 +86,7 @@ async def health_check():
     return {"status": "healthy", "timestamp": datetime.now(timezone.utc).isoformat()}
 
 
-_include(accounts, readings, solar_tools)
+_include(accounts, collect, readings, solar_tools)
 feature_routers.include_security_and_approvals(api_router)
 
 app.include_router(api_router)

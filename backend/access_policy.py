@@ -582,6 +582,7 @@ rule("POST", "/api/credits/{credit_id}/pay", page("module_credits", E))
 rule("POST", "/api/credits/{credit_id}/write-off", page("module_credits", D))
 rule("POST", "/api/credits/{credit_id}/move-to-project", page("module_credits", E))
 rule("POST", "/api/accounts/receipts/void", page("module_credits", D))
+rule("DELETE", "/api/accounts/collect/said/*", page("module_credits", C))          # their own note, the same day; the code decides the rest
 rule("POST", "/api/accounts/{entry_id}/to-receipt", page("module_credits", E))
 rule("PUT", "/api/credits*", page("module_credits", E))
 rule("*", "/api/credits*", page("module_credits"))

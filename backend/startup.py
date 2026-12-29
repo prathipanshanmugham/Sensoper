@@ -4,6 +4,7 @@ import os
 from datetime import datetime, timezone
 
 import access_policy
+import collect
 import follow_ups
 import paperwork
 from amc_sales import remove_joint_venture as _remove_joint_venture
@@ -161,6 +162,7 @@ async def startup_event() -> None:
     await db.purchase_orders.create_index("status")
     await db.deliveries.create_index("status")
     await db.brand_returns.create_index("status")
+    await db.due_calls.create_index("at")
     await db.audits.create_index("status")
     await db.approvals.create_index("requested_by")
     await db.approvals.create_index("timestamp")
@@ -259,6 +261,7 @@ async def startup_event() -> None:
         features.daily_jobs = daily_jobs.start(db, [("leavers", features.hr.close_due_exits), ("event reminders", features.calendar.remind_repeating),
                                                     ("passwords", features.vault.sync_rotation_alerts), ("activity log", features.log_archive.run_due),
                                                     ("late follow-ups", lambda: follow_ups.remind(db, get_permissions)),
+                                                    ("money to ask for", lambda: collect.remind(db, get_permissions)),
                                                     ("subsidy and net meter papers", lambda: paperwork.remind(db, get_permissions))])
     except Exception as e:
         logger.warning(f"The daily jobs were not started: {e}")

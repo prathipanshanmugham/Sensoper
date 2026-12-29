@@ -1,9 +1,9 @@
-/* Accounts → Customer dues: every unpaid bill once, whichever page it came from, latest first to chase. */
+/* Accounts → Customer dues: who owes what, customer by customer (Collect.js) or bill by bill, whichever page a bill came from. */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { ChevronDown, ExternalLink, FolderInput, Loader2, MessageCircle, Pencil, Phone, Plus, Search, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
-import { accountsAPI, creditsAPI, odooMatchAPI, projectsAPI } from '../../utils/api';
+import { accountsAPI, collectAPI, creditsAPI, odooMatchAPI, projectsAPI } from '../../utils/api';
 import { useAuth } from '../../contexts/AuthContext';
 import Can from '../Can';
 import { Button } from '../ui/button';
@@ -12,10 +12,13 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '
 import { Card, Chip, Empty, Field, Loading, errText, fmtDate, inputCls, todayISO, box } from '../kit/PageBits';
 import { askReason, confirmAction } from '../kit/confirm';
 import { AmountInput, modeLabel, money, num } from './bits';
+import { CustomerList, CustomerSheet, PromiseCard } from './Collect';
 import { AgeBar } from './Overview';
 import { ReceiveDialog, dueWhat } from './MoneyDialogs';
 
 const D = { day: 'numeric', month: 'short', year: '2-digit' };
+const BANDS = { '0_30': [0, 30], '31_60': [31, 60], '61_90': [61, 90], '90_plus': [91, Infinity] };          // money.AGE_BANDS
+const inBand = (days, k) => days >= BANDS[k][0] && days <= BANDS[k][1];
 const phone10 = (p) => { const d = String(p || '').replace(/\D/g, ''); return d.length >= 10 ? d.slice(-10) : ''; };
 const remind = (d) => `https://wa.me/91${phone10(d.phone)}?text=${encodeURIComponent(`Hello ${d.customer}, a reminder from Sensoper Controls & Renewables: ${money(d.balance)}${d.ref ? ` for ${d.ref}` : ''} is ${d.overdue_days > 0 ? `due since ${fmtDate(d.due_on, D)}` : `due on ${fmtDate(d.due_on, D)}`}. Please tell us once it is paid. Thank you.`)}`;
 
@@ -157,16 +160,21 @@ function Closed({ refresh }) {
   );
 }
 
+const VIEWS = ['people', 'bills', 'running'];
 export default function Dues({ refresh, onChanged }) {
   const [sp, setSp] = useSearchParams();
   const [d, setD] = useState(null);
+  const [c, setC] = useState(null);              // the same money, customer by customer
   const [find, setFind] = useState('');
-  const [show, setShow] = useState('now');
+  const [view, setView] = useState('people');
+  const [show, setShow] = useState(() => sp.get('show') || 'all');
+  const [band, setBand] = useState('');
+  const [who, setWho] = useState(null);          // the customer that is open, by key
   const [open, setOpen] = useState(null);
-  const [pay, setPay] = useState(null);
+  const [pay, setPay] = useState(null);          // a bill, or { bills } to choose from
   const [form, setForm] = useState(null);        // { due } to change one, {} to add
   const [move, setMove] = useState(null);
-  const load = useCallback(() => accountsAPI.dues().then((r) => { setD(r.data); return r.data; }).catch((e) => toast.error(errText(e, 'Could not load the dues'))), []);
+  const load = useCallback(() => Promise.all([accountsAPI.dues(), collectAPI.list()]).then(([a, b]) => { setD(a.data); setC(b.data); return a.data; }).catch((e) => toast.error(errText(e, 'Could not load the dues'))), []);
   useEffect(() => { load(); }, [load, refresh]);
   const wanted = sp.get('due');
   useEffect(() => {        // a link from Home, a report or the bell to one due
@@ -176,13 +184,12 @@ export default function Dues({ refresh, onChanged }) {
     const n = new URLSearchParams(sp); n.delete('due'); setSp(n, { replace: true });
   }, [wanted, d]);       // eslint-disable-line react-hooks/exhaustive-deps
   const changed = async () => { const next = await load(); setOpen((o) => (o && next ? next.rows.find((r) => r.id === o.id && r.payer === o.payer) || null : o)); onChanged?.(); };
-  const rows = useMemo(() => {
-    const q = find.trim().toLowerCase();
-    return (d?.rows || []).filter((r) => (show === 'running' ? r.running : show === 'late' ? !r.running && r.overdue_days > 0 : !r.running) && (!q || `${r.customer} ${r.phone} ${r.ref || ''}`.toLowerCase().includes(q)));
-  }, [d, find, show]);
-  if (!d) return <Loading />;
+  const q = find.trim().toLowerCase();
+  const rows = useMemo(() => (d?.rows || []).filter((r) => (view === 'running') === r.running && (!q || `${r.customer} ${r.phone} ${r.ref || ''}`.toLowerCase().includes(q)) && (view === 'running' || !band || inBand(r.age_days, band))), [d, q, view, band]);
+  if (!d || !c) return <Loading />;
   const s = d.summary;
-  const tabs = [['now', `All bills (${s.bills})`], ['late', `Late (${s.overdue_bills})`], ['running', `Running projects (${s.running_projects})`]];
+  const tabs = [`Customers (${c.summary.customers})`, `Bills (${s.bills})`, `Running projects (${s.running_projects})`];
+  const row = who ? c.rows.find((r) => r.key === who) || null : null;
   return (
     <div className="space-y-4" data-testid="dues">
       <div className="grid gap-3 lg:grid-cols-3">
@@ -191,30 +198,32 @@ export default function Dues({ refresh, onChanged }) {
             <div><p className="font-['Outfit'] text-3xl font-semibold tabular-nums tracking-tight text-slate-900" data-testid="dues-total">{money(Math.round(s.total))}</p><p className="text-xs text-slate-500">owed by {s.customers} {s.customers === 1 ? 'customer' : 'customers'} on {s.bills} {s.bills === 1 ? 'bill' : 'bills'}{s.overdue > 0 ? `, ${money(Math.round(s.overdue))} of it late` : ''}</p></div>
             <Can module="module_credits" action="create"><Button variant="outline" size="sm" className="h-9" onClick={() => setForm({})} data-testid="add-due"><Plus className="mr-1 h-4 w-4" />Add a due</Button></Can>
           </div>
-          <div className="mt-3"><AgeBar bands={s.bands} total={s.total} /></div>
+          <div className="mt-3"><AgeBar bands={s.bands} total={s.total} picked={band} onPick={(k) => { setBand(k); if (view === 'running') setView('people'); }} /></div>
         </section>
-        <section className="rounded-xl border border-slate-200 bg-white p-4">
-          <p className="font-['Outfit'] text-xl font-semibold tabular-nums text-slate-900">{money(Math.round(s.running))}</p>
-          <p className="text-xs leading-relaxed text-slate-500">still to collect on {s.running_projects} running {s.running_projects === 1 ? 'project' : 'projects'}. It becomes a bill when the project is finished or its GST invoice is made. A bill is late {d.credit_days} days after its date unless it has its own pay-by date.</p>
-        </section>
+        <PromiseCard s={c.summary} onShow={(k) => { setView('people'); setBand(''); setShow(k); }} />
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <div className="flex gap-0.5 rounded-lg bg-slate-100 p-1">{tabs.map(([k, l]) => <button key={k} type="button" onClick={() => setShow(k)} aria-pressed={show === k} className={`whitespace-nowrap rounded-md px-3 py-1.5 text-sm ${show === k ? 'bg-white font-medium text-slate-900 shadow-sm' : 'text-slate-600'}`} data-testid={`dues-${k}`}>{l}</button>)}</div>
+        <div className="max-w-full overflow-x-auto"><div className="flex w-max gap-0.5 rounded-lg bg-slate-100 p-1">{VIEWS.map((k, n) => <button key={k} type="button" onClick={() => setView(k)} aria-pressed={view === k} className={`whitespace-nowrap rounded-md px-3 py-1.5 text-sm ${view === k ? 'bg-white font-medium text-slate-900 shadow-sm' : 'text-slate-600'}`} data-testid={`dues-${k}`}>{tabs[n]}</button>)}</div></div>
         <div className="relative min-w-[12rem] flex-1"><Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" /><input value={find} onChange={(e) => setFind(e.target.value)} placeholder="Name, phone or bill number" className={box('pl-9')} data-testid="dues-search" /></div>
       </div>
-      {rows.length === 0 ? <Empty title={find ? 'Nobody matches' : show === 'late' ? 'Nothing is late' : show === 'running' ? 'No running project has money left to collect' : 'Nobody owes anything'} /> : (
-        <Card className="!p-0"><ul className="divide-y divide-slate-100">{rows.map((r) => (
-          <li key={`${r.type}-${r.id}-${r.payer || ''}`} className="flex items-center gap-2 px-3 py-1 sm:px-4">
-            <button type="button" onClick={() => setOpen(r)} className="flex min-w-0 flex-1 items-center gap-3 py-2 text-left" data-testid={`due-${r.id}`}>
-              <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium text-slate-900">{r.customer}</span><span className="block text-xs text-slate-500">{dueWhat(r)}{r.billed_on ? `, ${fmtDate(r.billed_on, D)}` : ''}</span></span>
-              <span className="shrink-0 text-right"><span className="block text-sm font-semibold tabular-nums text-slate-900">{money(r.balance)}</span>{r.running ? <span className="text-xs text-slate-500">of {money(r.total)}</span> : r.overdue_days > 0 ? <Chip tone={r.overdue_days > 60 ? 'red' : 'amber'}>{r.overdue_days} days late</Chip> : <span className="text-xs text-slate-500">by {fmtDate(r.due_on, D)}</span>}</span>
-            </button>
-            {r.type === 'odoo' ? <Chip tone="violet">Odoo</Chip> : <Can module="module_credits" action="create"><Button variant="outline" size="sm" className="hidden h-9 shrink-0 sm:inline-flex" onClick={() => setPay(r)} data-testid={`pay-${r.id}`}>Record payment</Button></Can>}
-          </li>))}</ul></Card>
-      )}
+      {view === 'people' ? <CustomerList data={c} band={band} find={q} show={show} onShow={setShow} onOpen={(r) => setWho(r.key)} /> : <>
+        {view === 'running' && <p className="text-sm text-slate-600">{money(Math.round(s.running))} is still to collect on projects being installed. It becomes a bill when the project is finished or its GST invoice is made.</p>}
+        {rows.length === 0 ? <Empty title={find ? 'Nobody matches' : view === 'running' ? 'No running project has money left to collect' : 'Nobody owes anything'} /> : (
+          <Card className="!p-0"><ul className="divide-y divide-slate-100">{rows.map((r) => (
+            <li key={`${r.type}-${r.id}-${r.payer || ''}`} className="flex items-center gap-2 px-3 py-1 sm:px-4">
+              <button type="button" onClick={() => setOpen(r)} className="flex min-w-0 flex-1 items-center gap-3 py-2 text-left" data-testid={`due-${r.id}`}>
+                <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium text-slate-900">{r.customer}</span><span className="block text-xs text-slate-500">{dueWhat(r)}{r.billed_on ? `, ${fmtDate(r.billed_on, D)}` : ''}</span></span>
+                <span className="shrink-0 text-right"><span className="block text-sm font-semibold tabular-nums text-slate-900">{money(r.balance)}</span>{r.running ? <span className="text-xs text-slate-500">of {money(r.total)}</span> : r.overdue_days > 0 ? <Chip tone={r.overdue_days > 60 ? 'red' : 'amber'}>{r.overdue_days} days late</Chip> : <span className="text-xs text-slate-500">by {fmtDate(r.due_on, D)}</span>}</span>
+              </button>
+              {r.type === 'odoo' ? <Chip tone="violet">Odoo</Chip> : <Can module="module_credits" action="create"><Button variant="outline" size="sm" className="hidden h-9 shrink-0 sm:inline-flex" onClick={() => setPay(r)} data-testid={`pay-${r.id}`}>Record payment</Button></Can>}
+            </li>))}</ul></Card>
+        )}
+      </>}
+      {view !== 'running' && <p className="text-xs text-slate-500">A bill is late {d.credit_days} days after its date unless it has its own pay-by date.</p>}
       <Closed refresh={refresh} />
+      <CustomerSheet row={row} onClose={() => setWho(null)} onPay={(r) => { const bills = r.bills.filter((b) => b.type !== 'odoo'); if (!bills.length) toast('This bill is only in Odoo. Open it to add it here first.'); else setPay(bills.length === 1 ? bills[0] : { bills }); }} onBill={setOpen} onChanged={load} />
       <DueSheet due={open} onClose={() => setOpen(null)} onPay={setPay} onEdit={(x) => setForm({ due: x })} onMove={setMove} onChanged={changed} />
-      <ReceiveDialog open={!!pay} preset={pay} onClose={() => setPay(null)} onDone={changed} />
+      <ReceiveDialog open={!!pay} preset={pay?.bills ? null : pay} among={pay?.bills} onClose={() => setPay(null)} onDone={changed} />
       <DueForm open={!!form} due={form?.due} onClose={() => setForm(null)} onDone={changed} />
       <MoveDialog due={move} onClose={() => setMove(null)} onDone={() => { setOpen(null); changed(); }} />
     </div>

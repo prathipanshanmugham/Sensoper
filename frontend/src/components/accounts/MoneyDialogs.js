@@ -35,7 +35,8 @@ const OWN = {
   amc: (id, p) => amcAPI.addPayment(id, { amount: p.amount, payment_method: p.mode, reference: p.reference, notes: p.notes, paid_on: p.paid_on }),
 };
 
-export function ReceiveDialog({ open, preset = null, own = false, onClose, onDone }) {
+/** `preset`: the bill it is for. `among`: one customer's bills, to choose from. */
+export function ReceiveDialog({ open, preset = null, among = null, own = false, onClose, onDone }) {
   const modes = usePayModes();
   const [dues, setDues] = useState(null);
   const [find, setFind] = useState('');
@@ -48,8 +49,9 @@ export function ReceiveDialog({ open, preset = null, own = false, onClose, onDon
     if (!open) return;
     setFind(''); setDue(null);
     if (preset) pick(preset);
+    else if (among) setDues(among);
     else { setDues(null); accountsAPI.dues().then((r) => setDues(r.data.rows)).catch((e) => { setDues([]); toast.error(errText(e, 'Could not load the dues')); }); }
-  }, [open, preset]);
+  }, [open, preset, among]);
   const shown = useMemo(() => {
     const q = find.trim().toLowerCase();
     return (dues || []).filter((d) => d.type !== 'odoo').filter((d) => !q || `${d.customer} ${d.phone} ${d.ref || ''}`.toLowerCase().includes(q)).slice(0, 40);
@@ -70,11 +72,11 @@ export function ReceiveDialog({ open, preset = null, own = false, onClose, onDon
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
       {!due ? (
-        <Shell title="Who paid?" sub="Pick the bill the money is for" testid="receive-pick">
-          <div className="relative">
+        <Shell title={among ? `Which bill did ${among[0]?.customer} pay?` : 'Who paid?'} sub="Pick the bill the money is for" testid="receive-pick">
+          {!among && <div className="relative">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
             <input value={find} onChange={(e) => setFind(e.target.value)} placeholder="Name, phone, bill or project number" className={box('pl-9')} data-testid="receive-search" />
-          </div>
+          </div>}
           {!dues ? <div className="flex justify-center py-8"><Loader2 className="h-5 w-5 animate-spin text-emerald-600" /></div> : (
             <ul className="-mx-2 divide-y divide-slate-100">
               {shown.map((d) => (
@@ -88,10 +90,10 @@ export function ReceiveDialog({ open, preset = null, own = false, onClose, onDon
               {!shown.length && <li className="px-2 py-4 text-sm text-slate-500">{find ? `Nobody called “${find}” owes anything.` : 'Nobody owes anything right now.'}</li>}
             </ul>
           )}
-          <button type="button" onClick={() => pick({ type: 'other' })} className="flex w-full items-center gap-3 rounded-lg border border-slate-200 px-3 py-3 text-left hover:border-emerald-300" data-testid="receive-other">
+          {!among && <><button type="button" onClick={() => pick({ type: 'other' })} className="flex w-full items-center gap-3 rounded-lg border border-slate-200 px-3 py-3 text-left hover:border-emerald-300" data-testid="receive-other">
             <span className="min-w-0 flex-1"><span className="block text-sm font-medium text-slate-900">Something else</span><span className="block text-xs text-slate-500">Interest, a loan, owner’s money, a refund, an advance with no bill yet</span></span><ChevronRight className="h-4 w-4 text-slate-300" />
           </button>
-          <p className="text-xs text-slate-500">An advance on a quotation that isn’t approved yet is entered on that project’s page.</p>
+          <p className="text-xs text-slate-500">An advance on a quotation that isn’t approved yet is entered on that project’s page.</p></>}
         </Shell>
       ) : (
         <Shell title={due.type === 'other' ? 'Money received' : `Payment from ${due.customer}`} sub={due.type === 'other' ? 'Not for a bill in the system' : `${dueWhat(due)}${due.balance != null ? `, ${money(due.balance)} due` : ''}`} testid="receive-form"

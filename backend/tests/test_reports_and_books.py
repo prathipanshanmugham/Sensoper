@@ -57,7 +57,7 @@ def test_every_report_opens_with_and_without_data(w):
             assert all(isinstance(c["value"], (int, float)) for c in r["chart_data"]), kind
             for t in r["tabs"]:
                 assert rep(w, kind, tab=t, **q)["tab"] == t
-        assert rep(w, kind, date_from="2019-01-01", date_to="2019-01-31")["rows"] == [] or kind in ("inventory_material", "assets", "tools", "reading_analysis", "employee_performance", "subsidy_papers", "serial_numbers"), kind          # these show how things stand today
+        assert rep(w, kind, date_from="2019-01-01", date_to="2019-01-31")["rows"] == [] or kind in ("inventory_material", "assets", "tools", "reading_analysis", "employee_performance", "subsidy_papers", "serial_numbers", "customer_credit"), kind          # these show how things stand today
     rep_ = w.get("/reports/nonsense", want=404)
     assert "Unknown" in rep_["detail"]
     w.get("/reports/inbound", want=400, date_from="last week")
@@ -83,7 +83,7 @@ def test_profit_report_separates_what_has_no_cost(w):
 
 
 def test_credit_report_lists_dues_not_quotations(w):
-    r = rep(w, "customer_credit")
+    r = rep(w, "customer_credit", tab="to_collect")
     assert {x["ref"] for x in r["rows"]} == {w.thin["invoice_number"], w.blind["invoice_number"]}
     assert rep(w, "customer_credit", tab="running_projects")["rows"][0]["balance"] == 200000
     assert r["summary"]["outstanding"] == round(w.get("/accounts/dues")["summary"]["total"])

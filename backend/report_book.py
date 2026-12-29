@@ -14,6 +14,7 @@ from typing import Any, Awaitable, Callable, Dict, Iterable, List, Optional
 from bson import ObjectId
 
 import channels
+import collect
 import consumption
 import money
 from audit_rules import is_done, late_points, open_points
@@ -229,21 +230,25 @@ async def odoo_match(a: Ask) -> Dict[str, Any]:
 
 
 async def customer_credit(a: Ask) -> Dict[str, Any]:
-    """Who owes what, from the same list as Accounts → Customer dues. (It used to list every draft and rejected quotation as money owed.)"""
-    kind = {"credit": "Bill", "sale": "Direct sale", "project": "Solar project", "amc": "Maintenance contract"}
-    all_ = [d for d in await money.dues(a.db, a.loc) if a.has(d["billed_on"])]
+    """Who owes what today, from the same list as Accounts → Customer dues: by customer and age, with what they promised. The period
+    is for the promises and the calls; what is owed is owed whenever it was billed."""
+    kind = {"credit": "Bill", "sale": "Direct sale", "project": "Solar project", "amc": "Maintenance contract", "odoo": "Odoo invoice"}
+    all_ = await money.dues(a.db, a.loc)
     row = lambda d: {"customer": d["customer"], "phone": d["phone"], "type": kind.get(d["type"], d["type"]), "ref": d["ref"], "total": round(d["total"]), "paid": round(d["paid"]), "balance": round(d["balance"]),  # noqa: E731
                      "billed_on": d["billed_on"], "due_on": d["due_on"], "days_late": d["overdue_days"]}
     now, run = [d for d in all_ if not d["running"]], [d for d in all_ if d["running"]]
-    late = [d for d in now if d["overdue_days"] > 0]
-    age = Counter()
-    for d in now:
-        age["Up to 30 days" if d["age_days"] <= 30 else "31–60 days" if d["age_days"] <= 60 else "61–90 days" if d["age_days"] <= 90 else "Over 90 days"] += round(d["balance"])
-    bands = ("Up to 30 days", "31–60 days", "61–90 days", "Over 90 days")
-    return _out("Customer Credit Report", {"outstanding": round(total(now, "balance")), "overdue_amount": round(total(late, "balance")), "customers_count": len({money.customer_key(d["customer"], d["phone"]) for d in now}),
-                                           "running_projects_balance": round(total(run, "balance"))},
-                {"to_collect": [row(d) for d in now], "late": [row(d) for d in late], "running_projects": [{k: v for k, v in row(d).items() if k not in ("due_on", "days_late")} for d in run]},
-                [{"name": b, "value": age[b]} for b in bands if age[b]])
+    who, owed = await collect.customers(a.db, a.loc), money.owed_summary(all_)
+    people = sorted(who["rows"], key=lambda r: (-r["late"], -r["owed"]))
+    said = [c for c in await collect.said(a.db, who["rows"]) if a.has(c["day"])]
+    ageing = [{"customer": r["name"], "phone": r["phone"], **{f"{'over_90' if k == '90_plus' else 'up_to_30' if k == '0_30' else f'from_{k[:2]}_to_{k[3:]}'}_days_amount": round(v) for k, v in r["bands"].items()}, "total": round(r["owed"]), "late_amount": round(r["late"]), "days_late": r["overdue_days"],
+               "last_asked": (r["last"] or {}).get("day"), "promised_amount": round(r["promise"]["promise_amount"]) if r["promise"] else None, "promised_for": (r["promise"] or {}).get("promise_on"),
+               "promise": collect.RESULT[r["promise"]["result"]] if r["promise"] else "", "ask_again_on": r["next_on"]} for r in people]
+    return _out("Customer Credit Report", {"outstanding": round(owed["total"]), "overdue_amount": round(owed["overdue"]), "customers_count": owed["customers"], "ask_today_count": who["summary"]["today"],
+                                           "promised_amount": round(who["summary"]["promised_amount"]), "running_projects_balance": round(owed["running"])},
+                {"ageing": ageing, "to_collect": [row(d) for d in now], "late": [row(d) for d in now if d["overdue_days"] > 0], "running_projects": [{k: v for k, v in row(d).items() if k not in ("due_on", "days_late")} for d in run],
+                 "promises": [{"promised_on": c["day"], "customer": c["name"], "promised_amount": round(c["promise_amount"]), "promised_for": c["promise_on"], "came_amount": round(c["got"]), "result": collect.RESULT[c["result"]], "asked_by": c["by"], "note": c["text"] or ""} for c in said if c["promise_on"]],
+                 "calls": [{"date": c["day"], "customer": c["name"], "how": collect.HOW.get(c["how"], c["how"]), "said": collect.SAID.get(c["said"], collect.SAID["other"])[0], "note": c["text"] or "", "ask_again_on": c["promise_on"] or c["next_on"], "asked_by": c["by"]} for c in said]},
+                [{"name": b["label"], "value": round(b["value"])} for b in owed["bands"] if b["value"]])
 
 
 async def expenses(a: Ask) -> Dict[str, Any]:

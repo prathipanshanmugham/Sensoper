@@ -17,13 +17,13 @@ const IN = '#257de0', OUT = '#f47230';
 const SHORT = { day: 'numeric', month: 'short' };
 const AGE = ['#84b9f3', '#338ced', '#1b64be', '#0e3d7e'];       // older = darker
 
-export function AgeBar({ bands, total }) {
+export function AgeBar({ bands, total, picked, onPick }) {
   if (!total) return null;
   return (
     <div>
       <div className="flex h-2.5 gap-0.5 overflow-hidden rounded-full bg-slate-100">{bands.map((b, i) => b.value > 0 && <div key={b.key} style={{ width: `${(b.value / total) * 100}%`, background: AGE[i] }} title={`${b.label}: ${money(b.value)}`} />)}</div>
       <ul className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 text-xs text-slate-600">
-        {bands.map((b, i) => <li key={b.key} className="flex items-center gap-1.5"><span className="h-2 w-2 shrink-0 rounded-sm" style={{ background: AGE[i] }} /><span className="flex-1 truncate">{b.label}</span><span className="tabular-nums text-slate-900">{inrShort(b.value)}</span></li>)}
+        {bands.map((b, i) => { const line = <><span className="h-2 w-2 shrink-0 rounded-sm" style={{ background: AGE[i] }} /><span className="flex-1 truncate text-left">{b.label}</span><span className="tabular-nums text-slate-900">{inrShort(b.value)}</span></>; return <li key={b.key}>{onPick && b.value > 0 ? <button type="button" onClick={() => onPick(picked === b.key ? '' : b.key)} aria-pressed={picked === b.key} className={`flex w-full items-center gap-1.5 rounded px-1 py-1 ${picked === b.key ? 'bg-slate-900/5 font-medium text-slate-900 ring-1 ring-slate-300' : 'hover:bg-slate-50'}`} data-testid={`age-${b.key}`}>{line}</button> : <span className={`flex items-center gap-1.5 ${onPick ? 'px-1 py-1' : ''}`}>{line}</span>}</li>; })}
       </ul>
     </div>
   );
