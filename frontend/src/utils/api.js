@@ -20,12 +20,6 @@ export const syncAPI = { version: () => api.get('/sync/version') };
 
 // Auth API
 export const authAPI = {
-  login: (email, password) => api.post('/auth/login', { email, password }),
-  register: (userData) => api.post('/auth/register', userData),
-  logout: () => api.post('/auth/logout'),
-  me: () => api.get('/auth/me'),
-  refresh: () => api.post('/auth/refresh'),
-  login2fa: (code) => api.post('/auth/login/2fa', { code }),
   changePassword: (current_password, new_password) => api.post('/auth/change-password', { current_password, new_password }),
   twoFaStatus: () => api.get('/auth/2fa/status'),
   twoFaSetup: () => api.post('/auth/2fa/setup'),
@@ -44,9 +38,8 @@ export const securityAPI = {
 // Iter 53 — unified approvals inbox
 export const inboxAPI = {
   list: (source) => api.get('/approvals/inbox', { params: source && source !== 'all' ? { source } : {} }),
-  count: () => api.get('/approvals/inbox/count'),
   history: () => api.get('/approvals/inbox/history'),
-  approve: (source, id) => api.post(`/approvals/inbox/${source}/${id}/approve`, {}),
+  approve: (source, id, data = {}) => api.post(`/approvals/inbox/${source}/${id}/approve`, data),
   reject: (source, id, reason) => api.post(`/approvals/inbox/${source}/${id}/reject`, { reason })
 };
 
@@ -58,18 +51,17 @@ export const projectsAPI = {
   create: (data) => api.post('/projects', data),
   update: (id, data) => api.put(`/projects/${id}`, data),
   submit: (id) => api.post(`/projects/${id}/submit`),
-  approve: (id) => api.post(`/projects/${id}/approve`),
+  approve: (id, data = {}) => api.post(`/projects/${id}/approve`, data),           // data.anyway: approve although a price or GST rate is missing (admins)
   reject: (id, reason) => api.post(`/projects/${id}/reject`, { reason }),
   complete: (id, payload) => api.post(`/projects/${id}/complete`, payload),
   requestDeletion: (id, reason) => api.post(`/projects/${id}/request-deletion`, { reason }),
   forceDelete: (id) => api.delete(`/projects/${id}/force`),
   updateReference: (id, refNumber) => api.put(`/projects/${id}/reference`, { reference_number: refNumber }),
-  updateStatus: (id, status) => api.put(`/projects/${id}/status`, { status }),
+  updateStatus: (id, status, extra = {}) => api.put(`/projects/${id}/status`, { status, ...extra }),
   updateNotes: (id, notes) => api.put(`/projects/${id}`, { notes }),
   appendNote: (id, text) => api.post(`/projects/${id}/notes`, { text }),
   getReferenceCandidates: (q) => api.get('/projects/reference-candidates', { params: q ? { q } : {} }),
   getReferenceSummary: (id) => api.get(`/projects/${id}/reference-summary`),
-  backfillLocations: (payload = {}) => api.post('/projects/backfill-locations', payload),
   galleryUrl: (id) => `${API_URL}/api/projects/${id}/gallery`
 };
 
@@ -87,8 +79,7 @@ export const usersAPI = {
 // Dashboard API
 export const dashboardAPI = {
   getMonthlyTarget: (params = {}) => api.get('/dashboard/monthly-target', { params }),
-  getStats: () => api.get('/dashboard/stats'),
-  getCeo: (params = {}) => api.get('/dashboard/ceo', { params })
+  getStats: () => api.get('/dashboard/stats')
 };
 
 // Reports API
@@ -111,60 +102,37 @@ export const pricelistAPI = {
 // Daily Updates API
 // Daily report (one per person per day) and site diary (one per project per day)
 export const dailyReportsAPI = {
-  options: () => api.get('/daily-reports/options'),
   projects: () => api.get('/daily-reports/projects'),
   mine: (date) => api.get('/daily-reports/me', { params: { date } }),
   saveMine: (date, data) => api.put('/daily-reports/me', data, { params: { date } }),
   list: (params = {}) => api.get('/daily-reports', { params }),
   team: (date) => api.get('/daily-reports/team', { params: { date } }),
   get: (id) => api.get(`/daily-reports/${id}`),
-  review: (id, comment = '') => api.put(`/daily-reports/${id}/review`, { comment }),
-  remove: (id) => api.delete(`/daily-reports/${id}`),
+  review: (id, comment = '') => api.put(`/daily-reports/${id}/review`, { comment })
 };
 
 export const siteDiaryAPI = {
   list: (params = {}) => api.get('/site-diaries', { params }),
   get: (projectId, date) => api.get(`/site-diaries/${projectId}/${date}`),
   save: (projectId, date, data) => api.put(`/site-diaries/${projectId}/${date}`, data),
-  book: (projectId, params = {}) => api.get(`/site-diaries/project/${projectId}`, { params }),
-  remove: (id) => api.delete(`/site-diaries/${id}`),
-};
-
-export const dailyUpdatesAPI = {
-  create: (data) => api.post('/daily-updates', data),
-  list: (params = {}) => api.get('/daily-updates', { params }),
-  getByProject: (projectId) => api.get(`/daily-updates/project/${projectId}`),
-  update: (id, data) => api.put(`/daily-updates/${id}`, data),
-  delete: (id) => api.delete(`/daily-updates/${id}`)
+  book: (projectId, params = {}) => api.get(`/site-diaries/project/${projectId}`, { params })
 };
 
 // Payments API
 export const paymentsAPI = {
   create: (data) => api.post('/payments', data),
-  getByProject: (projectId) => api.get(`/payments/project/${projectId}`)
-};
-
-// Material Usage API
-export const materialUsageAPI = {
-  create: (data) => api.post('/material-usage', data),
-  getByProject: (projectId) => api.get(`/material-usage/project/${projectId}`)
-};
-
-// Project Report & Completeness
-export const projectReportAPI = {
-  getReport: (projectId) => api.get(`/projects/${projectId}/report`),
-  getCompleteness: (projectId) => api.get(`/projects/${projectId}/completeness`)
+  getByProject: (projectId) => api.get(`/payments/project/${projectId}`),
+  summary: (projectId) => api.get(`/payments/project/${projectId}/summary`),
+  void: (id, reason) => api.post(`/payments/${id}/void`, { reason })
 };
 
 // Alerts & Risk
 export const alertsAPI = {
-  getDashboard: () => api.get('/alerts/dashboard'),
-  getProjectAlerts: (projectId) => api.get(`/alerts/project/${projectId}`)
+  getDashboard: () => api.get('/alerts/dashboard')
 };
 
 // Thresholds
 export const thresholdsAPI = {
-  get: () => api.get('/settings/thresholds'),
   update: (data) => api.put('/settings/thresholds', data)
 };
 
@@ -174,31 +142,29 @@ export const catalogueAPI = {
   create: (cat, data) => api.post(`/catalogue/products/${cat}`, data),
   update: (cat, pid, data) => api.put(`/catalogue/products/${cat}/${pid}`, data),
   delete: (cat, pid) => api.delete(`/catalogue/products/${cat}/${pid}`),
-  history: (cat, pid) => api.get(`/catalogue/products/${cat}/${pid}/history`),
   importCsv: (cat, file) => { const fd = new FormData(); fd.append('file', file); return api.post(`/catalogue/products/${cat}/import`, fd, { headers: { 'Content-Type': undefined } }); },
   getConfig: () => api.get('/catalogue/config'),
   updateConfig: (data) => api.put('/catalogue/config', data),
-  seed: () => api.post('/catalogue/seed'),
-  addonGroups: () => api.get('/catalogue/addon-groups'),
+  addonGroups: () => api.get('/catalogue/addon-groups')
 };
 
 // Customer Credits
 export const creditsAPI = {
   create: (data) => api.post('/credits', data),
   list: (params = {}) => api.get('/credits', { params }),
-  pay: (id, data) => api.post(`/credits/${id}/pay`, data),
   getPayments: (id) => api.get(`/credits/${id}/payments`),
+  update: (id, data) => api.put(`/credits/${id}`, data),
+  writeOff: (id, reason) => api.post(`/credits/${id}/write-off`, { reason }),
+  moveToProject: (id, project_id) => api.post(`/credits/${id}/move-to-project`, { project_id }),
   delete: (id) => api.delete(`/credits/${id}`),
   setRate: (id, monthly_pct) => api.put(`/credits/${id}/interest-rate`, { monthly_pct }),
-  customerRates: () => api.get('/credits/customer-rates'),
   setCustomerRate: (customer_name, monthly_pct) => api.put('/credits/customer-rates', { customer_name, monthly_pct })
 };
 
 // Iter 54 — geo reference (vendor state/district dropdowns)
 export const geoAPI = {
   states: () => api.get('/geo/states'),
-  districts: (state) => api.get('/geo/districts', { params: state ? { state } : {} }),
-  addDistrict: (state, district) => api.post('/geo/districts', { state, district })
+  districts: (state) => api.get('/geo/districts', { params: state ? { state } : {} })
 };
 
 // Iter 54 — Credential Vault (admin only)
@@ -213,13 +179,17 @@ export const vaultAPI = {
   setConfig: (rotation_days) => api.put('/vault/config', { rotation_days })
 };
 
-
 // Purchase Orders
 export const purchaseOrdersAPI = {
   create: (data) => api.post('/purchase-orders', data),
   nextNumber: (location_id) => api.get('/purchase-orders/next-number', { params: location_id ? { location_id } : {} }),
   list: (params = {}) => api.get('/purchase-orders', { params }),
+  update: (id, data) => api.put(`/purchase-orders/${id}`, data),
   approve: (id) => api.put(`/purchase-orders/${id}/approve`),
+  reject: (id, reason) => api.put(`/purchase-orders/${id}/reject`, { reason }),
+  cancel: (id, reason) => api.put(`/purchase-orders/${id}/cancel`, { reason }),
+  close: (id, reason) => api.put(`/purchase-orders/${id}/close`, { reason }),       // the rest isn't coming
+  sameAs: (id, odoo_id, same = true) => api.put(`/purchase-orders/${id}/same-as`, { odoo_id, same }),
   arrival: (id, data) => api.put(`/purchase-orders/${id}/arrival`, data),
   qc: (id, data) => api.put(`/purchase-orders/${id}/qc`, data),
   inbound: (id, data) => api.put(`/purchase-orders/${id}/inbound`, data),
@@ -241,6 +211,7 @@ export const invoicingAPI = {
   updateSettings: (data) => api.put('/invoice-settings', data),
   getInvoice: (projectId) => api.get(`/projects/${projectId}/invoice`),
   generateInvoice: (projectId, data = {}) => api.post(`/projects/${projectId}/invoice`, data),
+  cancelInvoice: (projectId, reason) => api.post(`/projects/${projectId}/invoice/cancel`, { reason }),
   getProfit: (projectId) => api.get(`/projects/${projectId}/profit`)
 };
 
@@ -255,6 +226,7 @@ export const inboundApprovalsAPI = {
 export const deliveriesAPI = {
   create: (data) => api.post('/deliveries', data),
   list: (params = {}) => api.get('/deliveries', { params }),
+  forProject: (id) => api.get(`/deliveries/for-project/${id}`),      // the customer, and what still has to go
   complete: (id) => api.put(`/deliveries/${id}/complete`),
   edit: (id, data) => api.put(`/deliveries/${id}`, data),
   cancel: (id) => api.delete(`/deliveries/${id}`)
@@ -264,7 +236,7 @@ export const deliveriesAPI = {
 export const returnsAPI = {
   create: (data) => api.post('/returns', data),
   list: (params = {}) => api.get('/returns', { params }),
-  complete: (id) => api.put(`/returns/${id}/complete`),
+  complete: (id, data = {}) => api.put(`/returns/${id}/complete`, data),   // { outcome, amount, mode, notes }
   remove: (id, reason) => api.delete(`/returns/${id}`, { data: { reason } })
 };
 
@@ -276,14 +248,12 @@ export const kitCategoriesAPI = {
 
 export const locationReviewAPI = {
   list: () => api.get('/projects/location-review'),
-  count: () => api.get('/projects/location-review/count'),
   autoResolve: () => api.post('/projects/location-review/auto-resolve'),
   fix: (id, data) => api.put(`/projects/${id}/location-fix`, data)
 };
 
 export const pricingSlabsAPI = {
   list: (params = {}) => api.get('/pricing-slabs', { params }),
-  lookup: (category, value, on_date) => api.get('/pricing-slabs/lookup', { params: { category, value, on_date } }),
   create: (data) => api.post('/pricing-slabs', data),
   update: (id, data) => api.put(`/pricing-slabs/${id}`, data),
   remove: (id) => api.delete(`/pricing-slabs/${id}`)
@@ -291,11 +261,9 @@ export const pricingSlabsAPI = {
 
 // Audits
 export const auditsAPI = {
-  create: (data) => api.post('/audits', data),
   list: (params = {}) => api.get('/audits', { params }),
-  update: (id, data) => api.put(`/audits/${id}`, data),
-  addIssue: (id, data) => api.put(`/audits/${id}/issue`, data),
-  thisWeek: () => api.post('/audits/this-week'),
+  addPoint: (data) => api.post('/audits/points', data),
+  nothingWrong: () => api.post('/audits/this-week/nothing-wrong'),
   setPointStatus: (id, idx, status) => api.put(`/audits/${id}/issue/${idx}/status`, { status }),
   templates: () => api.get('/audit-templates'),
   saveTemplates: (templates) => api.put('/audit-templates', { templates })
@@ -329,7 +297,6 @@ export const inventoryAPI = {
   deleteItem: (id) => api.delete(`/inventory/items/${id}`),
   
   // Alerts
-  getAlerts: () => api.get('/inventory/alerts'),
 
   // Import / Export
   downloadTemplate: () => api.get('/inventory/template', { responseType: 'blob' }),
@@ -340,9 +307,10 @@ export const inventoryAPI = {
     if (options.columnMap) fd.append('column_map', JSON.stringify(options.columnMap));
     return api.post('/inventory/import', fd, { headers: { 'Content-Type': undefined } });
   },
-  previewImport: (file) => {
+  previewImport: (file, columnMap) => {
     const fd = new FormData();
     fd.append('file', file);
+    if (columnMap) fd.append('column_map', JSON.stringify(columnMap));
     return api.post('/inventory/import/preview', fd, { headers: { 'Content-Type': undefined } });
   },
   exportItems: (format = 'xlsx') => api.get('/inventory/export', { params: { format }, responseType: 'blob' })
@@ -358,8 +326,6 @@ export const adhocAPI = {
 
 export const materialKitsAPI = {
   getAll: (params = {}) => api.get('/material-kits', { params }),
-  getOne: (id) => api.get(`/material-kits/${id}`),
-  match: (system_type, capacity_kw) => api.get('/material-kits/match', { params: { system_type, capacity_kw } }),
   create: (data) => api.post('/material-kits', data),
   update: (id, data) => api.put(`/material-kits/${id}`, data),
   remove: (id) => api.delete(`/material-kits/${id}`)
@@ -367,16 +333,9 @@ export const materialKitsAPI = {
 
 // Solar Calculator API (server-side calculation engine + PIN/DISCOM lookup)
 export const calcAPI = {
-  lookupPincode: (pin) => api.get(`/calculate/lookup/${pin}`),
   solution: (payload) => api.post('/calculate/solution', payload),
-  billSavings: (payload) => api.post('/calculate/bill-savings', payload),
   getConfig: () => api.get('/calculate/config'),
-  updateConfig: (payload) => api.put('/calculate/config', payload),
-  listDiscoms: (params = {}) => api.get('/calculate/discoms', { params }),
-  getDiscom: (id) => api.get(`/calculate/discoms/${id}`),
-  listPincodes: (params = {}) => api.get('/calculate/pincodes', { params }),
-  seedDefaults: () => api.post('/calculate/seed-defaults'),
-  validatePumpStringVoltage: (payload) => api.post('/calculate/pump/string-voltage', payload)
+  updateConfig: (payload) => api.put('/calculate/config', payload)
 };
 
 // Direct Sales API (Iter 39 Change 1)
@@ -384,7 +343,6 @@ export const salesAPI = {
   list: (params = {}) => api.get('/sales', { params }),
   get: (id) => api.get(`/sales/${id}`),
   create: (data) => api.post('/sales', data),
-  update: (id, data) => api.put(`/sales/${id}`, data),
   edit: (id, data) => api.put(`/sales/${id}/edit`, data),
   remove: (id) => api.delete(`/sales/${id}`),
   addPayment: (id, data) => api.post(`/sales/${id}/payment`, data),
@@ -396,16 +354,11 @@ export const salesAPI = {
 // Subsidy tracking + analytics (Iter 39 Change 2c)
 export const subsidyAPI = {
   get: (project_id) => api.get(`/subsidy/tracking/${project_id}`),
-  upsert: (data) => api.post('/subsidy/tracking', data),
-  analytics: () => api.get('/subsidy/analytics')
+  upsert: (data) => api.post('/subsidy/tracking', data)
 };
 
-// Marketing + CAC (Iter 39 Change 3)
-export const marketingAPI = {
-  summary: (params = {}) => api.get('/accounts/marketing-summary', { params }),
-  cac: (params = {}) => api.get('/reports/cac', { params })
-};
 export const healthAPI = {
+  score: (params = {}) => api.get('/dashboard/health/score', { params }),
   getConfig: () => api.get('/dashboard/health/config'),
   updateConfig: (payload) => api.put('/dashboard/health/config', payload),
   snapshot: () => api.post('/dashboard/health/snapshot'),
@@ -415,14 +368,9 @@ export const healthAPI = {
 // Expansion Module API
 export const expansionAPI = {
   overview: (params = {}) => api.get('/expansion/overview', { params }),
-  district: (name) => api.get(`/expansion/district/${name}`),
   simulate: (payload) => api.post('/expansion/simulate', payload),
   getConfig: () => api.get('/expansion/config'),
-  updateConfig: (payload) => api.put('/expansion/config', payload),
-  listBranches: () => api.get('/expansion/branches'),
-  createBranch: (payload) => api.post('/expansion/branches', payload),
-  updateBranch: (id, payload) => api.put(`/expansion/branches/${id}`, payload),
-  deleteBranch: (id) => api.delete(`/expansion/branches/${id}`)
+  listBranches: () => api.get('/expansion/branches')     // the branches of Settings → Locations
 };
 
 // File Upload API
@@ -467,7 +415,7 @@ export const sitePhotosAPI = {
   },
   list: (projectId) => api.get(`/projects/${projectId}/site-photos`),
   remove: (projectId, photoId) => api.delete(`/projects/${projectId}/site-photos/${photoId}`),
-  sync: (projectId) => api.post(`/projects/${projectId}/site-photos/sync`),
+  sync: (projectId) => api.post(`/projects/${projectId}/site-photos/sync`)
 };
 
 // Google Drive connection (admin) — status is readable by everyone so forms can say where photos go.
@@ -477,13 +425,12 @@ export const driveAPI = {
   callback: (body) => api.post('/integrations/google-drive/callback', body),
   disconnect: () => api.delete('/integrations/google-drive'),
   syncAll: () => api.post('/integrations/google-drive/sync'),
-  saveSecret: (client_secret) => api.put('/integrations/google-drive/client-secret', { client_secret }),
-  deleteSecret: () => api.delete('/integrations/google-drive/client-secret'),
+  saveSecret: (client_secret) => api.put('/integrations/google-drive/client-secret', { client_secret })
 };
 
 // Site GPS for a saved project (one tap on the project page)
 export const siteGeoAPI = {
-  pin: (projectId, { lat, lng, accuracy }) => api.put(`/projects/${projectId}/geo`, { lat, lng, accuracy }),
+  pin: (projectId, { lat, lng, accuracy }) => api.put(`/projects/${projectId}/geo`, { lat, lng, accuracy })
 };
 
 // Margin API
@@ -491,16 +438,12 @@ export const marginAPI = {
   update: (projectId, itemMargins) => api.put(`/projects/${projectId}/margin`, { item_margins: itemMargins })
 };
 
-// Deletion Requests API
-export const deletionRequestsAPI = {
-  getAll: (status = null) => api.get('/deletion-requests', { params: status ? { status } : {} }),
-  approve: (id) => api.post(`/deletion-requests/${id}/approve`),
-  reject: (id) => api.post(`/deletion-requests/${id}/reject`)
-};
-
 // Audit Logs API
 export const auditLogsAPI = {
   getAll: (params = {}) => api.get('/audit-logs', { params }),
+  options: () => api.get('/audit-logs/options'),
+  entry: (id) => api.get(`/audit-logs/entry/${id}`),
+  file: (id, format) => api.get(`/audit-logs/archives/${id}/download`, { params: { format }, responseType: 'blob' }),
   archives: () => api.get('/audit-logs/archives'),
   getArchiveConfig: () => api.get('/audit-logs/archive-config'),
   updateArchiveConfig: (data) => api.put('/audit-logs/archive-config', data),
@@ -511,7 +454,7 @@ export const auditLogsAPI = {
 // Company Profile API
 export const companyAPI = {
   getAll: () => api.get('/company'),
-  getActive: () => api.get('/company/active'),
+  getActive: (locationId) => api.get('/company/active', { params: locationId ? { location_id: locationId } : {} }),          // a branch's own company when it has one
   salesStats: () => api.get('/company/sales-stats'),
   create: (data) => api.post('/company', data),
   update: (id, data) => api.put(`/company/${id}`, data),
@@ -527,25 +470,19 @@ export const companyAPI = {
 
 // Approvals API
 export const approvalsAPI = {
-  getAll: (params = {}) => api.get('/approvals', { params }),
-  getPendingCount: () => api.get('/approvals/pending-count'),
-  create: (data) => api.post('/approvals', data),
-  approve: (id) => api.put(`/approvals/${id}/approve`),
-  reject: (id, reason) => api.put(`/approvals/${id}/reject`, { reason })
+  create: (data) => api.post('/approvals', data)
 };
 
 // Permissions API
 export const permissionsAPI = {
   catalog: () => api.get('/permissions/catalog'),
-  me: () => api.get('/permissions/me'),
   getAll: () => api.get('/permissions'),
-  getRole: (role) => api.get(`/permissions/${role}`),
   updateRole: (role, permissions) => api.put(`/permissions/${role}`, { permissions })
 };
 
 // Form Tabs API (Dynamic Form Engine)
 export const formTabsAPI = {
-  getAll: () => api.get('/form-tabs'),
+  getAll: (params = {}) => api.get('/form-tabs', { params }),
   create: (data) => api.post('/form-tabs', data),
   update: (id, data) => api.put(`/form-tabs/${id}`, data),
   delete: (id) => api.delete(`/form-tabs/${id}`),
@@ -558,43 +495,37 @@ export const accountsAPI = {
   create: (data) => api.post('/accounts', data),
   update: (id, data) => api.put(`/accounts/${id}`, data),
   delete: (id) => api.delete(`/accounts/${id}`),
-  summary: () => api.get('/accounts/summary'),
-  cashBook: () => api.get('/accounts/cash-book'),
+  cashBook: (wallet = 'cash') => api.get('/accounts/cash-book', { params: { wallet } }),
+  overview: (params = {}) => api.get('/accounts/overview', { params }),
+  moneyIn: (params = {}) => api.get('/accounts/money-in', { params }),
+  moneyOut: (params = {}) => api.get('/accounts/money-out', { params }),
+  dues: (params = {}) => api.get('/accounts/dues', { params }),
+  gst: (params = {}) => api.get('/accounts/gst', { params }),
+  receive: (data) => api.post('/accounts/receive', data),                 // { against: credit|sale|project|amc|other, id, amount, mode, paid_on, reference, notes, payer, category }
+  voidReceipt: (data) => api.post('/accounts/receipts/void', data),       // { kind, id, item, reason }
+  toReceipt: (id, data) => api.post(`/accounts/${id}/to-receipt`, data)
+};
+
+// Data check (admins): older records that make the figures wrong
+export const dataCheckAPI = {
+  run: () => api.get('/data-check'),
+  fix: (key, ids, value) => api.post(`/data-check/${key}/fix`, { ids, value }),
+  ok: (key, ids) => api.post(`/data-check/${key}/ok`, { ids })
 };
 
 // Readings API (Site reading-phase tracker)
 export const readingsAPI = {
   list: (params = {}) => api.get('/readings', { params }),
-  summary: () => api.get('/readings/summary'),
   create: (data) => api.post('/readings', data),
   update: (id, data) => api.put(`/readings/${id}`, data),
   delete: (id) => api.delete(`/readings/${id}`),
   logGeneration: (id, data) => api.post(`/readings/${id}/generation`, data)
 };
 
-// Solar Report API (TNEB fetch + sizing calc + PDF merge)
-export const solarReportAPI = {
-  fetchTneb: (service_number, phone) => api.post('/tneb/fetch', { service_number, phone }),
-  irradiation: (lat, lng) => api.get('/solar/irradiation', { params: { lat, lng } }),
-  sizing: (data) => api.post('/solar/sizing', data),
-  mergePdf: (generatedBlob, uploadedFile, position = 'prepend') => {
-    const fd = new FormData();
-    fd.append('generated_pdf', generatedBlob, 'sensoper_report.pdf');
-    fd.append('uploaded_pdf', uploadedFile);
-    fd.append('position', position);
-    return api.post('/solar/merge-pdf', fd, {
-      headers: { 'Content-Type': undefined },
-      responseType: 'blob'
-    });
-  }
-};
-
 // Excess Material Reconciliation (Iter 42 Change 4)
 export const reconciliationAPI = {
   get: (projectId) => api.get(`/material-reconciliation/${projectId}`),
-  submit: (projectId, data) => api.put(`/material-reconciliation/${projectId}`, data),
-  report: (params = {}) => api.get('/material-reconciliation-report', { params }),
-  alerts: (days = 7) => api.get('/material-reconciliation-alerts', { params: { days } })
+  submit: (projectId, data) => api.put(`/material-reconciliation/${projectId}`, data)
 };
 
 // Assets & Tools (Iter 42 Change 6)
@@ -606,12 +537,10 @@ export const assetsAPI = {
   remove: (id) => api.delete(`/assets/${id}`),
   issue: (id, data) => api.post(`/assets/${id}/issue`, data),
   returnAsset: (id, data) => api.post(`/assets/${id}/return`, data),
+  setStatus: (id, data) => api.post(`/assets/${id}/status`, data),
   logMaintenance: (id, data) => api.post(`/assets/${id}/maintenance`, data),
   compliance: (days = 90) => api.get('/assets/compliance', { params: { days } }),
-  categories: () => api.get('/assets/categories'),
-  filters: () => api.get('/assets/filters'),
   report: (type, params = {}) => api.get(`/assets/reports/${type}`, { params }),
-  documents: (id) => api.get(`/assets/${id}/documents`),
   uploadDocument: (id, file, docType = 'other', notes = '', onProgress) => {
     const fd = new FormData(); fd.append('file', file); fd.append('doc_type', docType); fd.append('notes', notes);
     return api.post(`/assets/${id}/documents`, fd, { headers: { 'Content-Type': 'multipart/form-data' }, onUploadProgress: onProgress });
@@ -626,7 +555,6 @@ export const teamsAPI = {
   create: (data) => api.post('/internal-teams', data),
   update: (id, data) => api.put(`/internal-teams/${id}`, data),
   remove: (id) => api.delete(`/internal-teams/${id}`),
-  performance: () => api.get('/internal-teams/performance'),
   projectTeams: (projectId) => api.get(`/projects/${projectId}/teams`),
   setProjectTeams: (projectId, teamIds, notes = '') => api.put(`/projects/${projectId}/teams`, { team_ids: teamIds, notes })
 };
@@ -636,17 +564,15 @@ export const amcAPI = {
   list: (params = {}) => api.get('/amc/contracts', { params }),
   get: (id) => api.get(`/amc/contracts/${id}`),
   create: (data) => api.post('/amc/contracts', data),
-  createFromProject: (projectId) => api.post(`/amc/contracts/from-project/${projectId}`),
   update: (id, data) => api.put(`/amc/contracts/${id}`, data),
-  renew: (id) => api.post(`/amc/contracts/${id}/renew`),
-  bulkRenew: (ids) => api.post('/amc/contracts/bulk-renew', { contract_ids: ids }),
+  renew: (id, data = {}) => api.post(`/amc/contracts/${id}/renew`, data),          // { start_date, duration_months, annual_value }
+  addPayment: (id, data) => api.post(`/amc/contracts/${id}/payments`, data),
+  moveVisit: (id, data) => api.put(`/amc/visits/${id}`, data),
+  cancelVisit: (id, reason) => api.post(`/amc/visits/${id}/cancel`, { reason }),
   cancel: (id, reason) => api.post(`/amc/contracts/${id}/cancel`, { reason }),
   hardDelete: (id, confirm) => api.delete(`/amc/contracts/${id}`, { params: { confirm } }),
-  scheduleVisit: (id, data) => api.post(`/amc/contracts/${id}/visits`, data),
   completeVisit: (id, data) => api.put(`/amc/visits/${id}/complete`, data),
-  listVisits: (params = {}) => api.get('/amc/visits', { params }),
   dashboard: (params = {}) => api.get('/amc/dashboard', { params }),
-  recurringRevenueReport: (params = {}) => api.get('/amc/recurring-revenue-report', { params }),
   setInterest: (projectId, data) => api.put(`/amc/interest/${projectId}`, data),
   followUps: () => api.get('/amc/follow-ups'),
   scheduleWithNotifications: (id, data) => api.post(`/amc/contracts/${id}/schedule`, data),
@@ -664,7 +590,6 @@ export const amcAPI = {
   quoteTerms: () => api.get('/amc/quotes/terms'),
   brand: () => api.get('/amc/brand'),
   quotes: (params = {}) => api.get('/amc/quotes', { params }),
-  quote: (id) => api.get(`/amc/quotes/${id}`),
   createQuote: (data) => api.post('/amc/quotes', data),
   quoteStatus: (id, status, reason) => api.put(`/amc/quotes/${id}/status`, { status, reason }),
   acceptQuote: (id, data) => api.post(`/amc/quotes/${id}/accept`, data),
@@ -694,13 +619,11 @@ export const vendorsAPI = {
   tags: () => api.get('/vendors/tags'),
   scorecard: (id) => api.get(`/vendors/${id}/scorecard`),
   rate: (id, data) => api.post(`/vendors/${id}/ratings`, data),
-  removeRating: (id, ratingId) => api.delete(`/vendors/${id}/ratings/${ratingId}`),
-  priceHistory: (params) => api.get('/vendors/price-history', { params }),
+  removeRating: (id, ratingId) => api.delete(`/vendors/${id}/ratings/${ratingId}`)
 };
 
 // AI agents (Settings → AI agents): keys, connectors, activity — and the approval page for Claude / ChatGPT connectors
 export const agentsAPI = {
-  settings: () => api.get('/agents/settings'),
   saveSettings: (data) => api.put('/agents/settings', data),
   list: () => api.get('/agents'),
   users: () => api.get('/agents/users'),
@@ -716,7 +639,7 @@ export const agentsAPI = {
   approvals: (status = 'waiting') => api.get('/agent-approvals', { params: { status } }),
   approval: (id) => api.get(`/agent-approvals/${id}`),
   approveAction: (id, data) => api.post(`/agent-approvals/${id}/approve`, data),
-  declineAction: (id, data) => api.post(`/agent-approvals/${id}/decline`, data),
+  declineAction: (id, data) => api.post(`/agent-approvals/${id}/decline`, data)
 };
 
 // Brands & trademarks (own brands, dealership / distribution brands)
@@ -733,7 +656,7 @@ export const brandsAPI = {
   removeTrademark: (id) => api.delete(`/brands/trademarks/${id}`),
   suggestItems: (id) => api.get(`/brands/${id}/suggest-items`),
   linkItems: (id, itemIds) => api.post(`/brands/${id}/items`, { item_ids: itemIds }),
-  unlinkItem: (id, itemId) => api.delete(`/brands/${id}/items/${itemId}`),
+  unlinkItem: (id, itemId) => api.delete(`/brands/${id}/items/${itemId}`)
 };
 
 // Purchase requests: ask vendors for quotes, compare, choose → PO
@@ -741,7 +664,6 @@ export const procurementAPI = {
   list: (params = {}) => api.get('/purchase-requests', { params }),
   get: (id) => api.get(`/purchase-requests/${id}`),
   create: (data) => api.post('/purchase-requests', data),
-  update: (id, data) => api.put(`/purchase-requests/${id}`, data),
   addQuote: (id, data) => api.post(`/purchase-requests/${id}/quotes`, data),
   editQuote: (id, quoteId, data) => api.put(`/purchase-requests/${id}/quotes/${quoteId}`, data),
   removeQuote: (id, quoteId) => api.delete(`/purchase-requests/${id}/quotes/${quoteId}`),
@@ -749,7 +671,7 @@ export const procurementAPI = {
   cancel: (id, reason) => api.post(`/purchase-requests/${id}/cancel`, { reason }),
   savings: (params = {}) => api.get('/purchase-requests/savings', { params }),
   settings: () => api.get('/procurement/settings'),
-  saveSettings: (data) => api.put('/procurement/settings', data),
+  saveSettings: (data) => api.put('/procurement/settings', data)
 };
 
 // HR: people, hiring, cover, exits, shifts
@@ -764,7 +686,6 @@ export const hrAPI = {
   updateOpening: (id, data) => api.put(`/hr/openings/${id}`, data),
   candidates: (params = {}) => api.get('/hr/candidates', { params }),
   addCandidate: (data) => api.post('/hr/candidates', data),
-  updateCandidate: (id, data) => api.put(`/hr/candidates/${id}`, data),
   moveStage: (id, stage, note) => api.post(`/hr/candidates/${id}/stage`, { stage, note }),
   addInterview: (id, data) => api.post(`/hr/candidates/${id}/interviews`, data),
   interviewResult: (id, ivId, data) => api.put(`/hr/candidates/${id}/interviews/${ivId}`, data),
@@ -774,6 +695,8 @@ export const hrAPI = {
   addCover: (data) => api.post('/hr/covers', data),
   updateCover: (id, data) => api.put(`/hr/covers/${id}`, data),
   cancelCover: (id) => api.post(`/hr/covers/${id}/cancel`),
+  askLeave: (data) => api.post('/hr/leave', data),
+  takeBackLeave: (id) => api.post(`/hr/leave/${id}/take-back`),
   exits: (params = {}) => api.get('/hr/exits', { params }),
   addExit: (data) => api.post('/hr/exits', data),
   updateExit: (id, data) => api.put(`/hr/exits/${id}`, data),
@@ -784,7 +707,7 @@ export const hrAPI = {
   updateShift: (id, data) => api.put(`/hr/shifts/${id}`, data),
   roster: (week) => api.get('/hr/roster', { params: { week } }),
   saveRoster: (entries) => api.put('/hr/roster', { entries }),
-  copyWeek: (fromWeek, toWeek) => api.post('/hr/roster/copy', { from_week: fromWeek, to_week: toWeek }),
+  copyWeek: (fromWeek, toWeek) => api.post('/hr/roster/copy', { from_week: fromWeek, to_week: toWeek })
 };
 
 // Payroll & benefits (HR → Pay & benefits) and My pay
@@ -816,7 +739,6 @@ export const payrollAPI = {
   commission: (month) => api.get('/payroll/commission', { params: { month } }),
   approveCommission: (data) => api.post('/payroll/commission/approve', data),
   credit: (projectId, userId) => api.put(`/payroll/commission/credit/${projectId}`, { user_id: userId || null }),
-  runs: () => api.get('/payroll/runs'),
   run: (month, optional = false) => api.get(`/payroll/runs/${month}`, { params: optional ? { optional: true } : {} }),
   createRun: (month) => api.post('/payroll/runs', { month }),
   editLine: (month, userId, data) => api.put(`/payroll/runs/${month}/lines/${userId}`, data),
@@ -825,6 +747,8 @@ export const payrollAPI = {
   approveRun: (month) => api.post(`/payroll/runs/${month}/approve`),
   reopenRun: (month) => api.post(`/payroll/runs/${month}/reopen`),
   markPaid: (month, data) => api.post(`/payroll/runs/${month}/paid`, data),
+  release: (month, userId, data) => api.post(`/payroll/runs/${month}/release/${userId}`, data),
+  deposit: (month, data) => api.post(`/payroll/runs/${month}/deposit`, data),
   exportFile: (month, kind) => api.get(`/payroll/runs/${month}/export/${kind}`, { responseType: 'blob' }),
   payslip: (month, userId) => api.get(`/payroll/runs/${month}/payslip/${userId}`, { responseType: 'blob' }),
   policies: () => api.get('/payroll/insurance'),
@@ -836,7 +760,7 @@ export const payrollAPI = {
   addClaim: (id, data) => api.post(`/payroll/insurance/${id}/claims`, data),
   editClaim: (id, claimId, data) => api.put(`/payroll/insurance/${id}/claims/${claimId}`, data),
   me: () => api.get('/payroll/me'),
-  myPayslip: (month) => api.get(`/payroll/me/payslip/${month}`, { responseType: 'blob' }),
+  myPayslip: (month) => api.get(`/payroll/me/payslip/${month}`, { responseType: 'blob' })
 };
 
 // Help desk (internal support)
@@ -852,7 +776,7 @@ export const helpdeskAPI = {
   assign: (id, userId) => api.post(`/helpdesk/tickets/${id}/assign`, { user_id: userId || null }),
   edit: (id, data) => api.put(`/helpdesk/tickets/${id}`, data),
   rate: (id, rating, note) => api.post(`/helpdesk/tickets/${id}/rate`, { rating, note }),
-  report: (days = 90) => api.get('/helpdesk/report', { params: { days } }),
+  report: (days = 90) => api.get('/helpdesk/report', { params: { days } })
 };
 
 // Company loans
@@ -865,7 +789,7 @@ export const loansAPI = {
   emiPreview: (data) => api.post('/loans/emi-preview', data),
   addPayment: (id, data) => api.post(`/loans/${id}/payments`, data),
   removePayment: (id, paymentId) => api.delete(`/loans/${id}/payments/${paymentId}`),
-  close: (id, data) => api.post(`/loans/${id}/close`, data),
+  close: (id, data) => api.post(`/loans/${id}/close`, data)
 };
 
 // Event calendar
@@ -874,7 +798,7 @@ export const calendarAPI = {
   people: () => api.get('/calendar/people'),
   add: (data) => api.post('/calendar/events', data),
   update: (id, data) => api.put(`/calendar/events/${id}`, data),
-  remove: (id) => api.delete(`/calendar/events/${id}`),
+  remove: (id) => api.delete(`/calendar/events/${id}`)
 };
 
 // Employee Performance manual scores (Iter 44 Batch C)
@@ -886,7 +810,6 @@ export const employeeScoresAPI = {
 // Labour & Subcontractor / Internal Teams (Iter 46 Change 1)
 export const partnersAPI = {
   list: (params = {}) => api.get('/partners', { params }),
-  districts: () => api.get('/partners/meta/districts'),
   create: (data) => api.post('/partners', data),
   get: (id) => api.get(`/partners/${id}`),
   update: (id, data) => api.put(`/partners/${id}`, data),
@@ -896,12 +819,10 @@ export const partnersAPI = {
   projectScope: (projectId) => api.get(`/partners/project-scope/${projectId}`),
   assignmentsByProject: (projectId) => api.get(`/partners/assignments/by-project/${projectId}`),
   createAssignment: (partnerId, data) => api.post(`/partners/${partnerId}/assignments`, data),
-  getAssignment: (id) => api.get(`/partners/assignments/${id}`),
   updateAssignment: (id, data) => api.put(`/partners/assignments/${id}`, data),
-  releaseRetention: (id) => api.post(`/partners/assignments/${id}/release-retention`),
+  releaseRetention: (id, data = {}) => api.post(`/partners/assignments/${id}/release-retention`, data),   // { mode, reference, date }
+  voidPayment: (id, reason) => api.post(`/partners/payments/${id}/void`, { reason }),
   recordPayment: (partnerId, data) => api.post(`/partners/${partnerId}/payments`, data),
-  listPayments: (partnerId, params = {}) => api.get(`/partners/${partnerId}/payments`, { params }),
-  scorecard: (partnerId) => api.get(`/partners/${partnerId}/scorecard`),
   tags: {
     list: () => api.get('/partners/tags/all'),
     create: (tag) => api.post('/partners/tags', { tag }),
@@ -959,7 +880,7 @@ export const websiteAPI = {
     resetPassword: (id) => api.post(`/client-accounts/${id}/reset-password`),
     remove: (id) => api.delete(`/client-accounts/${id}`),
   },
-  projectLogin: { get: (projectId) => api.get(`/projects/${projectId}/client-login`), create: (projectId) => api.post(`/projects/${projectId}/client-login`) },
+  projectLogin: { get: (projectId) => api.get(`/projects/${projectId}/client-login`), create: (projectId) => api.post(`/projects/${projectId}/client-login`) }
 };
 
 export const ecommerceAPI = {
@@ -1031,11 +952,12 @@ export const attendanceAPI = {
   team: (date) => api.get('/attendance/team', { params: { date } }),
   register: (month) => api.get('/attendance/register', { params: { month } }),
   correct: (id, body) => api.put(`/attendance/${id}`, body),
+  addMissed: (body) => api.post('/attendance/manual', body)
 };
 
 // Location-wise organisation structure (admins)
 export const orgAPI = {
-  structure: () => api.get('/org-structure'),
+  structure: () => api.get('/org-structure')
 };
 
 // Customer dashboard — staff side (share link per project, offers)
@@ -1048,7 +970,7 @@ export const customerDashboardAPI = {
   updateOffer: (id, body) => api.put(`/customer-offers/${id}`, body),
   deleteOffer: (id) => api.delete(`/customer-offers/${id}`),
   interests: () => api.get('/customer-offers/interests'),
-  markInterest: (id) => api.put(`/customer-offers/interests/${id}`),
+  markInterest: (id) => api.put(`/customer-offers/interests/${id}`)
 };
 
 // Customer dashboard — the customer's own page (no staff login; session cookie scoped to the link)
@@ -1059,7 +981,7 @@ export const portalAPI = {
   dashboard: (token) => portalHttp.get(`/${token}/dashboard`),
   raiseTicket: (token, body) => portalHttp.post(`/${token}/tickets`, body),
   interested: (token, offerId) => portalHttp.post(`/${token}/offers/${offerId}/interest`),
-  logout: (token) => portalHttp.post(`/${token}/logout`),
+  logout: (token) => portalHttp.post(`/${token}/logout`)
 };
 
 // Investors — admin side (staff session, admins only)
@@ -1067,7 +989,6 @@ export const investorsAPI = {
   meta: () => api.get('/investors/meta'),
   overview: () => api.get('/investors/overview'),
   business: (months = 12) => api.get('/investors/business', { params: { months } }),
-  list: () => api.get('/investors'),
   create: (body) => api.post('/investors', body),
   update: (id, body) => api.put(`/investors/${id}`, body),
   remove: (id) => api.delete(`/investors/${id}`),
@@ -1075,7 +996,7 @@ export const investorsAPI = {
   addEntry: (id, body) => api.post(`/investors/${id}/ledger`, body),
   removeEntry: (id, entryId) => api.delete(`/investors/${id}/ledger/${entryId}`),
   preview: (id, months = 12) => api.get(`/investors/${id}/preview`, { params: { months } }),
-  activity: (id) => api.get(`/investors/${id}/activity`),
+  activity: (id) => api.get(`/investors/${id}/activity`)
 };
 
 // Investor's own session — a separate cookie that only works under /api/investor
@@ -1085,19 +1006,18 @@ export const investorPortalAPI = {
   logout: () => investorHttp.post('/auth/logout'),
   me: () => investorHttp.get('/me'),
   changePassword: (current_password, new_password) => investorHttp.post('/auth/change-password', { current_password, new_password }),
-  dashboard: (months = 12) => investorHttp.get('/dashboard', { params: { months } }),
+  dashboard: (months = 12) => investorHttp.get('/dashboard', { params: { months } })
 };
 
 // Leads (CRM) — every enquiry, follow-ups and calls (backend/crm.py)
 export const crmAPI = {
   meta: () => api.get('/crm/meta'),
-  summary: () => api.get('/crm/summary'),
   list: (params = {}) => api.get('/crm/leads', { params }),
   get: (id) => api.get(`/crm/leads/${id}`),
   create: (data) => api.post('/crm/leads', data),
   update: (id, data) => api.put(`/crm/leads/${id}`, data),
   log: (id, data) => api.post(`/crm/leads/${id}/activity`, data),
-  remove: (id) => api.delete(`/crm/leads/${id}`),
+  remove: (id) => api.delete(`/crm/leads/${id}`)
 };
 
 // Material quotations (backend/material_quotes.py)
@@ -1111,7 +1031,7 @@ export const quotesAPI = {
   update: (id, data) => api.put(`/material-quotes/${id}`, data),
   setStatus: (id, status, reason = '', extra = {}) => api.post(`/material-quotes/${id}/status`, { status, reason, ...extra }),
   duplicate: (id) => api.post(`/material-quotes/${id}/duplicate`),
-  remove: (id) => api.delete(`/material-quotes/${id}`),
+  remove: (id) => api.delete(`/material-quotes/${id}`)
 };
 
 // One search for Ctrl+K: leads, quotations, projects and stock
@@ -1137,5 +1057,5 @@ export const odooAPI = {
   removeTable: (key) => api.delete(`/odoo/tables/${key}`),
   data: (key, params = {}) => api.get(`/odoo/data/${key}`, { params }),
   catalog: () => api.get('/odoo/catalog'),
-  addTables: (models) => api.post('/odoo/tables/bulk', { models }),
+  addTables: (models) => api.post('/odoo/tables/bulk', { models })
 };

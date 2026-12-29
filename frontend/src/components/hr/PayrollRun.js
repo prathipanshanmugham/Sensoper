@@ -7,9 +7,10 @@ import { payrollAPI } from '../../utils/api';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { Switch } from '../ui/switch';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../ui/dialog';
 import { Card, Chip, Empty, Field, Loading, Tile, Tiles, errText, fmtDate, inr, inputCls, todayISO } from '../kit/PageBits';
+import { FormDialog } from '../kit/FormDialog';
+import { Choice, Group } from '../accounts/bits';
 import { MonthPicker, MoneyRows, RUN_STATUS, StatusChip, addMonth, monthLabel, n0, openPdf, saveFile, thisMonth } from './payBits';
 
 function LineDialog({ month, line, editable, onOpenChange, onSaved }) {
@@ -34,19 +35,19 @@ function LineDialog({ month, line, editable, onOpenChange, onSaved }) {
   return (
     <Dialog open onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[92vh] max-w-2xl overflow-y-auto" data-testid="pay-line-dialog">
-        <DialogHeader><DialogTitle>{line.name} · {monthLabel(month)}</DialogTitle>
-          <DialogDescription>{line.paid_days} of {line.basis_days} days paid{a.present_days > 0 || line.auto_lop ? ` · checked in ${a.present_days} of ${a.working_days} working days` : ''}{line.auto_lop ? ` · attendance suggests ${line.auto_lop} unpaid` : ''}</DialogDescription></DialogHeader>
+        <DialogHeader><DialogTitle>{line.name}, {monthLabel(month)}</DialogTitle>
+          <DialogDescription>{line.paid_days} of {line.basis_days} days paid{a.present_days > 0 || line.auto_lop ? `, checked in ${a.present_days} of ${a.working_days} working days` : ''}{line.auto_lop ? `, attendance suggests ${line.auto_lop} unpaid` : ''}</DialogDescription></DialogHeader>
         {line.warnings?.length > 0 && <ul className="space-y-1 rounded-lg bg-amber-50 p-2 text-xs text-amber-900">{line.warnings.map((w) => <li key={w} className="flex gap-1.5"><AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />{w}</li>)}</ul>}
         <div className="grid gap-3 sm:grid-cols-2">
           <div><p className="mb-1 text-[11px] font-medium text-slate-500">Earnings</p><MoneyRows rows={line.earnings} total={line.gross} totalLabel="Gross" testid="pay-line-earnings" /></div>
           <div><p className="mb-1 text-[11px] font-medium text-slate-500">Deductions</p><MoneyRows rows={line.deductions} total={line.net} totalLabel="Net pay" tone="green" testid="pay-line-deductions" /></div>
         </div>
-        {line.employer?.length > 0 && <p className="text-[11px] text-slate-500">Company pays on top: {line.employer.map((e) => `${e.label} ${inr(e.amount)}`).join(' · ')}</p>}
+        {line.employer?.length > 0 && <p className="text-[11px] text-slate-500">Company pays on top: {line.employer.map((e) => `${e.label} ${inr(e.amount)}`).join(', ')}</p>}
         {editable && (
           <div className="space-y-3 border-t border-slate-100 pt-3">
             <div className="grid grid-cols-2 gap-2">
               <Field label="Unpaid days (LOP)" hint={line.auto_lop ? `Blank = attendance figure (${line.auto_lop})` : 'Blank = none'}><Input value={f.lop_days} onChange={(e) => setF((x) => ({ ...x, lop_days: e.target.value }))} inputMode="decimal" className="h-11" data-testid="pay-line-lop" /></Field>
-              <Field label="TDS this month" hint={`Blank = worked out (${inr(line.tds)})${line.tds_estimated_months ? ` · counts ${line.tds_estimated_months} earlier month${line.tds_estimated_months > 1 ? 's' : ''} at their salary, no TDS taken` : ''}`}><Input value={f.tds} onChange={(e) => setF((x) => ({ ...x, tds: e.target.value }))} inputMode="decimal" className="h-11" data-testid="pay-line-tds" /></Field>
+              <Field label="TDS this month" hint={`Blank = worked out (${inr(line.tds)})${line.tds_estimated_months ? `, counts ${line.tds_estimated_months} earlier month${line.tds_estimated_months > 1 ? 's' : ''} at their salary, no TDS taken` : ''}`}><Input value={f.tds} onChange={(e) => setF((x) => ({ ...x, tds: e.target.value }))} inputMode="decimal" className="h-11" data-testid="pay-line-tds" /></Field>
             </div>
             <div><p className="mb-1 text-xs font-medium text-slate-700">One-off adjustments (minus to take off)</p>
               <div className="space-y-2">{f.adjustments.map((r, i) => (
@@ -71,31 +72,21 @@ function LineDialog({ month, line, editable, onOpenChange, onSaved }) {
   );
 }
 
-function PaidDialog({ open, run, onOpenChange, onSaved }) {
+/** Something was paid: all salaries, one that was held back, or a deposit. `what` = {title, text, call}. */
+function PaidForm({ what, onClose, onSaved }) {
   const [f, setF] = useState({ paid_on: todayISO(), mode: 'bank', reference: '' });
-  const [saving, setSaving] = useState(false);
-  if (!open) return null;
-  const save = async () => {
-    setSaving(true);
-    try { await payrollAPI.markPaid(run.month, f); toast.success('Marked paid — everyone can see their payslip'); onSaved(); onOpenChange(false); }
-    catch (e) { toast.error(errText(e, 'Could not save')); } finally { setSaving(false); }
-  };
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { if (what) setF({ paid_on: todayISO(), mode: 'bank', reference: '' }); }, [what]);
+  const save = async () => { setBusy(true); try { await what.call(f); toast.success(what.done || 'Saved'); onSaved(); onClose(); } catch (e) { toast.error(errText(e, 'Could not save')); } finally { setBusy(false); } };
   return (
-    <Dialog open onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-sm" data-testid="pay-paid-dialog">
-        <DialogHeader><DialogTitle>Salaries paid?</DialogTitle><DialogDescription>{inr(run.totals.to_pay)} for {monthLabel(run.month)}. Advances are recovered and payslips go out.</DialogDescription></DialogHeader>
-        <div className="grid grid-cols-2 gap-2">
-          <Field label="Paid on"><input type="date" value={f.paid_on} onChange={(e) => setF((x) => ({ ...x, paid_on: e.target.value }))} className={inputCls} /></Field>
-          <Field label="How"><Select value={f.mode} onValueChange={(v) => setF((x) => ({ ...x, mode: v }))}><SelectTrigger className="h-11"><SelectValue /></SelectTrigger>
-            <SelectContent>{[['bank', 'Bank'], ['cash', 'Cash'], ['cheque', 'Cheque'], ['upi', 'UPI']].map(([k, l]) => <SelectItem key={k} value={k}>{l}</SelectItem>)}</SelectContent></Select></Field>
-          <Field label="Reference" className="col-span-2"><Input value={f.reference} onChange={(e) => setF((x) => ({ ...x, reference: e.target.value }))} placeholder="e.g. NEFT batch number" className="h-11" /></Field>
-        </div>
-        <DialogFooter><Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
-          <Button onClick={save} disabled={saving} className="bg-emerald-600 text-white hover:bg-emerald-700" data-testid="pay-paid-save">{saving ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Mark paid'}</Button></DialogFooter>
-      </DialogContent>
-    </Dialog>
+    <FormDialog open={!!what} onClose={onClose} title={what?.title || ''} text={what?.text} save="It is paid" busy={busy} onSave={save} testid="pay-paid">
+      <Group label="Paid from" hint={what?.hint}><Choice options={[['bank', 'Bank'], ['cash', 'Cash'], ['upi', 'UPI'], ['cheque', 'Cheque']]} value={f.mode} onChange={(mode) => setF((x) => ({ ...x, mode }))} testid="pay-paid-mode" label="Paid from" /></Group>
+      <div className="grid grid-cols-2 gap-3"><Field label="On"><input type="date" max={todayISO()} value={f.paid_on} onChange={(e) => setF((x) => ({ ...x, paid_on: e.target.value }))} className={inputCls} data-testid="pay-paid-on" /></Field><Field label="Reference"><input value={f.reference} onChange={(e) => setF((x) => ({ ...x, reference: e.target.value }))} placeholder="NEFT or challan number" className={inputCls} /></Field></div>
+    </FormDialog>
   );
 }
+
+const DEPOSITS = [['pf', 'PF', 'EPFO, by the 15th'], ['esi', 'ESI', 'ESIC, by the 15th'], ['pt', 'Professional tax', 'Half-yearly'], ['tds', 'Income tax (TDS)', 'By the 7th']];
 
 const FILES = [['bank', 'Bank transfer file', 'salary-bank'], ['register', 'Salary register', 'salary-register'], ['pf_ecr', 'PF ECR (EPFO)', 'pf-ecr'], ['esi', 'ESI contribution', 'esi-contribution']];
 
@@ -104,7 +95,7 @@ export default function PayrollRun({ canEdit, canApprove, initialMonth }) {
   const [run, setRun] = useState(undefined);      // undefined = loading, null = not prepared
   const [busy, setBusy] = useState('');
   const [line, setLine] = useState(null);
-  const [paid, setPaid] = useState(false);
+  const [pay, setPay] = useState(null);
   const [q, setQ] = useState('');
   const load = useCallback(() => {
     setRun(undefined);
@@ -123,34 +114,30 @@ export default function PayrollRun({ canEdit, canApprove, initialMonth }) {
       <div className="flex flex-wrap items-center gap-2">
         <MonthPicker value={month} onChange={setMonth} max={addMonth(thisMonth(), 1)} testid="pay-run-month" />
         {run && <StatusChip map={RUN_STATUS} value={run.status} testid="pay-run-status" />}
-        {run?.status === 'paid' && <span className="text-xs text-slate-500">on {fmtDate(run.paid_on)}{run.paid_reference ? ` · ${run.paid_reference}` : ''}</span>}
+        {run?.status === 'paid' && <span className="text-xs text-slate-500">on {fmtDate(run.paid_on)}{run.paid_reference ? `, ${run.paid_reference}` : ''}</span>}
         {run?.status === 'approved' && <span className="text-xs text-slate-500">by {run.approved_by}</span>}
       </div>
       {run === undefined ? <Loading /> : run === null ? (
         <Empty icon={Banknote} title={`No payroll for ${monthLabel(month)} yet`} text="Preparing it works out everyone's pay from their salary, attendance, approved incentives and commission, advances and insurance. Nothing is final until you approve it.">
-          {canEdit && <Button onClick={() => act('create', () => payrollAPI.createRun(month), 'Prepared — check each line, then approve')} disabled={busy === 'create'} className="h-11 gap-1.5 bg-emerald-600 text-white hover:bg-emerald-700" data-testid="pay-run-create">
+          {canEdit && <Button onClick={() => act('create', () => payrollAPI.createRun(month), 'Prepared. Check each line, then approve.')} disabled={busy === 'create'} className="h-11 gap-1.5 bg-emerald-600 text-white hover:bg-emerald-700" data-testid="pay-run-create">
             {busy === 'create' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}Prepare {monthLabel(month)} payroll</Button>}
         </Empty>
       ) : (<>
         <Tiles>
-          <Tile label="Net to pay" value={inr(t.to_pay)} sub={`${t.people} people${t.held ? ` · ${inr(t.held)} on hold` : ''}`} tone="good" testid="pay-run-net" />
+          <Tile label="Net to pay" value={inr(t.to_pay)} sub={`${t.people} people${t.held ? `, ${inr(t.held)} on hold` : ''}`} tone="good" testid="pay-run-net" />
           <Tile label="Gross pay" value={inr(t.gross)} sub={`${inr(t.total_deductions)} deducted`} />
           <Tile label="Company's share" value={inr(t.employer_total)} sub="PF, pension, EDLI, ESI" />
           <Tile label="Cost to company" value={inr(t.cost)} sub={`${monthLabel(month, true)}`} />
         </Tiles>
-        <Card title="To deposit" sub="From this payroll — due by the 15th (PF, ESI) and per your PT schedule">
-          <div className="grid grid-cols-2 gap-2 text-sm sm:grid-cols-4" data-testid="pay-run-statutory">
-            <div><p className="text-[11px] text-slate-500">PF (EPFO)</p><p className="font-semibold tabular-nums">{inr(n0(t.pf_ee) + n0(t.pf_er_epf) + n0(t.eps))}</p><p className="text-[11px] text-slate-500">staff {inr(t.pf_ee)} · company {inr(n0(t.pf_er_epf) + n0(t.eps))}</p></div>
-            <div><p className="text-[11px] text-slate-500">ESI (ESIC)</p><p className="font-semibold tabular-nums">{inr(n0(t.esi_ee) + n0(t.esi_er))}</p><p className="text-[11px] text-slate-500">staff {inr(t.esi_ee)} · company {inr(t.esi_er)}</p></div>
-            <div><p className="text-[11px] text-slate-500">Professional tax</p><p className="font-semibold tabular-nums">{inr(t.pt)}</p></div>
-            <div><p className="text-[11px] text-slate-500">Income tax (TDS)</p><p className="font-semibold tabular-nums">{inr(t.tds)}</p></div>
-          </div>
+        {run.status === 'paid' && run.lines.some((l) => l.hold) && <Card title="Held back" sub="Not paid with the others."><ul className="divide-y divide-slate-100 text-sm">{run.lines.filter((l) => l.hold).map((l) => <li key={l.user_id} className="flex items-center justify-between gap-3 py-2"><span className="text-slate-900">{l.name}<span className="block text-xs text-slate-500">{inr(l.net)}</span></span>{canApprove && <Button variant="outline" className="h-11" onClick={() => setPay({ title: `Pay ${l.name} now`, text: `${inr(l.net)} for ${monthLabel(month)}`, call: (f) => payrollAPI.release(month, l.user_id, f), done: 'Paid. They can see their payslip.' })} data-testid={`pay-release-${l.user_id}`}>Pay it now</Button>}</li>)}</ul></Card>}
+        <Card title="To deposit for this month" sub="The staff’s share and the company’s. Entering it adds it to the expenses.">
+          <ul className="divide-y divide-slate-100 text-sm" data-testid="pay-run-statutory">{DEPOSITS.filter(([k]) => run.to_deposit?.[k] > 0 || run.deposits?.[k]).map(([k, name, when]) => { const done = run.deposits?.[k]; return <li key={k} className="flex items-center justify-between gap-3 py-2"><span className="min-w-0 text-slate-900">{name}<span className="block text-xs text-slate-500">{done ? `Deposited on ${fmtDate(done.paid_on)}${done.reference ? `, ${done.reference}` : ''}` : when}</span></span><span className="flex shrink-0 items-center gap-3"><span className="font-semibold tabular-nums">{inr(done ? done.amount : run.to_deposit[k])}</span>{!done && run.status !== 'draft' && canApprove && <Button variant="outline" className="h-11" onClick={() => setPay({ title: `${name} deposited`, text: `${inr(run.to_deposit[k])} for ${monthLabel(month)}`, call: (f) => payrollAPI.deposit(month, { ...f, what: k }), done: 'Entered as an expense' })} data-testid={`pay-deposit-${k}`}>It is paid</Button>}</span></li>; })}{!DEPOSITS.some(([k]) => run.to_deposit?.[k] > 0) && <li className="py-2 text-slate-500">Nothing to deposit.</li>}</ul>
         </Card>
-        {run.status === 'draft' && run.missing?.length > 0 && <p className="flex items-start gap-1.5 rounded-lg bg-amber-50 p-2 text-xs text-amber-900" data-testid="pay-run-missing"><AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />No salary set for {run.missing.map((m) => m.name).join(', ')} — they aren't in this payroll. Set it under Salaries (or mark them “not on payroll”), then recalculate.</p>}
+        {run.status === 'draft' && run.missing?.length > 0 && <p className="flex items-start gap-1.5 rounded-lg bg-amber-50 p-2 text-xs text-amber-900" data-testid="pay-run-missing"><AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />No salary set for {run.missing.map((m) => m.name).join(', ')}. They aren't in this payroll. Set it under Salaries (or mark them “not on payroll”), then recalculate.</p>}
         <div className="flex flex-wrap items-center gap-2">
           {run.status === 'draft' && canEdit && <Button variant="outline" className="h-10 gap-1.5" disabled={!!busy} onClick={() => act('recalc', () => payrollAPI.recalc(month), 'Recalculated')} data-testid="pay-run-recalc">{busy === 'recalc' ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}Recalculate</Button>}
           {run.status === 'draft' && canApprove && <Button className="h-10 gap-1.5 bg-emerald-600 text-white hover:bg-emerald-700" disabled={!!busy} onClick={() => act('approve', () => payrollAPI.approveRun(month), 'Approved')} data-testid="pay-run-approve">{busy === 'approve' ? <Loader2 className="h-4 w-4 animate-spin" /> : <BadgeCheck className="h-4 w-4" />}Approve</Button>}
-          {run.status === 'approved' && canApprove && <Button className="h-10 gap-1.5 bg-emerald-600 text-white hover:bg-emerald-700" disabled={!!busy} onClick={() => setPaid(true)} data-testid="pay-run-paid"><CheckCircle2 className="h-4 w-4" />Mark paid</Button>}
+          {run.status === 'approved' && canApprove && <Button className="h-10 gap-1.5 bg-emerald-600 text-white hover:bg-emerald-700" disabled={!!busy} onClick={() => setPay({ title: 'Salaries paid?', text: `${inr(t.to_pay)} for ${monthLabel(month)}. Advances are recovered and everyone can see their payslip.`, hint: 'Anyone whose own pay mode is cash or UPI is counted that way.', call: (f) => payrollAPI.markPaid(month, f), done: 'Marked as paid' })} data-testid="pay-run-paid"><CheckCircle2 className="h-4 w-4" />Mark paid</Button>}
           {run.status === 'approved' && canApprove && <Button variant="outline" className="h-10 gap-1.5" disabled={!!busy} onClick={() => act('reopen', () => payrollAPI.reopenRun(month), 'Reopened')} data-testid="pay-run-reopen"><Undo2 className="h-4 w-4" />Reopen</Button>}
           {run.status === 'draft' && canApprove && <Button variant="ghost" className="h-10 gap-1.5 text-rose-700" disabled={!!busy} onClick={() => act('delete', () => payrollAPI.deleteRun(month), 'Draft deleted')}><RotateCcw className="h-4 w-4" />Start over</Button>}
           <div className="flex flex-wrap gap-1.5 sm:ml-auto">{FILES.map(([k, l, fn]) => (
@@ -160,7 +147,7 @@ export default function PayrollRun({ canEdit, canApprove, initialMonth }) {
         <ul className="space-y-2 md:hidden">{lines.map((l) => (
           <li key={l.user_id}><button type="button" onClick={() => setLine(l)} className="w-full rounded-xl border border-slate-200 bg-white p-3 text-left" data-testid={`pay-line-${l.user_id}`}>
             <div className="flex items-start justify-between gap-2">
-              <div className="min-w-0"><p className="truncate font-medium text-slate-900">{l.name}</p><p className="text-xs text-slate-600">{l.paid_days} / {l.basis_days} days · gross {inr(l.gross)}</p></div>
+              <div className="min-w-0"><p className="truncate font-medium text-slate-900">{l.name}</p><p className="text-xs text-slate-600">{l.paid_days} / {l.basis_days} days, gross {inr(l.gross)}</p></div>
               <div className="shrink-0 text-right"><p className="font-semibold tabular-nums text-emerald-800">{inr(l.net)}</p><p className="text-[11px] text-slate-500">−{inr(l.total_deductions)}</p></div>
             </div>
             {(l.hold || l.warnings?.length > 0) && <div className="mt-1.5 flex flex-wrap gap-1">{l.hold && <Chip tone="red">On hold</Chip>}{l.warnings.slice(0, 2).map((w) => <Chip key={w} tone="amber" className="max-w-full truncate">{w}</Chip>)}</div>}
@@ -173,7 +160,7 @@ export default function PayrollRun({ canEdit, canApprove, initialMonth }) {
               return (
                 <tr key={l.user_id} className="hover:bg-emerald-50/40" data-testid={`pay-tline-${l.user_id}`}>
                   <td className="p-2"><span className="font-medium text-slate-900">{l.name}</span>{l.hold && <Chip tone="red" className="ml-1">On hold</Chip>}
-                    <span className="block text-[11px] text-slate-500">{l.department || ''}{l.warnings?.length ? <span className="text-amber-700"> · {l.warnings.length} to check</span> : ''}</span></td>
+                    <span className="block text-[11px] text-slate-500">{l.department || ''}{l.warnings?.length ? <span className="text-amber-700">, {l.warnings.length} to check</span> : ''}</span></td>
                   <td className="p-2 text-right tabular-nums">{l.paid_days}{l.lop_days ? <span className="block text-[11px] text-rose-600">−{l.lop_days} unpaid</span> : null}</td>
                   <td className="p-2 text-right tabular-nums">{inr(l.gross)}</td>
                   <td className="p-2 text-right tabular-nums">{l.pf_ee ? inr(l.pf_ee) : '—'}</td>
@@ -188,7 +175,7 @@ export default function PayrollRun({ canEdit, canApprove, initialMonth }) {
         </div>
       </>)}
       {line && <LineDialog month={month} line={line} editable={run?.status === 'draft' && canEdit} onOpenChange={(o) => !o && setLine(null)} onSaved={load} />}
-      {run && <PaidDialog open={paid} run={run} onOpenChange={setPaid} onSaved={load} />}
+      <PaidForm what={pay} onClose={() => setPay(null)} onSaved={load} />
     </div>
   );
 }

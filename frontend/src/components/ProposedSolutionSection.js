@@ -1,6 +1,8 @@
-import { useState, useEffect, useMemo, useRef } from 'react';
+import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import { Loader2 } from 'lucide-react';
 import { inventoryAPI, calcAPI, pricingSlabsAPI } from '../utils/api';
 import { Label } from './ui/label';
+import { Button } from './ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from './ui/alert-dialog';
 import { computeQuick, projectResult, customItem } from '../utils/solarCalc';
@@ -12,7 +14,13 @@ import { PumpFlow } from './calc/PumpFlow';
  * On-grid / off-grid / hybrid: pure client-side engine (utils/solarCalc.js, mirrored by backend
  * quick_calc.py) recomputes on every keystroke. Solar pump keeps its dedicated hydraulic path.
  * All state lives in the parent form's `proposed_solution`, so it survives step navigation.
+ *
+ * A saved quotation keeps the price it was saved with. Opening it used to work the price out again at once, with today's rates
+ * (or, on a slow line, with no rates at all), and the next Save quietly changed what the customer had been told. Now it says so
+ * and changes the price only when asked, or when something in the system is changed.
  */
+const rupees = (v) => `₹${Math.round(Number(v) || 0).toLocaleString('en-IN')}`;
+const priceOf = (q) => Math.round(Number(q?.total_incl_gst) || (Number(q?.total_cost) || 0) + (Number(q?.total_gst) || 0));
 const SYSTEM_TYPES = [
   { value: 'on-grid', label: 'On-Grid (net metering)' },
   { value: 'hybrid', label: 'Hybrid (grid + battery)' },
@@ -28,22 +36,21 @@ const active = (i) => i.active !== false;
 
 export default function ProposedSolutionSection({ value, onChange }) {
   const data = value || {};
-  const [panels, setPanels] = useState([]);
-  const [inverters, setInverters] = useState([]);
-  const [batteries, setBatteries] = useState([]);
-  const [config, setConfig] = useState(null);
-  const [slabDocs, setSlabDocs] = useState([]);
+  const [lists, setLists] = useState(null);          // panels, inverters, batteries, rates and settings: all of them, or none
+  const [failed, setFailed] = useState(false);
+  const { panels, inverters, batteries, config, slabDocs } = lists || { panels: [], inverters: [], batteries: [], config: null, slabDocs: [] };
   const [pendingType, setPendingType] = useState(null);
   const systemType = data.system_type || 'on-grid';
   const isPump = systemType === 'solar-pump';
 
-  useEffect(() => {
-    inventoryAPI.getItems({ category: 'solar_panels' }).then(r => setPanels((r.data || []).filter(active))).catch(() => {});
-    inventoryAPI.getItems({ category: 'inverters' }).then(r => setInverters((r.data || []).filter(active))).catch(() => {});
-    inventoryAPI.getItems({ category: 'batteries' }).then(r => setBatteries((r.data || []).filter(active))).catch(() => {});
-    calcAPI.getConfig().then(r => setConfig(r.data)).catch(() => {});
-    pricingSlabsAPI.list().then(r => setSlabDocs(r.data || [])).catch(() => {});
+  const loadLists = useCallback(async () => {
+    setFailed(false);
+    try {
+      const [p, i, b, c, sl] = await Promise.all([...['solar_panels', 'inverters', 'batteries'].map((category) => inventoryAPI.getItems({ category })), calcAPI.getConfig(), pricingSlabsAPI.list()]);
+      setLists({ panels: (p.data || []).filter(active), inverters: (i.data || []).filter(active), batteries: (b.data || []).filter(active), config: c.data, slabDocs: sl.data || [] });
+    } catch { setFailed(true); }
   }, []);
+  useEffect(() => { loadLists(); }, [loadLists]);
 
   const recompute = useMemo(() => (merged) => {
     const inputs = { ...merged, system_type: merged.system_type || 'on-grid', monthly_eb_units: merged.monthly_eb_units_entered, tariff_per_unit: merged.tariff_per_unit_manual };
@@ -55,15 +62,20 @@ export default function ProposedSolutionSection({ value, onChange }) {
     return projectResult(merged, r);
   }, [config, panels, inverters, batteries, slabDocs]);
 
-  const set = (patch) => { const merged = { ...data, ...patch }; onChange(isPump ? merged : recompute(merged)); };
+  const set = (patch) => { const merged = { ...data, ...patch }; setToday(null); onChange(isPump ? merged : recompute(merged)); };
 
-  // Re-run once inventory/config arrive so a saved project shows live numbers immediately.
+  // Once the rates are here: a new quote is worked out; a saved one is only compared.
   const onChangeRef = useRef(onChange); onChangeRef.current = onChange;
   const dataRef = useRef(data); dataRef.current = data;
+  const [today, setToday] = useState(null);          // the price at today's rates, when it differs from the saved one
   useEffect(() => {
     const d = dataRef.current;
-    if ((d.system_type || 'on-grid') !== 'solar-pump' && GRID_KEYS.some(k => filled(d[k]))) onChangeRef.current(recompute(d));
-  }, [recompute]);
+    if (!lists || (d.system_type || 'on-grid') === 'solar-pump' || !GRID_KEYS.some(k => filled(d[k]))) return;
+    const fresh = recompute(d);
+    if (!d._quick) { onChangeRef.current(fresh); return; }
+    if (Math.abs(priceOf(fresh._quick) - priceOf(d._quick)) >= 1) setToday(priceOf(fresh._quick));
+  }, [lists, recompute]);
+  useEffect(() => { if (today != null && Math.abs(priceOf(data._quick) - today) < 1) setToday(null); }, [data._quick, today]);
 
   const r = data._quick;
 
@@ -85,8 +97,16 @@ export default function ProposedSolutionSection({ value, onChange }) {
     setPendingType(null);
   };
 
+  if (failed) return <div className="rounded-lg border border-slate-200 bg-white px-4 py-8 text-center" data-testid="calc-failed"><p className="text-sm text-slate-700">The price list didn’t load, so nothing can be worked out yet. The saved price is safe.</p><Button type="button" variant="outline" className="mt-3" onClick={loadLists}>Try again</Button></div>;
+  if (!lists) return <div className="flex justify-center py-10" data-testid="calc-loading"><Loader2 className="h-6 w-6 animate-spin text-emerald-600" /></div>;
   return (
     <div className="space-y-4" data-testid="proposed-solution-section">
+      {today != null && (
+        <div className="flex flex-wrap items-center gap-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950" data-testid="reprice-notice">
+          <span className="min-w-[14rem] flex-1">This quotation was saved at {rupees(priceOf(data._quick))}. At today’s rates the same system is {rupees(today)}. It stays as saved unless you change something here.</span>
+          <Button type="button" size="sm" variant="outline" className="h-9" onClick={() => { onChange(recompute(data)); setToday(null); }} data-testid="use-today-prices">Use today’s rates</Button>
+        </div>
+      )}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div className="space-y-1">
           <Label className="text-xs text-slate-700">System type</Label>

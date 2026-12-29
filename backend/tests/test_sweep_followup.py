@@ -28,6 +28,9 @@ import motor.motor_asyncio as _m  # noqa: E402
 _m.AsyncIOMotorClient = mongomock_motor.AsyncMongoMockClient
 from bson import ObjectId  # noqa: E402
 import server  # noqa: E402
+import core  # noqa: E402
+import middleware  # noqa: E402
+import startup  # noqa: E402
 import sales  # noqa: E402
 import loans  # noqa: E402
 import gst_state  # noqa: E402
@@ -63,12 +66,13 @@ def test_interest_only_payment_settles_interest_to_its_date():
 
 
 def test_cors_never_echoes_any_origin():
-    assert server.cors_origins(None) == [] and server.cors_origins("*") == [] and server.cors_origins(" , ") == []
-    assert server.cors_origins("https://a.example.in, https://b.example.in/,*") == ["https://a.example.in", "https://b.example.in"]
+    assert middleware.cors_origins(None) == [] and middleware.cors_origins("*") == [] and middleware.cors_origins(" , ") == []
+    assert middleware.cors_origins("https://a.example.in, https://b.example.in/,*") == ["https://a.example.in", "https://b.example.in"]
 
 
 def test_no_built_in_admin_password_in_the_code():
-    src = open(os.path.join(os.path.dirname(server.__file__), "server.py")).read()
+    here = os.path.dirname(server.__file__)
+    src = "\n".join(open(os.path.join(here, f)).read() for f in sorted(os.listdir(here)) if f.endswith(".py"))
     # no "ADMIN_PASSWORD or <a literal>" fallback anywhere: the admin password only ever comes from the environment
     assert not re.search(r"""(ADMIN_PASSWORD|admin_password)[^\n]*\bor\s*(["'])[^"'\n]+\2""", src)
 
@@ -199,15 +203,15 @@ def test_subsidy_tracking_needs_project_edit_and_the_projects_branch(app, loop, 
         assert (await staff.post("/api/subsidy/tracking", json={**body, "project_id": world["project_north"]})).status_code == 403   # not theirs
         assert (await staff.post("/api/subsidy/tracking", json={**body, "project_id": world["project_own"]})).status_code == 200
         db = server.db
-        perms = await server.get_permissions("staff")
+        perms = await core.get_permissions("staff")
         await db.role_permissions.update_one({"role_name": "staff"}, {"$set": {"role_name": "staff", "permissions": {**perms, "module_projects": {**perms["module_projects"], "edit": False}}}}, upsert=True)
-        server._PERM_CACHE.clear()
+        core._PERM_CACHE.clear()
         try:
             r = await staff.post("/api/subsidy/tracking", json={**body, "project_id": world["project_own"]})
             assert r.status_code == 403, r.text
         finally:
             await db.role_permissions.update_one({"role_name": "staff"}, {"$set": {"permissions": perms}})
-            server._PERM_CACHE.clear()
+            core._PERM_CACHE.clear()
     run(loop, go())
 
 
@@ -215,6 +219,8 @@ def test_a_double_click_makes_one_project_invoice(app, loop, world):
     async def go():
         a, db = world["admin"], server.db
         pid = world["project_north"]
+        assert (await a.post(f"/api/projects/{pid}/invoice", json={})).status_code == 400          # not approved yet
+        await db.projects.update_one({"_id": ObjectId(pid)}, {"$set": {"status": "approved"}})
         before = (await db.invoice_settings.find_one({"key": "defaults"}) or {}).get("last_used_number", 0)
         r1, r2 = await asyncio.gather(a.post(f"/api/projects/{pid}/invoice", json={}), a.post(f"/api/projects/{pid}/invoice", json={}))
         good = [r for r in (r1, r2) if r.status_code == 200]
@@ -258,11 +264,11 @@ def test_no_admin_is_created_without_admin_password(app, loop, world, monkeypatc
         email = f"fresh-admin.{TAG}@example.com"
         monkeypatch.setenv("ADMIN_EMAIL", email)
         monkeypatch.delenv("ADMIN_PASSWORD", raising=False)
-        assert await server.seed_admin_user() == "skipped"
+        assert await startup.seed_admin_user() == "skipped"
         assert await db.users.find_one({"email": email}) is None
         monkeypatch.setenv("ADMIN_PASSWORD", "x-" + secrets.token_hex(8))
-        assert await server.seed_admin_user() == "created"
-        assert await server.seed_admin_user() == "exists"
+        assert await startup.seed_admin_user() == "created"
+        assert await startup.seed_admin_user() == "exists"
         await db.users.delete_one({"email": email})
     run(loop, go())
 

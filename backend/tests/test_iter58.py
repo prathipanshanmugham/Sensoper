@@ -22,8 +22,8 @@ STAFF_PW = _TMP_PW_0
 def _db():
     import pymongo
     from dotenv import dotenv_values
-    env = dict(zip(("MONGO_URL", "DB_NAME"), require_mongo()))
-    return pymongo.MongoClient(env["MONGO_URL"])[env["DB_NAME"]]
+    env = dict(zip(("TEST_MONGO_URL", "TEST_DB_NAME"), require_mongo()))
+    return pymongo.MongoClient(env["TEST_MONGO_URL"])[env["TEST_DB_NAME"]]
 
 
 @pytest.fixture(scope="module")
@@ -128,7 +128,7 @@ class TestKitCategories:
         assert admin.post(f"{API}/material-kits", json={"name": f"{TAG} bad", "category": "does-not-exist"}, timeout=60).status_code == 400
 
     def test_legacy_kit_payload_still_works(self, admin):
-        r = admin.post(f"{API}/material-kits", json={"name": f"{TAG} legacy", "system_type": "hybrid", "capacity_kw": 5, "lines": []}, timeout=60)
+        r = admin.post(f"{API}/material-kits", json={"name": f"{TAG} legacy", "system_type": "hybrid", "capacity_kw": 5, "lines": [{"name": "Rail", "quantity": 1, "unit_price": 100, "gst_percentage": 18}]}, timeout=60)
         assert r.status_code == 200, r.text
         kit = admin.get(f"{API}/material-kits/{r.json()['id']}", timeout=60).json()
         assert kit["category"] == "hybrid" and kit["system_type"] == "hybrid"

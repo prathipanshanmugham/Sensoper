@@ -27,6 +27,8 @@ import motor.motor_asyncio as _m  # noqa: E402
 _m.AsyncIOMotorClient = mongomock_motor.AsyncMongoMockClient
 from bson import ObjectId  # noqa: E402
 import server  # noqa: E402
+import core  # noqa: E402
+import routes.files  # noqa: E402
 import sales  # noqa: E402
 import invoicing  # noqa: E402
 import pricing_slabs  # noqa: E402
@@ -97,7 +99,7 @@ def test_india_dates(monkeypatch):
 
 
 def test_storage_never_serves_keys_or_archives():
-    ok = server._publicly_servable
+    ok = routes.files._publicly_servable
     assert ok("sensoper-solar/site-photos/abc.jpg")
     for bad in (".keys/vault_master.key", "a/.keys/x", "sensoper-solar/x.jpg.meta", "sensoper-solar/log-archives/2026-Q3/a.xlsx", ""):
         assert not ok(bad), bad
@@ -187,7 +189,7 @@ def test_unauthenticated_file_route_hides_the_vault_key(app, loop, world):
     root = pathlib.Path(os.environ["STORAGE_ROOT"])
     (root / ".keys").mkdir(parents=True, exist_ok=True)
     (root / ".keys" / "vault_master.key").write_text("not-for-anyone")
-    server.put_object("sensoper-solar/site-images/ok.jpg", b"img", "image/jpeg")
+    core.put_object("sensoper-solar/site-images/ok.jpg", b"img", "image/jpeg")
 
     async def go():
         anon = client(app)
@@ -348,12 +350,21 @@ def test_saving_a_reconciliation_twice_returns_stock_once(app, loop, world):
         i1 = await item("Spare panel", 10)
         pid = str((await server.db.projects.insert_one({"customer": {"name": f"Cust {TAG}"}, "status": "completed", "created_by": "x"})).inserted_id)
         body = {"lines": [{"inventory_item_id": i1, "name": "Spare panel", "qty_issued": 10, "qty_consumed": 6, "qty_returned": 3, "qty_damaged": 1}]}
+        # nothing was taken out of stock for this site yet, so nothing can come back into it (stock used to grow from nothing)
+        r = await a.put(f"/api/material-reconciliation/{pid}", json={"lines": [{**body["lines"][0], "qty_damaged": 0}]})
+        assert r.status_code == 200 and "Spare panel" in r.json()["note"] and await stock(i1) == 10
+        await server.db.material_reconciliation.delete_many({"project_id": pid})
+        d = await a.post("/api/deliveries", json={"project_id": pid, "customer_name": "Site", "items": [{"name": "Spare panel", "qty": 10, "inventory_item_id": i1}]})
+        assert d.status_code == 200 and await stock(i1) == 0
+        draft = (await a.get(f"/api/material-reconciliation/{pid}")).json()["lines"]
+        assert len(draft) == 1 and draft[0]["qty_issued"] == 10 and draft[0]["qty_quoted"] == 0
         assert (await a.put(f"/api/material-reconciliation/{pid}", json=body)).status_code == 200
         assert (await a.put(f"/api/material-reconciliation/{pid}", json=body)).status_code == 200
-        assert await stock(i1) == 13
+        assert await stock(i1) == 3
         body["lines"][0]["qty_returned"] = 2
         assert (await a.put(f"/api/material-reconciliation/{pid}", json=body)).status_code == 200
-        assert await stock(i1) == 12
+        assert await stock(i1) == 2
+        assert (await a.put(f"/api/material-reconciliation/{pid}", json={"lines": [{**body["lines"][0], "qty_consumed": 9}]})).status_code == 400   # more than was sent
         assert await server.db.brand_returns.count_documents({"project_id": pid}) == 1   # the Returns page lists these
         assert (await staff.put(f"/api/material-reconciliation/{pid}", json={**body, "status": "verified"})).status_code == 403
         bad = {"lines": [{**body["lines"][0], "qty_returned": -5}]}

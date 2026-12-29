@@ -7,7 +7,7 @@ import { Globe, Phone, Search, Plus, Pencil, Trash2, Loader2, ExternalLink, KeyR
 import { websiteAPI, inventoryAPI, uploadAPI, projectsAPI } from '../utils/api';
 import { Button } from '../components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription } from '../components/ui/dialog';
-import { PageHeader, PillTabs, Tile, Tiles, Empty, Loading, Card, Chip, Field, inputCls, inr, fmtDate, errText } from '../components/kit/PageBits';
+import { PageHeader, PillTabs, Tile, Tiles, Empty, Loading, Card, Chip, Field, inputCls, inr, fmtDate, errText, box } from '../components/kit/PageBits';
 import Can from '../components/Can';
 import { useAuth } from '../contexts/AuthContext';
 import { confirmAction } from '../components/kit/confirm';
@@ -58,7 +58,7 @@ function ProductDialog({ product, onClose, onSaved }) {
     const body = { ...f, price: f.price === '' ? null : Number(f.price) };
     try {
       await (editing ? websiteAPI.shop.update(product.id, body) : websiteAPI.shop.add({ ...body, inventory_item_id: item.id }));
-      toast.success(f.status === 'live' ? 'In the shop now' : 'Saved — hidden from the shop'); onSaved();
+      toast.success(f.status === 'live' ? 'In the shop now' : 'Saved, hidden from the shop'); onSaved();
     } catch (e) { toast.error(errText(e)); } finally { setBusy(false); }
   };
   return (
@@ -67,9 +67,9 @@ function ProductDialog({ product, onClose, onSaved }) {
         <DialogHeader><DialogTitle>{editing ? 'Edit shop product' : 'Add to the shop'}</DialogTitle><DialogDescription>Shown at shop.sensoper.in with its price, stock level and pictures. Orders come in as leads.</DialogDescription></DialogHeader>
         {!editing && !item ? (
           <div className="space-y-2">
-            <label className="relative block"><Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" /><input autoFocus className={`${inputCls} pl-9`} placeholder="Find an item in Inventory" value={find} onChange={(e) => setFind(e.target.value)} data-testid="shop-item-search" /></label>
+            <label className="relative block"><Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" /><input autoFocus className={box('pl-9')} placeholder="Find an item in Inventory" value={find} onChange={(e) => setFind(e.target.value)} data-testid="shop-item-search" /></label>
             <div className="max-h-72 divide-y divide-slate-100 overflow-y-auto rounded-lg border border-slate-200">
-              {matches.map((it) => <button key={it.id} type="button" onClick={() => pick(it)} className="flex w-full justify-between gap-3 px-3 py-2 text-left text-sm hover:bg-slate-50" data-testid="shop-item-option"><span className="min-w-0"><span className="block truncate font-medium text-slate-900">{it.name}</span><span className="text-[11px] text-slate-500">{it.sku_code} — {it.quantity ?? 0} in stock</span></span>{ref(it) ? <span className="shrink-0 tabular-nums text-slate-600">{inr(ref(it))}</span> : null}</button>)}
+              {matches.map((it) => <button key={it.id} type="button" onClick={() => pick(it)} className="flex w-full justify-between gap-3 px-3 py-2 text-left text-sm hover:bg-slate-50" data-testid="shop-item-option"><span className="min-w-0"><span className="block truncate font-medium text-slate-900">{it.name}</span><span className="text-[11px] text-slate-500">{it.sku_code}: {it.quantity ?? 0} in stock</span></span>{ref(it) ? <span className="shrink-0 tabular-nums text-slate-600">{inr(ref(it))}</span> : null}</button>)}
               {!matches.length && <p className="px-3 py-6 text-center text-sm text-slate-500">{items.length ? 'No item matches that' : 'Loading inventory…'}</p>}
             </div>
           </div>
@@ -80,12 +80,12 @@ function ProductDialog({ product, onClose, onSaved }) {
               <Field label="Shop price (₹, incl. GST)" hint={editing && product.reference_price ? `Price list: ${inr(product.reference_price)}` : item && ref(item) ? `Price list: ${inr(ref(item))}` : 'Set a price list margin and GST to get a suggestion'}>
                 <input type="number" min="0" className={inputCls} value={f.price} onChange={(e) => set({ price: e.target.value })} data-testid="shop-price" /></Field>
               <Field label="Show in the shop">
-                <select className={inputCls} value={f.status} onChange={(e) => set({ status: e.target.value })} data-testid="shop-status"><option value="live">Yes — live</option><option value="draft">No — keep hidden</option></select></Field>
+                <select className={inputCls} value={f.status} onChange={(e) => set({ status: e.target.value })} data-testid="shop-status"><option value="live">Yes, live</option><option value="draft">No, keep hidden</option></select></Field>
             </div>
             <Field label="Name in the shop"><input className={inputCls} value={f.title} onChange={(e) => set({ title: e.target.value })} maxLength={120} /></Field>
             <Field label="Description" hint="What it is, warranty, what’s in the box."><textarea className={textareaCls} value={f.description} onChange={(e) => set({ description: e.target.value })} maxLength={1200} /></Field>
             <div className="space-y-1.5">
-              <p className="text-xs font-medium text-slate-700">Pictures <span className="font-normal text-slate-500">(up to 6 — the first is the main one)</span></p>
+              <p className="text-xs font-medium text-slate-700">Pictures <span className="font-normal text-slate-500">(up to 6. The first is the main one)</span></p>
               <div className="flex flex-wrap gap-2">
                 {f.images.map((src, i) => (
                   <span key={src} className="relative h-16 w-16 overflow-hidden rounded-lg border border-slate-200 bg-slate-50"><img src={imgSrc(src)} alt="" className="h-full w-full object-contain" />
@@ -183,12 +183,12 @@ function AccountDialog({ account, onClose, onSaved, onPassword }) {
           </div>
           <div className="space-y-1.5">
             <p className="text-xs font-medium text-slate-700">Projects they can see</p>
-            <label className="relative block"><Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" /><input className={`${inputCls} pl-9`} placeholder="Customer name, phone or reference" value={find} onChange={(e) => setFind(e.target.value)} /></label>
+            <label className="relative block"><Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" /><input className={box('pl-9')} placeholder="Customer name, phone or reference" value={find} onChange={(e) => setFind(e.target.value)} /></label>
             <div className="max-h-60 divide-y divide-slate-100 overflow-y-auto rounded-lg border border-slate-200">
               {list.map(({ p, same }) => (
                 <label key={p.id} className="flex cursor-pointer items-center gap-3 px-3 py-2 text-sm hover:bg-slate-50">
                   <input type="checkbox" checked={f.project_ids.includes(p.id)} onChange={() => toggle(p.id)} className="h-4 w-4" />
-                  <span className="min-w-0 flex-1"><span className="block truncate font-medium text-slate-900">{p.customer?.name || 'No name'} <span className="font-normal text-slate-500">{p.reference_number}</span></span><span className="text-[11px] text-slate-500">{p.customer?.phone || 'No phone'} — {p.status}</span></span>
+                  <span className="min-w-0 flex-1"><span className="block truncate font-medium text-slate-900">{p.customer?.name || 'No name'} <span className="font-normal text-slate-500">{p.reference_number}</span></span><span className="text-[11px] text-slate-500">{p.customer?.phone || 'No phone'}: {p.status}</span></span>
                   {same && <Chip tone="green">Same number</Chip>}
                 </label>))}
               {!list.length && <p className="px-3 py-6 text-center text-sm text-slate-500">{projects.length ? 'No project matches' : 'Loading projects…'}</p>}
@@ -219,7 +219,7 @@ function LoginsTab({ onCount }) {
   return (
     <div className="space-y-3">
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-        <label className="relative sm:w-72"><Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" /><input className={`${inputCls} pl-9`} placeholder="Name or mobile" value={q} onChange={(e) => setQ(e.target.value)} /></label>
+        <label className="relative sm:w-72"><Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" /><input className={box('pl-9')} placeholder="Name or mobile" value={q} onChange={(e) => setQ(e.target.value)} /></label>
         <Can module="module_website" action="create"><Button onClick={() => setEdit({})} className="gap-1.5 bg-emerald-600 text-white hover:bg-emerald-700" data-testid="account-new"><Plus className="h-4 w-4" />New login</Button></Can>
       </div>
       {!list ? <Loading /> : !list.length ? (
@@ -230,7 +230,7 @@ function LoginsTab({ onCount }) {
             <div key={a.id} className="flex flex-col gap-2 px-3 py-3 sm:flex-row sm:items-center sm:px-4">
               <div className="min-w-0 flex-1">
                 <p className="flex flex-wrap items-center gap-2 font-medium text-slate-900">{a.name}{!a.active ? <Chip>Off</Chip> : a.must_change_password ? <Chip tone="amber">Hasn’t signed in yet</Chip> : <Chip tone="green">Active</Chip>}</p>
-                <p className="text-[11px] text-slate-500">+91 {a.phone} — {a.projects.map((p) => p.reference).filter(Boolean).join(', ') || 'no projects'}{a.other_projects ? ` + ${a.other_projects} handled by others` : ''} — {a.last_login_at ? `last in ${ago(a.last_login_at)}` : `made by ${a.created_by_name || '—'} ${ago(a.created_at)}`}</p>
+                <p className="text-[11px] text-slate-500">+91 {a.phone}: {a.projects.map((p) => p.reference).filter(Boolean).join(', ') || 'no projects'}{a.other_projects ? ` + ${a.other_projects} handled by others` : ''}: {a.last_login_at ? `last in ${ago(a.last_login_at)}` : `made by ${a.created_by_name || '—'} ${ago(a.created_at)}`}</p>
               </div>
               <div className="flex flex-wrap gap-1">
                 <Button variant="ghost" size="sm" className="h-8 gap-1 px-2" onClick={() => setEdit(a)}><Pencil className="h-3.5 w-3.5" />Projects</Button>
@@ -280,7 +280,7 @@ function TestimonialDialog({ item, onClose, onSaved }) {
     if (!file) return;
     const ext = (file.name.split('.').pop() || '').toLowerCase();
     if (!VIDEO_TYPES[ext]) { toast.error('Upload the video as an MP4, WebM or MOV file.'); return; }
-    if (file.size > VIDEO_MAX) { toast.error(`This video is ${mb(file.size)}. Keep it under 100 MB — trim it, or export it at 720p.`); return; }
+    if (file.size > VIDEO_MAX) { toast.error(`This video is ${mb(file.size)}. Keep it under 100 MB. Trim it, or export it at 720p.`); return; }
     // some phones and Windows don't say what a .mov is; the server checks the file itself as well
     const sendable = file.type === VIDEO_TYPES[ext] ? file : new File([file], file.name, { type: VIDEO_TYPES[ext] });
     setProgress(0);
@@ -302,7 +302,7 @@ function TestimonialDialog({ item, onClose, onSaved }) {
       order: Number(f.order) || 0, youtube_url: mode === 'youtube' ? f.youtube_url : '', video_path: mode === 'file' ? f.video_path : '' };
     try {
       await (editing ? websiteAPI.testimonials.update(item.id, body) : websiteAPI.testimonials.create(body));
-      toast.success(f.status === 'live' ? 'Testimonial saved — it’s on the website' : 'Testimonial saved as a draft'); onSaved();
+      toast.success(f.status === 'live' ? 'Testimonial saved. It’s on the website' : 'Testimonial saved as a draft'); onSaved();
     } catch (e) { toast.error(errText(e)); } finally { setBusy(false); }
   };
   const hasVideo = mode === 'youtube' ? !!f.youtube_url.trim() : !!f.video_path;
@@ -330,12 +330,12 @@ function TestimonialDialog({ item, onClose, onSaved }) {
                 <input className={inputCls} value={f.youtube_url} onChange={(e) => set({ youtube_url: e.target.value })} inputMode="url" placeholder="https://youtu.be/…" data-testid="testimonial-youtube" /></Field>
             ) : (
               <div className="space-y-2 rounded-lg border border-slate-200 p-3">
-                {f.video_path && <p className="text-sm text-slate-700">Uploaded video{size ? ` — ${mb(size)}` : ''}</p>}
+                {f.video_path && <p className="text-sm text-slate-700">Uploaded video{size ? `: ${mb(size)}` : ''}</p>}
                 {preview && <video src={preview} controls playsInline className="max-h-56 w-full rounded-md bg-black" />}
                 {progress !== null ? (
                   <div className="space-y-1" aria-live="polite">
                     <div className="h-2 overflow-hidden rounded-full bg-slate-100"><div className="h-full bg-emerald-600 transition-[width]" style={{ width: `${progress}%` }} /></div>
-                    <p className="text-[11px] text-slate-500">Uploading… {progress}% — keep this window open.</p>
+                    <p className="text-[11px] text-slate-500">Uploading… {progress}%. Keep this window open.</p>
                   </div>
                 ) : (
                   <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">
@@ -360,7 +360,7 @@ function TestimonialDialog({ item, onClose, onSaved }) {
             <p className="text-[11px] text-slate-500">Shown before the video plays. Leave it empty on a YouTube video to use YouTube’s own picture.</p>
           </div>
           <div className="grid grid-cols-2 gap-3">
-            <Field label="Show on the website"><select className={inputCls} value={f.status} onChange={(e) => set({ status: e.target.value })} data-testid="testimonial-status"><option value="live">Yes — show it</option><option value="draft">No — keep as a draft</option></select></Field>
+            <Field label="Show on the website"><select className={inputCls} value={f.status} onChange={(e) => set({ status: e.target.value })} data-testid="testimonial-status"><option value="live">Yes, show it</option><option value="draft">No, keep as a draft</option></select></Field>
             <Field label="Order" hint="Smaller numbers show first."><input type="number" min="0" max="9999" className={inputCls} value={f.order} onChange={(e) => set({ order: e.target.value })} /></Field>
           </div>
         </div>
@@ -406,7 +406,7 @@ function TestimonialsTab() {
               <Thumb t={t} />
               <div className="min-w-0 flex-1">
                 <p className="flex flex-wrap items-center gap-1.5 font-medium text-slate-900"><span className="truncate">{t.name}</span><Chip tone={t.status === 'live' ? 'green' : 'slate'}>{t.status === 'live' ? 'On the website' : 'Draft'}</Chip></p>
-                <p className="truncate text-[11px] text-slate-500">{[t.place, t.system, t.youtube_url ? 'YouTube' : `Uploaded video${t.video_size ? `, ${mb(t.video_size)}` : ''}`, `order ${t.order}`].filter(Boolean).join(' — ')}</p>
+                <p className="truncate text-[11px] text-slate-500">{[t.place, t.system, t.youtube_url ? 'YouTube' : `Uploaded video${t.video_size ? `, ${mb(t.video_size)}` : ''}`, `order ${t.order}`].filter(Boolean).join(', ')}</p>
                 {t.quote && <p className="mt-1 line-clamp-2 text-sm text-slate-700">“{t.quote}”</p>}
                 <div className="mt-2 flex flex-wrap gap-1">
                   {watch(t) && <a href={watch(t)} target="_blank" rel="noopener noreferrer"><Button variant="ghost" size="sm" className="h-8 gap-1 px-2"><ExternalLink className="h-3.5 w-3.5" />Watch</Button></a>}
@@ -440,7 +440,7 @@ function StoreDialog({ store, onClose, onSaved }) {
   const ll = parseCoords(f.coordinates);
   const save = async () => {
     setBusy(true);
-    try { await websiteAPI.stores.save(store.location_id, f); toast.success(f.enabled ? 'Store saved — customers can pick up there' : 'Store saved — pickup is off'); onSaved(); }
+    try { await websiteAPI.stores.save(store.location_id, f); toast.success(f.enabled ? 'Store saved. Customers can pick up there' : 'Store saved. Pickup is off'); onSaved(); }
     catch (e) { toast.error(errText(e)); } finally { setBusy(false); }
   };
   return (
@@ -451,7 +451,7 @@ function StoreDialog({ store, onClose, onSaved }) {
           <label className="flex items-start gap-2 text-sm text-slate-700"><input type="checkbox" checked={f.enabled} onChange={(e) => set({ enabled: e.target.checked })} className="mt-0.5 h-4 w-4" data-testid="store-enabled" />
             <span>Customers can pick up orders here<span className="block text-[11px] text-slate-500">Untick to stop offering this store. The details are kept.</span></span></label>
           <Field label="Name on the website" hint={`Leave it empty to show “${fallback}”.`}><input className={inputCls} value={f.public_name} onChange={(e) => set({ public_name: e.target.value })} maxLength={80} placeholder={fallback} /></Field>
-          <Field label="Address" hint="Door number, street, town and PIN code — as customers should find it.">
+          <Field label="Address" hint="Door number, street, town and PIN code, as customers should find it.">
             <textarea className={textareaCls} value={f.address} onChange={(e) => set({ address: e.target.value })} maxLength={300} data-testid="store-address" /></Field>
           <div className="grid grid-cols-2 gap-3">
             <Field label="Phone" hint="Mobile, or landline with STD code"><input className={inputCls} value={f.phone} onChange={(e) => set({ phone: e.target.value })} inputMode="tel" placeholder="e.g. 9043547047" data-testid="store-phone" /></Field>
@@ -498,13 +498,13 @@ function StoresTab() {
             return (
               <div key={st.location_id} className="rounded-xl border border-slate-200 bg-white p-3" data-testid={`store-${st.location_id}`}>
                 <p className="flex flex-wrap items-center gap-1.5 font-medium text-slate-900">{storeName(st)}<Chip tone={p.enabled ? 'green' : 'slate'}>{p.enabled ? 'Pickup on' : 'Pickup off'}</Chip></p>
-                <p className="text-[11px] text-slate-500">{[String(st.type || '').replace(/_/g, ' '), st.district, p.public_name && `ERP name ${st.name}`].filter(Boolean).join(' — ')}</p>
+                <p className="text-[11px] text-slate-500">{[String(st.type || '').replace(/_/g, ' '), st.district, p.public_name && `ERP name ${st.name}`].filter(Boolean).join(', ')}</p>
                 {p.address ? (
                   <div className="mt-1.5 space-y-0.5 text-sm text-slate-700">
                     <p className="flex gap-1.5"><MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" />{p.address}</p>
                     {p.phone && <p className="flex gap-1.5"><Phone className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" />{p.phone}</p>}
                     {p.hours && <p className="flex gap-1.5"><Clock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" />{p.hours}</p>}
-                    {p.lat == null && p.enabled && <p className="text-[11px] text-amber-700">No map pin yet — customers won’t get a directions link.</p>}
+                    {p.lat == null && p.enabled && <p className="text-[11px] text-amber-700">No map pin yet. Customers won’t get a directions link.</p>}
                   </div>
                 ) : <p className="mt-1.5 text-sm text-slate-500">Not set up for pickup.</p>}
                 {manage && <div className="mt-2 flex flex-wrap gap-1">
@@ -602,7 +602,7 @@ function PopupsTab({ onCount }) {
               return (
                 <div key={p.id} className="flex flex-col gap-2 rounded-xl border border-slate-200 bg-white p-3 sm:flex-row sm:items-center">
                   <div className="min-w-0 flex-1"><p className="flex flex-wrap items-center gap-2 font-medium text-slate-900">{p.title}<Chip tone={p.active && !expired ? 'green' : 'slate'}>{expired ? 'Ended' : p.active ? 'Showing' : 'Off'}</Chip></p>
-                    <p className="text-[11px] text-slate-500">{{ site: 'Website', shop: 'Shop', both: 'Website and shop' }[p.where]} — after {p.delay_seconds} s{p.valid_till ? ` — until ${fmtDate(p.valid_till)}` : ''}</p></div>
+                    <p className="text-[11px] text-slate-500">{{ site: 'Website', shop: 'Shop', both: 'Website and shop' }[p.where]}. After {p.delay_seconds} s{p.valid_till ? `, until ${fmtDate(p.valid_till)}` : ''}</p></div>
                   {manage && <div className="flex gap-1"><Button variant="ghost" size="sm" className="h-8 gap-1 px-2" onClick={() => setEdit(p)}><Pencil className="h-3.5 w-3.5" />Edit</Button><Button variant="ghost" size="sm" className="h-8 gap-1 px-2 text-rose-600" onClick={() => remove(p)}><Trash2 className="h-3.5 w-3.5" />Delete</Button></div>}
                 </div>);
             })}
@@ -618,7 +618,7 @@ function PopupsTab({ onCount }) {
               <input className={inputCls} value={s.site_url || ''} onChange={(e) => setS({ ...s, site_url: e.target.value })} disabled={!manage} inputMode="url" placeholder={s.default_site_url || 'https://quote.sensoper.in'} data-testid="settings-site-url" /></Field>
             <Field label="Shop address" hint={`For example https://shop.sensoper.in. Empty = the main website address + /shop/ (${(s.urls?.site || s.default_site_url || 'https://quote.sensoper.in')}/shop/)`}>
               <input className={inputCls} value={s.shop_url || ''} onChange={(e) => setS({ ...s, shop_url: e.target.value })} disabled={!manage} inputMode="url" placeholder="https://shop.sensoper.in" data-testid="settings-shop-url" /></Field>
-            <label className="flex items-start gap-2 text-sm text-slate-700"><input type="checkbox" checked={!!s.show_price_estimate} onChange={(e) => setS({ ...s, show_price_estimate: e.target.checked })} disabled={!manage} className="mt-0.5 h-4 w-4" /><span>Show an estimated price in the savings calculator<span className="block text-[11px] text-slate-500">Uses Price list → Package slabs — the per-kW rates you quote customers.</span></span></label>
+            <label className="flex items-start gap-2 text-sm text-slate-700"><input type="checkbox" checked={!!s.show_price_estimate} onChange={(e) => setS({ ...s, show_price_estimate: e.target.checked })} disabled={!manage} className="mt-0.5 h-4 w-4" /><span>Show an estimated price in the savings calculator<span className="block text-[11px] text-slate-500">Uses Price list → Packages. The per-kW rates you quote customers.</span></span></label>
             {manage && <Button onClick={saveSettings} disabled={saving} className="w-full bg-emerald-600 text-white hover:bg-emerald-700" data-testid="settings-save">{saving ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Save settings'}</Button>}
           </div>
         )}
@@ -640,8 +640,8 @@ export default function WebsitePage() {
   useEffect(() => { refresh(); }, [refresh]);
   const go = (t) => { const p = new URLSearchParams(params); p.set('tab', t); p.delete('lead'); setParams(p, { replace: true }); };
   return (
-    <div className="space-y-4" data-testid="website-page">
-      <PageHeader icon={Globe} title="Website" sub="sensoper.in and shop.sensoper.in — the shop, testimonials, pickup stores, customer logins and pop-ups. Enquiries go to Leads.">
+    <div className="mx-auto max-w-6xl space-y-4 p-4 sm:p-6" data-testid="website-page">
+      <PageHeader icon={Globe} title="Website" sub="What customers see on sensoper.in and shop.sensoper.in. Enquiries go to Leads.">
         <a href={LIVE_SITE} target="_blank" rel="noopener noreferrer"><Button variant="outline" className="gap-1.5"><ExternalLink className="h-4 w-4" />Website</Button></a>
         <a href={LIVE_SHOP} target="_blank" rel="noopener noreferrer"><Button variant="outline" className="gap-1.5"><ShoppingBag className="h-4 w-4" />Shop</Button></a>
       </PageHeader>

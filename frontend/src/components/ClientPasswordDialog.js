@@ -12,7 +12,7 @@ export default function ClientPasswordDialog({ result, onClose }) {
   const { account, password } = result;
   const first = (account.name || '').split(' ')[0];
   const message = `Hi ${first}, your Sensoper customer login is ready.\n\nOpen ${LIVE_SITE}/account\nMobile number: ${account.phone}\nPassword: ${password}\n\nYou’ll choose your own password after you sign in. You can see your savings, payments and service, and raise a request any time.`;
-  const copy = async () => { try { await navigator.clipboard.writeText(message); toast.success('Copied'); } catch { toast.error('Copy didn’t work — select the text instead'); } };
+  const copy = async () => { try { await navigator.clipboard.writeText(message); toast.success('Copied'); } catch { toast.error('Copy didn’t work. Select the text instead'); } };
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="max-w-md" data-testid="password-dialog">

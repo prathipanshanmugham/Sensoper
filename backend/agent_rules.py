@@ -197,6 +197,13 @@ for _p in ("/api/deletion-requests/{}/approve", "/api/action-requests/{}/approve
            "/api/approvals/inbox/inbound_action/{}/approve"):
     _confirm("POST", _p, "Approves a request to delete or reverse a record. It runs as soon as it is approved.")
 _confirm("PUT", "/api/approvals/{}/approve", "Approves a request, which may delete or change records.")
+# undoing money, orders and invoices
+for _m, _p, _w in (("POST", "/api/accounts/receipts/void", "Removes a payment that was recorded. The customer owes it again."), ("POST", "/api/payments/{}/void", "Removes a payment that was recorded. The customer owes it again."),
+                   ("POST", "/api/partners/payments/{}/void", "Removes a payment made to a subcontractor."), ("POST", "/api/credits/{}/write-off", "Writes off what a customer owes, so it no longer has to be paid."),
+                   ("POST", "/api/projects/{}/invoice/cancel", "Cancels this project's GST invoice. Its number stays used."), ("POST", "/api/sales/{}/return", "Takes goods back from a customer and records the refund."),
+                   ("PUT", "/api/purchase-orders/{}/cancel", "Cancels this purchase order."), ("PUT", "/api/purchase-orders/{}/close", "Closes this purchase order without the rest of its goods."),
+                   ("POST", "/api/amc/contracts/{}/cancel", "Cancels this maintenance contract and its planned visits."), ("POST", "/api/data-check/**", "Corrects older records so the figures add up.")):
+    _confirm(_m, _p, _w)
 _confirm("POST", "/api/hr/exits/{}/complete", "Completes this exit. Their login closes on the last working day.")
 _confirm("POST,PUT,PATCH,DELETE", "/api/hr/exits/**", "Starts or changes someone's exit. Their Sensoper login stops working after the last working day.")
 # many records at once
@@ -428,7 +435,8 @@ SYNONYMS: Dict[str, Tuple[str, ...]] = {
     "subsidy": ("subsidy",), "reading": ("readings", "generation"), "generation": ("readings",),
     "cash": ("cash-book", "accounts"), "hand": ("cash-book",), "ceo": ("reports/ceo", "ceo"), "kpi": ("reports/ceo", "ceo"),
     "summary": ("reports/ceo", "summary"), "collection": ("reports/ceo", "payments", "credits"), "odoo": ("odoo",),
-    "confirm": ("material-quotes", "status"), "store": ("inventory", "storage", "material-quotes"),
+    "refund": ("sales", "return"), "dues": ("credits", "accounts", "dues"), "bank": ("cash-book", "accounts"), "balance": ("cash-book", "accounts", "credits"), "receive": ("accounts", "receive", "payments"),
+    "received": ("accounts", "money-in", "payments"), "wrong": ("data-check", "void"), "check": ("data-check", "attendance"), "confirm": ("material-quotes", "status"), "store": ("inventory", "storage", "material-quotes"),
 }
 
 _SPLIT = re.compile(r"[^a-z0-9]+")

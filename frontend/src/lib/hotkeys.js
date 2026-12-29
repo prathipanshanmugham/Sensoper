@@ -102,7 +102,7 @@ export const GO_TO = [
 
 export const SHORTCUTS = [
   { group: 'Anywhere', items: [
-    [[MOD, 'K'], 'Search everything — pages, leads, quotations, projects, stock'],
+    [[MOD, 'K'], 'Search everything: pages, leads, quotations, projects, stock'],
     [['N'], 'New lead'],
     [['Q'], 'New material quotation'],
     [['/'], 'Jump to the search box on this page'],

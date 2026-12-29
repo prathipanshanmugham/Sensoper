@@ -74,7 +74,7 @@ export default function Login() {
           <div className="max-w-lg">
             <p className="text-xs font-semibold text-emerald-700">Sensoper Controls &amp; Renewables</p>
             <h1 className="mt-3 font-['Outfit'] text-5xl font-bold leading-tight text-slate-900">Welcome to <span className="text-[#2D9BF0]">Sensoper</span></h1>
-            <p className="mt-4 text-lg leading-relaxed text-slate-600">Engineering clean, dependable solar power — and running every project, team and customer relationship from one secure workspace.</p>
+            <p className="mt-4 text-lg leading-relaxed text-slate-600">Engineering clean, dependable solar power, and running every project, team and customer relationship from one secure workspace.</p>
             <ul className="mt-10 space-y-5">
               {PILLARS.map(({ icon: I, title, line }) => (
                 <li key={title} className="flex gap-4">
@@ -84,7 +84,7 @@ export default function Login() {
               ))}
             </ul>
           </div>
-          <p className="text-xs text-slate-400">© {new Date().getFullYear()} Sensoper Controls &amp; Renewables · Authorised users only</p>
+          <p className="text-xs text-slate-400">© {new Date().getFullYear()} Sensoper Controls &amp; Renewables, Authorised users only</p>
         </div>
       </div>
 
@@ -152,7 +152,7 @@ export default function Login() {
             <p className="mt-6 text-center text-sm text-slate-500" data-testid="login-account-help">
               No account yet? Ask your admin to add you under Settings → Users.
             </p>
-            <p className="mt-3 flex items-center justify-center gap-1.5 text-[11px] text-slate-400"><Lock className="h-3 w-3" />Secure sign-in · for Sensoper team members only</p>
+            <p className="mt-3 flex items-center justify-center gap-1.5 text-[11px] text-slate-400"><Lock className="h-3 w-3" />Secure sign-in, for Sensoper team members only</p>
           </CardContent>
         </Card>
       </div>

@@ -27,7 +27,7 @@ function CreditDialog({ row, people, onOpenChange, onSaved }) {
   return (
     <Dialog open onOpenChange={onOpenChange}>
       <DialogContent className="max-w-sm" data-testid="pay-credit-dialog">
-        <DialogHeader><DialogTitle>Whose sale is it?</DialogTitle><DialogDescription>{row.customer}{row.reference ? ` · ${row.reference}` : ''}. Every payment on this project counts for this person.</DialogDescription></DialogHeader>
+        <DialogHeader><DialogTitle>Whose sale is it?</DialogTitle><DialogDescription>{row.customer}{row.reference ? `, ${row.reference}` : ''}. Every payment on this project counts for this person.</DialogDescription></DialogHeader>
         <PersonPick people={people} value={uid} onChange={setUid} placeholder="Whoever made the project" allowNone testid="pay-credit-person" />
         <DialogFooter><Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button><Button onClick={save} disabled={saving} className="bg-emerald-600 text-white hover:bg-emerald-700" data-testid="pay-credit-save">Save</Button></DialogFooter>
       </DialogContent>
@@ -53,7 +53,8 @@ function Commission({ people, canEdit, canApprove }) {
       <div className="flex flex-wrap items-center gap-2"><MonthPicker value={month} onChange={setMonth} max={thisMonth()} testid="pay-com-month" />
         <p className="text-xs text-slate-500">Worked out from customer payments received this month, for the salesperson each project is credited to.</p></div>
       {d === null ? <Loading /> : !d ? <Empty title="Could not load" /> : (<>
-        {d.rules === 0 && <p className="rounded-lg bg-amber-50 p-2 text-xs text-amber-900">No commission rule yet — add one under Rules (for example 2% of payments, or ₹1,000 per kW).</p>}
+        {d.rules === 0 && <p className="rounded-lg bg-amber-50 p-2 text-xs text-amber-900">No commission rule yet. Add one under Rules, for example 2% of payments or ₹1,000 per kW.</p>}
+        {d.to_take_back?.length > 0 && <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950" data-testid="pay-com-back"><p className="font-medium">Commission was given for payments that were cancelled later:</p><ul className="mt-1">{d.to_take_back.map((b) => <li key={b.payment_id}>{b.name}, {inr(b.amount)}, {b.customer}</li>)}</ul>{canApprove && <Button variant="outline" className="mt-2 h-11 bg-white" disabled={!!busy} onClick={() => approve([...new Set(d.to_take_back.map((b) => b.user_id))])}>Take it off their next salary</Button>}</div>}
         <Tiles>
           <Tile label="Commission this month" value={inr(d.total)} sub={`${d.people.length} salespeople`} tone={d.total ? 'good' : undefined} testid="pay-com-total" />
           <Tile label="Payments counted" value={d.people.reduce((a, p) => a + p.lines.length, 0)} sub={inr(d.people.reduce((a, p) => a + p.collected, 0))} />
@@ -67,7 +68,7 @@ function Commission({ people, canEdit, canApprove }) {
                 <button type="button" onClick={() => setOpenRow(openRow === p.user_id ? null : p.user_id)} className="flex min-w-0 flex-1 items-center gap-2 text-left" aria-expanded={openRow === p.user_id}>
                   {openRow === p.user_id ? <ChevronDown className="h-4 w-4 shrink-0 text-slate-400" /> : <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" />}
                   <span className="min-w-0"><span className="block truncate font-medium text-slate-900">{p.name}</span>
-                    <span className="block text-[11px] text-slate-500">{p.rule ? `${p.rule.name} · ${p.rule.mode === 'per_kw' ? `${p.kw} kW` : `${p.rate}% on ${inr(p.base)}`}` : 'No rule applies'} · collected {inr(p.collected)}</span></span>
+                    <span className="block text-[11px] text-slate-500">{p.rule ? `${p.rule.name}, ${p.rule.mode === 'per_kw' ? `${p.kw} kW` : `${p.rate}% on ${inr(p.base)}`}` : 'No rule applies'}, collected {inr(p.collected)}</span></span>
                 </button>
                 <span className="font-semibold tabular-nums text-slate-900">{inr(p.amount)}</span>
                 {canApprove && p.amount > 0 && <Button size="sm" className="h-8 gap-1 bg-emerald-600 text-white hover:bg-emerald-700" disabled={!!busy} onClick={() => approve([p.user_id])} data-testid={`pay-com-approve-${p.user_id}`}>{busy === p.user_id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <BadgeCheck className="h-3.5 w-3.5" />}Add to salary</Button>}
@@ -75,7 +76,7 @@ function Commission({ people, canEdit, canApprove }) {
               {openRow === p.user_id && (
                 <ul className="divide-y divide-slate-100 border-t border-slate-100 text-sm">{p.lines.map((l) => (
                   <li key={l.payment_id} className="flex flex-wrap items-center gap-x-3 gap-y-0.5 px-3 py-2">
-                    <span className="min-w-0 flex-1"><span className="block truncate">{l.customer}{l.reference ? ` · ${l.reference}` : ''}</span><span className="text-[11px] text-slate-500">{fmtDate(l.paid_on)} · paid {inr(l.amount)} of {inr(l.project_total)}{l.kw_total ? ` · ${l.kw_total} kW` : ''}</span></span>
+                    <span className="min-w-0 flex-1"><span className="block truncate">{l.customer}{l.reference ? `, ${l.reference}` : ''}</span><span className="text-[11px] text-slate-500">{fmtDate(l.paid_on)}, paid {inr(l.amount)} of {inr(l.project_total)}{l.kw_total ? `, ${l.kw_total} kW` : ''}</span></span>
                     <span className="tabular-nums text-slate-900">{inr(l.commission || 0)}</span>
                     {canEdit && <Button size="sm" variant="ghost" className="h-8 gap-1 text-xs" onClick={() => setCredit(l)}><UserRoundPen className="h-3.5 w-3.5" />Credit</Button>}
                   </li>))}</ul>)}
@@ -84,7 +85,7 @@ function Commission({ people, canEdit, canApprove }) {
         {d.unassigned.length > 0 && (
           <Card title="Payments with nobody credited" sub="The project was made by someone who isn't on the staff list. Choose whose sale it is.">
             <ul className="divide-y divide-slate-100 text-sm">{d.unassigned.map((l) => (
-              <li key={l.payment_id} className="flex items-center justify-between gap-2 py-1.5"><span className="min-w-0 truncate">{l.customer} · {inr(l.amount)} <span className="text-[11px] text-slate-500">{fmtDate(l.paid_on)}</span></span>
+              <li key={l.payment_id} className="flex items-center justify-between gap-2 py-1.5"><span className="min-w-0 truncate">{l.customer}, {inr(l.amount)} <span className="text-[11px] text-slate-500">{fmtDate(l.paid_on)}</span></span>
                 {canEdit && <Button size="sm" variant="outline" className="h-8 gap-1 text-xs" onClick={() => setCredit(l)}><UserRoundPen className="h-3.5 w-3.5" />Credit</Button>}</li>))}</ul>
           </Card>)}
       </>)}
@@ -101,7 +102,7 @@ function BulkDialog({ open, people, onOpenChange, onSaved }) {
   const depts = [...new Set(people.map((p) => p.department).filter(Boolean))];
   const save = async () => {
     setSaving(true);
-    try { const r = await payrollAPI.bulkExtra({ ...f, value: n0(f.value), department: f.department || null }); toast.success(`${r.data.added} people · ${inr(r.data.total)} — waiting for approval`); onSaved(); onOpenChange(false); }
+    try { const r = await payrollAPI.bulkExtra({ ...f, value: n0(f.value), department: f.department || null }); toast.success(`${r.data.added} people, ${inr(r.data.total)}. They wait for approval.`); onSaved(); onOpenChange(false); }
     catch (e) { toast.error(errText(e)); } finally { setSaving(false); }
   };
   return (
@@ -145,7 +146,7 @@ function OtherPay({ people, canEdit, canApprove }) {
         <ul className="divide-y divide-slate-100 rounded-xl border border-slate-200 bg-white">{rows.map((x) => (
           <li key={x.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 p-3" data-testid={`pay-extra-${x.id}`}>
             <span className="min-w-0 flex-1"><span className="block truncate font-medium text-slate-900">{x.user_name}</span><span className="block truncate text-xs text-slate-600">{x.label}</span>
-              <span className="text-[11px] text-slate-400">added by {x.created_by}{x.approved_by && x.status !== 'pending' ? ` · ${x.status === 'rejected' ? 'rejected' : 'approved'} by ${x.approved_by}` : ''}</span></span>
+              <span className="text-[11px] text-slate-400">added by {x.created_by}{x.approved_by && x.status !== 'pending' ? `, ${x.status === 'rejected' ? 'rejected' : 'approved'} by ${x.approved_by}` : ''}</span></span>
             <span className={`font-semibold tabular-nums ${x.kind === 'deduction' ? 'text-rose-700' : 'text-slate-900'}`}>{x.kind === 'deduction' ? '−' : ''}{inr(x.amount)}</span>
             <StatusChip map={EXTRA_STATUS} value={x.status} />
             <span className="flex gap-1">
@@ -178,7 +179,7 @@ function Advances({ people, canEdit }) {
         <ul className="divide-y divide-slate-100 rounded-xl border border-slate-200 bg-white">{rows.map((a) => (
           <li key={a.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 p-3">
             <span className="min-w-0 flex-1"><span className="block font-medium text-slate-900">{a.user_name}</span>
-              <span className="text-xs text-slate-600">{inr(a.amount)} on {fmtDate(a.given_on)} · {inr(a.monthly)} a month from {monthLabel(a.start_month, true)}{a.reason ? ` · ${a.reason}` : ''}</span></span>
+              <span className="text-xs text-slate-600">{inr(a.amount)} on {fmtDate(a.given_on)}, {inr(a.monthly)} a month from {monthLabel(a.start_month, true)}{a.reason ? `, ${a.reason}` : ''}</span></span>
             <span className="w-28 text-right"><span className="block text-[11px] text-slate-500">recovered {inr(a.recovered)}</span>
               <span className="mt-1 block h-1.5 rounded-full bg-slate-100"><span className="block h-1.5 rounded-full bg-emerald-500" style={{ width: `${Math.min(100, (a.recovered / a.amount) * 100)}%` }} /></span></span>
             <Chip tone={a.status === 'closed' ? 'green' : 'amber'}>{a.status === 'closed' ? 'Paid back' : `${inr(a.balance)} left`}</Chip>
@@ -214,7 +215,7 @@ function RuleDialog({ open, initial, people, onOpenChange, onSaved }) {
           <Field label="Pay"><Select value={f.mode} onValueChange={(v) => setF((x) => ({ ...x, mode: v }))}><SelectTrigger className="h-11" data-testid="pay-rule-mode"><SelectValue /></SelectTrigger>
             <SelectContent>{Object.entries(MODE).map(([k, l]) => <SelectItem key={k} value={k}>{l}</SelectItem>)}</SelectContent></Select></Field>
           {f.mode === 'percent' && <Field label="Percent of each payment"><Input value={f.percent} onChange={(e) => setF((x) => ({ ...x, percent: e.target.value }))} inputMode="decimal" placeholder="e.g. 2" className="h-11" data-testid="pay-rule-percent" /></Field>}
-          {f.mode === 'per_kw' && <Field label="₹ per kW" hint="Paid in step with the customer's payments: half paid → half the commission"><Input value={f.per_kw} onChange={(e) => setF((x) => ({ ...x, per_kw: e.target.value }))} inputMode="decimal" placeholder="e.g. 1000" className="h-11" /></Field>}
+          {f.mode === 'per_kw' && <Field label="₹ per kW" hint="Follows the customer’s payments: half paid, half the commission"><Input value={f.per_kw} onChange={(e) => setF((x) => ({ ...x, per_kw: e.target.value }))} inputMode="decimal" placeholder="e.g. 1000" className="h-11" /></Field>}
           {f.mode === 'slab' && (
             <div className="space-y-2"><p className="text-xs font-medium text-slate-700">When the month’s collections reach… the % on all of it</p>
               {f.slabs.map((s, i) => (
@@ -252,7 +253,7 @@ function Rules({ people, canEdit }) {
             <div className="flex items-start justify-between gap-2"><p className="font-medium text-slate-900">{r.name} {!r.active && <Chip>Not in use</Chip>}</p>
               {canEdit && <span className="flex gap-1"><Button size="icon" variant="ghost" className="h-8 w-8" aria-label="Edit" onClick={() => setDlg(r)}><Pencil className="h-3.5 w-3.5" /></Button>
                 <Button size="icon" variant="ghost" className="h-8 w-8" aria-label="Delete" onClick={async () => { try { await payrollAPI.deleteRule(r.id); load(); } catch (e) { toast.error(errText(e)); } }}><Trash2 className="h-3.5 w-3.5" /></Button></span>}</div>
-            <p className="text-sm text-slate-700">{r.mode === 'percent' ? `${r.percent}% of payments` : r.mode === 'per_kw' ? `₹${r.per_kw} per kW` : r.slabs.map((s) => `${s.percent}% from ${inr(s.from)}`).join(' · ')}{r.mode !== 'per_kw' ? ` · ${r.base === 'with_gst' ? 'with GST' : 'before GST'}` : ''}</p>
+            <p className="text-sm text-slate-700">{r.mode === 'percent' ? `${r.percent}% of payments` : r.mode === 'per_kw' ? `₹${r.per_kw} per kW` : r.slabs.map((s) => `${s.percent}% from ${inr(s.from)}`).join(', ')}{r.mode !== 'per_kw' ? `, ${r.base === 'with_gst' ? 'with GST' : 'before GST'}` : ''}</p>
             <p className="text-[11px] text-slate-500">{r.user_ids?.length ? r.user_ids.map((u) => names[u] || 'someone who left').join(', ') : 'Everyone without their own rule'}</p>
           </li>))}</ul>)}
       <RuleDialog open={!!dlg} initial={dlg?.id ? dlg : null} people={people} onOpenChange={(o) => !o && setDlg(null)} onSaved={load} />

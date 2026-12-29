@@ -20,7 +20,7 @@ import { Card, Chip, Empty, Field, FileAttach, Loading, PageHeader, PillTabs, St
 const PRIORITY = { urgent: ['Urgent', 'red'], high: ['High', 'amber'], normal: ['Normal', 'slate'], low: ['Low', 'slate'] };
 const STATUS_TONE = { open: 'blue', in_progress: 'violet', waiting: 'amber', resolved: 'green', closed: 'slate' };
 const MOVE = { in_progress: 'Start working on it', waiting: 'Need something from them', resolved: 'Mark solved', closed: 'Close', open: 'Reopen' };
-const MOVE_SELF = { closed: 'Close — I don’t need this any more', open: 'Not solved — reopen' };
+const MOVE_SELF = { closed: 'Close. I don’t need this any more', open: 'Not solved. Reopen' };
 
 /** "Waiting for you" is for the person who raised it; handlers see who it's waiting on. */
 const statusText = (t) => (t.status === 'waiting' && !t.mine ? `Waiting for ${(t.requester_name || 'them').split(' ')[0]}` : t.status_label);
@@ -41,7 +41,7 @@ function NewDialog({ open, settings, preset, onOpenChange, onSaved }) {
   if (!open || !f) return null;
   const save = async () => {
     setSaving(true);
-    try { const r = await helpdeskAPI.create(f); toast.success(`${r.data.number} raised — you'll get a note when someone replies`); onSaved(r.data); onOpenChange(false); }
+    try { const r = await helpdeskAPI.create(f); toast.success(`${r.data.number} raised. You'll get a note when someone replies`); onSaved(r.data); onOpenChange(false); }
     catch (e) { toast.error(errText(e, 'Could not raise it')); } finally { setSaving(false); }
   };
   return (
@@ -99,7 +99,7 @@ function TicketSheet({ id, settings, onOpenChange, onChanged }) {
         <div className="space-y-3 p-4 sm:p-6">
           <SheetHeader className="space-y-1 text-left">
             <SheetTitle className="pr-6">{t.title}</SheetTitle>
-            <SheetDescription>{t.number} · {t.category_label} · raised by {t.mine ? 'you' : t.requester_name} {ago(t.created_at)}</SheetDescription>
+            <SheetDescription>{t.number}, {t.category_label}, raised by {t.mine ? 'you' : t.requester_name} {ago(t.created_at)}</SheetDescription>
           </SheetHeader>
           <div className="flex flex-wrap items-center gap-1.5">
             <Chip tone={STATUS_TONE[t.status]} testid="hd-status">{statusText(t)}</Chip><Chip tone={PRIORITY[t.priority][1]}>{PRIORITY[t.priority][0]}</Chip>
@@ -123,7 +123,7 @@ function TicketSheet({ id, settings, onOpenChange, onChanged }) {
             </div>)}
           <ul className="space-y-2" data-testid="hd-replies">{t.replies.map((r) => (
             <li key={r.id} className={`rounded-lg p-2.5 text-sm ${r.internal ? 'border border-dashed border-amber-300 bg-amber-50' : r.by_id === user.id ? 'ml-6 bg-emerald-50' : 'mr-6 bg-slate-50'}`}>
-              <p className="text-[11px] text-slate-500"><b className="text-slate-700">{r.by_id === user.id ? 'You' : r.by_name}</b> · {ago(r.at)}{r.internal && <span className="text-amber-800"> · <Lock className="inline h-3 w-3" /> only handlers see this</span>}{r.status_change && ` · ${MOVE[r.status_change] || r.status_change}`}</p>
+              <p className="text-[11px] text-slate-500"><b className="text-slate-700">{r.by_id === user.id ? 'You' : r.by_name}</b>, {ago(r.at)}{r.internal && <span className="text-amber-800">, <Lock className="inline h-3 w-3" /> only handlers see this</span>}{r.status_change && `, ${MOVE[r.status_change] || r.status_change}`}</p>
               {r.text && <p className="whitespace-pre-wrap text-slate-800">{r.text}</p>}
               {r.attachment && <a href={uploadAPI.getFileUrl(r.attachment)} target="_blank" rel="noreferrer" className="text-xs text-emerald-700 underline">Attached file</a>}
             </li>))}
@@ -149,10 +149,10 @@ function TicketSheet({ id, settings, onOpenChange, onChanged }) {
               <Input value={rateNote} onChange={(e) => setRateNote(e.target.value)} placeholder="Anything to add (optional)" className="h-10 bg-white" />
               <Button disabled={!rating || busy === 'rate'} onClick={() => act('rate', () => helpdeskAPI.rate(t.id, rating, rateNote), 'Thanks!')} className="h-10 bg-emerald-600 text-white hover:bg-emerald-700" data-testid="hd-rate-save">Send rating</Button>
             </div>)}
-          {t.rating && <p className="flex items-center gap-1 text-sm text-slate-700"><Star className="h-4 w-4 fill-amber-400 text-amber-400" />Rated {t.rating}/5{t.rating_note ? ` — “${t.rating_note}”` : ''}</p>}
+          {t.rating && <p className="flex items-center gap-1 text-sm text-slate-700"><Star className="h-4 w-4 fill-amber-400 text-amber-400" />Rated {t.rating}/5{t.rating_note ? `: “${t.rating_note}”` : ''}</p>}
           {t.history?.length > 0 && (
             <details className="text-xs text-slate-500"><summary className="cursor-pointer">History</summary>
-              <ul className="mt-1 space-y-0.5">{t.history.map((h, i) => <li key={i}>{new Date(h.at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })} · {h.by}: {h.what}</li>)}</ul></details>)}
+              <ul className="mt-1 space-y-0.5">{t.history.map((h, i) => <li key={i}>{new Date(h.at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}, {h.by}: {h.what}</li>)}</ul></details>)}
         </div>
       </SheetContent>
     </Sheet>
@@ -250,7 +250,7 @@ export default function HelpDeskPage() {
   return (
     <div className="px-4 py-5 sm:py-6">
       <div className="mx-auto max-w-5xl space-y-4">
-        <PageHeader icon={LifeBuoy} title="Help desk" sub="Ask for help inside the company — it goes to the right person" testid="hd-page">
+        <PageHeader icon={LifeBuoy} title="Help desk" sub="Ask for help inside the company. It goes to the right person" testid="hd-page">
           {isAdmin && <Button variant="outline" className="h-10 gap-1.5" onClick={() => setSetOpen(true)} data-testid="hd-settings-btn"><Settings2 className="h-4 w-4" />Settings</Button>}
           <Button className="h-10 gap-1.5 bg-emerald-600 text-white hover:bg-emerald-700" onClick={() => setNewOpen(true)} data-testid="hd-new"><Plus className="h-4 w-4" />Ask for help</Button>
         </PageHeader>
@@ -276,7 +276,7 @@ export default function HelpDeskPage() {
               <li key={t.id}><button type="button" onClick={() => setParam('ticket', t.id)} className={`w-full rounded-xl border bg-white p-3 text-left hover:border-emerald-200 ${t.overdue ? 'border-rose-200' : 'border-slate-200'}`} data-testid={`hd-row-${t.id}`}>
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0"><p className="truncate font-medium text-slate-900">{t.title}</p>
-                    <p className="truncate text-xs text-slate-600">{t.number} · {t.category_label}{tab !== 'mine' ? ` · ${t.requester_name}` : ''}{t.assignee_name ? ` · with ${t.assignee_name}` : ''}</p></div>
+                    <p className="truncate text-xs text-slate-600">{t.number}, {t.category_label}{tab !== 'mine' ? `, ${t.requester_name}` : ''}{t.assignee_name ? `, with ${t.assignee_name}` : ''}</p></div>
                   <span className="flex shrink-0 flex-col items-end gap-1"><Chip tone={STATUS_TONE[t.status]}>{statusText(t)}</Chip>{t.priority !== 'normal' && <Chip tone={PRIORITY[t.priority][1]}>{PRIORITY[t.priority][0]}</Chip>}</span>
                 </div>
                 <p className="mt-1 flex flex-wrap items-center gap-x-2 text-[11px] text-slate-500">{t.overdue ? <span className="font-medium text-rose-700">Overdue</span> : null}

@@ -6,8 +6,9 @@ without pressing refresh.
 The counters live in MongoDB (`sync_state`), so it works with several server processes."""
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timezone
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 
 from fastapi import APIRouter, Request
 
@@ -19,7 +20,16 @@ ALIAS = {
     "site-visits": "projects", "deletion-requests": "projects", "adhoc-lines": "projects", "project-payments": "projects",
     "purchase-orders": "purchases", "purchase-inbound": "purchases", "grn": "purchases",
     "approvals": "approvals",
-    "purchase-requests": "purchases", "procurement": "purchases",
+    "purchase-requests": "purchases", "procurement": "purchases", "subsidy": "projects", "material-usage": "projects",
+}
+# What else a change in one area shows up in. "money" is every screen with balances, dues or sales figures on it.
+LINKED = {
+    "accounts": ("money", "credits", "sales", "projects", "amc"), "credits": ("money", "sales", "projects"), "payments": ("money", "projects"), "sales": ("money", "inventory", "credits", "material-quotes", "crm", "approvals"),
+    "projects": ("money", "approvals"), "purchases": ("money", "inventory", "approvals"), "deliveries": ("inventory", "approvals"), "returns": ("money", "inventory", "approvals"), "material-reconciliation": ("inventory", "projects"),
+    "hard-delete": ("money", "inventory", "sales", "purchases", "deliveries"), "approvals": ("money", "projects", "sales", "purchases", "inventory", "deliveries", "returns"),
+    "action-requests": ("approvals", "money", "sales", "inventory", "deliveries", "returns"), "inbound-action-requests": ("approvals", "money", "purchases", "inventory"), "agent-approvals": ("approvals",),
+    "material-quotes": ("money", "sales", "inventory", "crm"), "ecommerce": ("money", "inventory"), "amc": ("money",), "assets": ("money",), "partners": ("money",), "payroll": ("money",), "loans": ("money",), "investors": ("money",),
+    "odoo": ("money", "projects", "inventory", "purchases", "sales", "material-quotes", "crm", "vendors"), "data-check": ("money", "projects", "inventory", "purchases", "sales"), "public": ("crm",), "website": ("crm",),
 }
 SKIP_PATHS = ("/api/amc/quotes/preview",)
 
@@ -32,6 +42,11 @@ def topic_for(method: str, path: str) -> Optional[str]:
     if not seg or seg in SKIP:
         return None
     return ALIAS.get(seg, seg)
+
+
+def areas(topic: Optional[str]) -> Tuple[str, ...]:
+    """The area itself and the ones linked to it."""
+    return (topic, *LINKED.get(topic, ())) if topic else ()
 
 
 class LiveSyncMiddleware:
@@ -57,7 +72,8 @@ class LiveSyncMiddleware:
         await self.app(scope, receive, watch)
         if status["code"] < 400:
             try:
-                await self._db().sync_state.update_one({"_id": topic}, {"$inc": {"v": 1}, "$set": {"at": datetime.now(timezone.utc).isoformat()}}, upsert=True)
+                state, at = self._db().sync_state, datetime.now(timezone.utc).isoformat()
+                await asyncio.gather(*(state.update_one({"_id": t}, {"$inc": {"v": 1}, "$set": {"at": at}}, upsert=True) for t in areas(topic)))
             except Exception:  # never let the refresh signal break a save
                 pass
 

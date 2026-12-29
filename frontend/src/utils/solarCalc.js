@@ -1,11 +1,12 @@
 /**
- * solarCalc.js — pure Step-4 calculator engine. Exact mirror of backend/quick_calc.py
- * (pinned by backend/tests/test_iter48_calculator.py). Keep both in sync.
+ * solarCalc.js — pure Step-4 calculator engine. Exact mirror of backend/quick_calc.py; keep both in sync.
+ * backend/tests/test_calculator_mirror.py runs the same cases through both and compares every number.
  */
 const BOS_SHARE = 0.40, PANEL_BENCH_SHARE = 0.45, INVERTER_BENCH_SHARE = 0.15;
 // Iter 52: BOS lump split into three priced lines, each with its own GST% and margin%
 export const BOS_SPLIT = { structure: 0.40, cabling: 0.25, installation: 0.35 };
 const ROOF_SQFT_PER_KW = 100, BATTERY_HEADROOM = 1.2;
+const MAX_GST_PCT = 40, MAX_MARGIN_PCT = 300;   // above these it is an amount typed into a % box
 
 export const num = (v, d = 0) => { const n = parseFloat(v); return Number.isFinite(n) ? n : d; };
 const isSet = (v) => v !== undefined && v !== null && v !== '';
@@ -28,17 +29,32 @@ export const roundCash = (value, config) => {
   return Math.round(value / step) * step;
 };
 
+// PM Surya Ghar for homes: ₹30,000 a kW up to 2 kW, ₹18,000 for the third, at most ₹78,000; part of a kW in proportion.
+const SURYA_GHAR_STEPS = [{ upto_kw: 1, amount: 30000 }, { upto_kw: 2, amount: 60000 }, { upto_kw: 3, amount: 78000 }];
 export const pmSuryaGharReference = (kw, config) => {
   const cfg = (config || {}).pm_surya_ghar || {};
-  const slabs = [...(cfg.slabs || [])].sort((a, b) => num(a.upto_kw) - num(b.upto_kw));
-  let amount = 0;
-  slabs.forEach(s => { if (kw >= num(s.upto_kw)) amount = num(s.amount); });
-  return Math.min(amount, num(cfg.cap, 78000));
+  const points = [...(cfg.slabs?.length ? cfg.slabs : SURYA_GHAR_STEPS)].map(s => [num(s.upto_kw), num(s.amount)]).sort((x, y) => x[0] - y[0]);
+  let amount = 0, lastKw = 0, lastAmt = 0;
+  for (const [size, amt] of points) {
+    if (kw >= size) amount = amt;
+    else if (size > lastKw) { amount = lastAmt + (amt - lastAmt) * (kw - lastKw) / (size - lastKw); break; }
+    lastKw = size; lastAmt = amt;
+  }
+  return Math.round(Math.min(amount, num(cfg.cap, 78000)));
+};
+
+/** The panel is marked as not DCR, or its name says so (NDCR / Non-DCR). */
+export const looksNonDcr = (panel) => {
+  if (!panel) return false;
+  const flag = panel.specs?.is_dcr;
+  if (isSet(flag)) return [false, 'false', 'no', 'No', 0].includes(flag);
+  return /\bn(on)?[\s-]?dcr\b/i.test(panel.name || '');
 };
 
 /** Iter 59 — mirror of backend pricing_slabs.pick_slab / price_for. Boundary → lower slab; latest effective_from ≤ date wins. */
+const indiaToday = () => new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
 export function pickSlab(slabs, value, onDate) {
-  const day = (onDate || new Date().toISOString()).slice(0, 10);
+  const day = (onDate || indiaToday()).slice(0, 10);
   const latest = new Map();
   (slabs || []).forEach(s => {
     const eff = String(s.effective_from || '0000-01-01').slice(0, 10);
@@ -50,7 +66,9 @@ export function pickSlab(slabs, value, onDate) {
   });
   const matches = [...latest.values()].filter(s => { const lo = num(s.from_value); const hi = s.to_value === null || s.to_value === undefined || s.to_value === '' ? null : num(s.to_value); return value >= lo && (hi === null || value <= hi); });
   if (!matches.length) return null;
-  return matches.reduce((a, b) => (num(a.from_value) <= num(b.from_value) ? a : b));
+  // lowest range first (a boundary value belongs to the lower slab); from the same start, the newer rate card wins
+  const eff = (s) => String(s.effective_from || '').slice(0, 10);
+  return matches.reduce((a, b) => (num(b.from_value) < num(a.from_value) || (num(b.from_value) === num(a.from_value) && eff(b) > eff(a)) ? b : a));
 }
 export function slabPriceFor(doc, value, onDate) {
   if (!doc || doc.active === false || !(value > 0)) return null;
@@ -111,14 +129,14 @@ export function computeQuick(inputs, config, panel, inverter, battery, slabDoc) 
   else if (roofLimited) warn('system_size_kw', `Size limited by roof: ${roofSqft} sq ft fits about ${roofCapKw} kW.`);
 
   const panelW = panel ? num(panel.specs?.wattage) : 0;
-  if (panel && panelW <= 0) warn('panel_item_id', `'${panel.name}' has no wattage in Inventory — set the panel count manually or add specs.wattage.`);
+  if (panel && panelW <= 0) warn('panel_item_id', `'${panel.name}' has no wattage in Inventory. Set the panel count manually or add specs.wattage.`);
   const panelCountAuto = kw > 0 && panelW > 0 ? Math.ceil(kw * 1000 / panelW) : null;
   const panelCount = panelOff ? 0 : (isSet(overrides.panel_count) ? Math.trunc(num(overrides.panel_count)) : (panelCountAuto || 0));
 
   const inverterKw = inverter ? num(inverter.specs?.rated_kw) : 0;
   if (inverter && inverterKw > 0 && kw > 0) {
-    if (inverterKw < kw * 0.8) warn('inverter_item_id', `Inverter is ${inverterKw} kW for a ${kw} kW array — undersized (below 80%). Pick a larger inverter.`);
-    else if (inverterKw > kw * 1.5) warn('inverter_item_id', `Inverter is ${inverterKw} kW for a ${kw} kW array — oversized (over 150%). A smaller unit would cost less.`);
+    if (inverterKw < kw * 0.8) warn('inverter_item_id', `Inverter is ${inverterKw} kW for a ${kw} kW array. Undersized (below 80%). Pick a larger inverter.`);
+    else if (inverterKw > kw * 1.5) warn('inverter_item_id', `Inverter is ${inverterKw} kW for a ${kw} kW array. Oversized (over 150%). A smaller unit would cost less.`);
   }
 
   const needsBattery = systemType === 'hybrid' || systemType === 'off-grid';
@@ -129,7 +147,7 @@ export function computeQuick(inputs, config, panel, inverter, battery, slabDoc) 
     dod = dod > 0 ? dod / 100 : 0.8;
     batteryKwhNeeded = round(daily * backupHours / 24 * BATTERY_HEADROOM / dod, 2);
     batteryUnitKwh = battery ? num(battery.specs?.kwh) : 0;
-    if (battery && batteryUnitKwh <= 0) warn('battery_item_id', `'${battery.name}' has no kWh in Inventory — set the battery count manually or add specs.kwh.`);
+    if (battery && batteryUnitKwh <= 0) warn('battery_item_id', `'${battery.name}' has no kWh in Inventory. Set the battery count manually or add specs.kwh.`);
     if (batteryUnitKwh <= 0) batteryUnitKwh = num(config?.battery_unit_kwh, 5) || 5;
     batteryCountAuto = batteryKwhNeeded > 0 ? Math.ceil(batteryKwhNeeded / batteryUnitKwh) : 0;
   }
@@ -139,8 +157,8 @@ export function computeQuick(inputs, config, panel, inverter, battery, slabDoc) 
   const itemPricing = (item, field, label) => {
     if (!item) return [null, null];
     const g = pct(item.gst_percentage), m = pct(item.margin_pct);
-    if (g === null) { pricingIssues.push(`${label}: GST% missing on '${item.name}' — ${item.custom ? 'enter it above' : 'set it in the Pricelist'}.`); warn(field, `'${item.name}' has no GST%${item.custom ? '' : ' in the Pricelist'}.`); }
-    if (m === null) { pricingIssues.push(`${label}: margin% missing on '${item.name}' — set it in the Pricelist.`); warn(field, `'${item.name}' has no margin% in the Pricelist.`); }
+    if (g === null) { pricingIssues.push(`${label}: GST% missing on '${item.name}': ${item.custom ? 'enter it above' : 'set it in the Pricelist'}.`); warn(field, `'${item.name}' has no GST%${item.custom ? '' : ' in the Pricelist'}.`); }
+    if (m === null) { pricingIssues.push(`${label}: margin% missing on '${item.name}'. Set it in the Pricelist.`); warn(field, `'${item.name}' has no margin% in the Pricelist.`); }
     return [g, m];
   };
   const [panelGst, panelMargin] = itemPricing(panel, 'panel_item_id', 'Panels');
@@ -158,8 +176,8 @@ export function computeQuick(inputs, config, panel, inverter, battery, slabDoc) 
     if (battery && batterySell > 0) batteryCost = batterySell * batteryCount;
     else { batteryCost = batteryCount * batteryUnitKwh * num(config?.battery_benchmark_per_kwh, 20000); batteryBenchmark = true; }
   }
-  if (!panelReal && !panelOff && kw > 0) pricingIssues.push('Panels: benchmark price used — pick a panel from Inventory (or type one in) to price with its GST% & margin%.');
-  if (!inverterReal && !inverterOff && kw > 0) pricingIssues.push('Inverter: benchmark price used — pick an inverter from Inventory (or type one in) to price with its GST% & margin%.');
+  if (!panelReal && !panelOff && kw > 0) pricingIssues.push('Panels: benchmark price used. Pick a panel from Inventory (or type one in) to price with its GST% & margin%.');
+  if (!inverterReal && !inverterOff && kw > 0) pricingIssues.push('Inverter: benchmark price used. Pick an inverter from Inventory (or type one in) to price with its GST% & margin%.');
 
   const bosAuto = BOS_SHARE * baseKwp * kw;
   const legacyBos = isSet(overrides.bos_cost) ? num(overrides.bos_cost) : null;
@@ -167,8 +185,18 @@ export function computeQuick(inputs, config, panel, inverter, battery, slabDoc) 
   Object.entries(BOS_SPLIT).forEach(([key, share]) => {
     const autoCost = (legacyBos !== null ? legacyBos : bosAuto) * share;
     const cost = isSet(overrides[`${key}_cost`]) ? num(overrides[`${key}_cost`]) : autoCost;
-    const g = pct(overrides[`${key}_gst_pct`]), m = pct(overrides[`${key}_margin_pct`]);
+    let g = pct(overrides[`${key}_gst_pct`]), m = pct(overrides[`${key}_margin_pct`]);
     const label = key.charAt(0).toUpperCase() + key.slice(1);
+    if (m !== null && !(m >= 0 && m <= MAX_MARGIN_PCT)) {
+      pricingIssues.push(`${label}: margin ${m}% isn't a sensible percentage. Enter the margin as a % (0–${MAX_MARGIN_PCT}).`);
+      warn(`${key}_margin_pct`, `${label} margin must be a percentage between 0 and ${MAX_MARGIN_PCT}.`);
+      m = null;
+    }
+    if (g !== null && !(g >= 0 && g <= MAX_GST_PCT)) {
+      pricingIssues.push(`${label}: GST ${g}% isn't a GST rate. Solar goods are 5%, most other goods and services 18%.`);
+      warn(`${key}_gst_pct`, `${label} GST must be between 0 and ${MAX_GST_PCT}%.`);
+      g = null;
+    }
     if (kw > 0 && g === null) { pricingIssues.push(`${label}: GST% not set.`); warn(`${key}_gst_pct`, `${label} line needs its own GST%.`); }
     if (kw > 0 && m === null) { pricingIssues.push(`${label}: margin% not set.`); warn(`${key}_margin_pct`, `${label} line needs its own margin%.`); }
     const amount = cost * (1 + (m || 0) / 100);
@@ -184,11 +212,18 @@ export function computeQuick(inputs, config, panel, inverter, battery, slabDoc) 
   let pricingIssuesOut = pricingIssues;
   if (slab && inputs.pricing_mode === 'slab') {
     pricingSource = 'slab'; totalCost = slab.total; totalGst = slab.gst_amount || 0;
-    pricingIssuesOut = slab.gst_missing ? [`Slab rate for ${slab.category} has no GST% — set it in Price list → Package slabs.`] : [];
+    pricingIssuesOut = slab.gst_missing ? [`Slab rate for ${slab.category} has no GST%. Set it in Price list → Packages.`] : [];
   }
+  // GST is part of what the customer pays. The subsidy reaches their own bank account after commissioning.
+  const totalInclGst = totalCost + totalGst;
   const subsidy = Math.max(num(inputs.subsidy), 0);
-  if (totalCost > 0 && subsidy > totalCost) warn('subsidy', `Subsidy ₹${fmt(subsidy)} is more than the system cost ₹${fmt(totalCost)} — check the amount.`);
-  const netCost = Math.max(totalCost - subsidy, 0);
+  const homeOnGrid = customerType === 'residential' && gridTied && kw > 0;
+  const subsidyRef = homeOnGrid ? pmSuryaGharReference(kw, config) : 0;
+  if (totalInclGst > 0 && subsidy > totalInclGst) warn('subsidy', `Subsidy ₹${fmt(subsidy)} is more than the price ₹${fmt(totalInclGst)}. Check the amount.`);
+  else if (subsidy > 0 && homeOnGrid && subsidy > subsidyRef) warn('subsidy', `PM Surya Ghar pays ₹${fmt(subsidyRef)} for ${kw} kW: ₹${fmt(subsidy)} is more than that.`);
+  else if (subsidy > 0 && customerType !== 'residential') warn('subsidy', 'PM Surya Ghar is only for homes. Check this customer gets a subsidy.');
+  if (subsidy > 0 && homeOnGrid && looksNonDcr(panel)) warn('subsidy', `'${panel.name}' looks like a non-DCR panel. PM Surya Ghar pays only for DCR (made-in-India cell) panels.`);
+  const netCost = Math.max(totalInclGst - subsidy, 0);
 
   const annualGen = kw * sy * 365;
   const monthlyGen = annualGen / 12;
@@ -201,10 +236,10 @@ export function computeQuick(inputs, config, panel, inverter, battery, slabDoc) 
   const annualSaving = monthlySaving * 12;
   const paybackYears = annualSaving > 0 && netCost > 0 ? round(netCost / annualSaving, 1) : (netCost === 0 && annualSaving > 0 ? 0 : null);
   if (units > 0 && monthlyGen > units * 1.25) {
-    if (exportRate > 0) warn('system_size_kw', `System makes ~${fmt(monthlyGen)} units/month but the customer uses ${fmt(units)} — the extra ~${fmt(exportUnits)} units are sold to the grid at ₹${exportRate}/unit.`);
-    else warn('system_size_kw', `System makes ~${fmt(monthlyGen)} units/month but the customer uses ${fmt(units)} — savings are capped at what they use.`);
+    if (exportRate > 0) warn('system_size_kw', `System makes ~${fmt(monthlyGen)} units/month but the customer uses ${fmt(units)}. The extra ~${fmt(exportUnits)} units are sold to the grid at ₹${exportRate}/unit.`);
+    else warn('system_size_kw', `System makes ~${fmt(monthlyGen)} units/month but the customer uses ${fmt(units)}. Savings are capped at what they use.`);
   }
-  if (kw > 0 && monthlySaving <= 0 && networkMonthly > 0) warn('network_charge', `The network charge (₹${fmt(networkMonthly)}/month) wipes out the saving — check the rate.`);
+  if (kw > 0 && monthlySaving <= 0 && networkMonthly > 0) warn('network_charge', `The network charge (₹${fmt(networkMonthly)}/month) wipes out the saving. Check the rate.`);
 
   const life = Math.trunc(num(config?.system_life_years, 25)) || 25;
   const deg = num(config?.panel_degradation_pct_per_year, 0.7) / 100;
@@ -218,8 +253,6 @@ export function computeQuick(inputs, config, panel, inverter, battery, slabDoc) 
     cumWith += Math.max(monthlyBillNow * 12 - savingY, 0);
     yearly.push({ year: y, without_solar: Math.round(cumWithout), with_solar: Math.round(cumWith) });
   }
-  const subsidyRef = customerType === 'residential' && (systemType === 'on-grid' || systemType === 'hybrid') && kw > 0 ? pmSuryaGharReference(kw, config) : 0;
-
   return {
     system_type: systemType, customer_type: customerType, tariff_per_unit: tariff, specific_yield: sy,
     monthly_eb_units: Math.round(units), units_source: unitsSource, daily_units: round(daily, 2),
@@ -235,7 +268,7 @@ export function computeQuick(inputs, config, panel, inverter, battery, slabDoc) 
       structure: serviceLines.structure, cabling: serviceLines.cabling, installation: serviceLines.installation,
       bos: { amount: Math.round(bosCost), auto: Math.round(bosAuto) },
     },
-    total_cost: totalCost, total_gst: Math.round(totalGst), total_incl_gst: Math.round(totalCost + totalGst), pricing_issues: pricingIssuesOut, pricing_source: pricingSource, slab, itemised_total: itemisedTotal, itemised_gst: itemisedGst, subsidy: Math.round(subsidy), subsidy_reference: subsidyRef, net_cost: Math.round(netCost),
+    total_cost: totalCost, total_gst: Math.round(totalGst), total_incl_gst: Math.round(totalInclGst), pricing_issues: pricingIssuesOut, pricing_source: pricingSource, slab, itemised_total: itemisedTotal, itemised_gst: itemisedGst, subsidy: Math.round(subsidy), subsidy_reference: subsidyRef, net_cost: Math.round(netCost),
     annual_generation_units: Math.round(annualGen), monthly_generation_units: Math.round(monthlyGen),
     monthly_bill_now: Math.round(monthlyBillNow), monthly_saving: Math.round(monthlySaving), annual_saving: Math.round(annualSaving),
     billing_cycle: billingCycle, period_months: period, bill_units: Math.round(units * period),

@@ -1,257 +1,89 @@
-/* AMC & service (Sensoper only):
- *  - Overview: how big the AMC book is, visits, renewals, money
- *  - "Time to offer AMC" lists customers whose plant is old enough, "Quotes" sells Basic / Standard / Premium
- *  - Contracts open in a sheet (details, notes, visits); Report gives the period view as PDF / Excel. */
-import { useCallback, useEffect, useState } from 'react';
+/* Maintenance contracts (AMC): what runs, the visits, who to offer one to, the quotations and the report. */
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { FileSignature, MoreHorizontal, Plus, Search, ShieldCheck } from 'lucide-react';
 import { toast } from 'sonner';
-import { CalendarClock, ChevronRight, FileSignature, Loader2, MoreHorizontal, Plus, RefreshCw, Settings2, Sparkles } from 'lucide-react';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../components/ui/dropdown-menu';
-import { amcAPI, projectsAPI } from '../utils/api';
-import { AmcOpsPanel } from '../components/AmcOps';
+import { amcAPI } from '../utils/api';
 import { useAuth } from '../contexts/AuthContext';
-import { useLocationScope, LocationScopeSelect } from '../components/LocationScope';
+import { useLiveRefresh } from '../lib/liveSync';
 import { Button } from '../components/ui/button';
-import { Input } from '../components/ui/input';
-import { Label } from '../components/ui/label';
-import { Badge } from '../components/ui/badge';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui/select';
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogFooter } from '../components/ui/dialog';
-import Can from '../components/Can';
-import { BrandStrip, SYSTEM_TYPE_OPTIONS, inr, systemLabel, useAmcBrand } from '../components/amc/amcCommon';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../components/ui/dropdown-menu';
+import { Card, Chip, Empty, Loading, PageHeader, PillTabs, box, errText, fmtDate } from '../components/kit/PageBits';
+import { LocationScopeSelect, useLocationScope } from '../components/LocationScope';
+import { money } from '../components/accounts/bits';
+import { plantOf, stateOf, useAmcBrand } from '../components/amc/amcCommon';
 import AmcOverview from '../components/amc/AmcOverview';
+import ContractForm from '../components/amc/ContractForm';
 import ContractSheet from '../components/amc/ContractSheet';
 import QuoteBuilder from '../components/amc/QuoteBuilder';
+import VisitsTab from '../components/amc/VisitsTab';
 import { OffersTab, QuotesTab } from '../components/amc/AmcTabs';
 import AmcReportTab from '../components/amc/AmcReportTab';
 import { AmcSettingsSheet } from '../components/amc/AmcSettings';
-import { useLiveRefresh } from '../lib/liveSync';
 
-import { errText } from '../components/kit/PageBits';
-import { localDate } from '../lib/format';
-const STATUS_STYLES = { active: 'bg-emerald-100 text-emerald-700', expiring: 'bg-amber-100 text-amber-700', expired: 'bg-rose-100 text-rose-700', renewed: 'bg-blue-100 text-blue-700', cancelled: 'bg-slate-200 text-slate-600', 'on-hold': 'bg-violet-100 text-violet-700' };
-
-const blankContract = { customer_name: '', contact: '', site_address: '', district: '', system_type: 'on-grid', system_type_other: '', system_capacity_kw: '', contract_type: 'comprehensive', start_date: '', duration_months: 12, annual_value: '', billing_frequency: 'annual', visits_per_year: 2, notes: '' };
+const TABS = ['overview', 'contracts', 'visits', 'offers', 'quotes', 'report'];
+const live = (c) => ['active', 'upcoming'].includes(c.status);
+const SHOW = {
+  live: ['Running now', live], active: ['Running now', live], ending: ['Ending in 60 days', (c) => c.status === 'active' && !c.renewed && c.days_left <= 60], expired: ['Ended, not renewed', (c) => c.status === 'expired'], owing: ['Money to collect', (c) => c.outstanding > 0],
+  noprice: ['No price', (c) => live(c) && !(c.value > 0)], renewed: ['Renewed', (c) => c.renewed], cancelled: ['Cancelled', (c) => c.status === 'cancelled'], all: ['All', () => true],
+};
 
 export default function AMCDashboard() {
   const { isAdmin, isManager, can } = useAuth();
-  const ourManager = isAdmin || isManager;
-  const canEdit = ourManager || can('module_amc', 'edit');
-  const locScope = useLocationScope('amc_location_scope');
+  const manager = isAdmin || isManager, canEdit = manager || can('module_amc', 'edit'), canMake = canEdit && can('module_amc', 'create');
+  const scope = useLocationScope('amc_location_scope');
   const { brand, reload: reloadBrand } = useAmcBrand();
-  const [params, setParams] = useSearchParams();
-  const tab = params.get('tab') || 'overview';
-  const setTab = (t) => setParams((p) => { const n = new URLSearchParams(p); n.set('tab', t); return n; }, { replace: true });
-  const [dashboard, setDashboard] = useState(null);
+  const [sp, setSp] = useSearchParams();
+  const tab = TABS.includes(sp.get('tab')) ? sp.get('tab') : 'overview', open = sp.get('contract') || '', show = SHOW[sp.get('show')] ? sp.get('show') : 'live';
+  const [d, setD] = useState(null);
   const [contracts, setContracts] = useState([]);
-  const [offerCount, setOfferCount] = useState(0);
-  const [statusFilter, setStatusFilter] = useState('all');
-  const [reloadKey, setReloadKey] = useState(0);
-  const [quoteOpen, setQuoteOpen] = useState(false);
-  const [prefill, setPrefill] = useState(null);
-  const [showCreate, setShowCreate] = useState(false);
-  const [form, setForm] = useState(blankContract);
-  const [showFromProject, setShowFromProject] = useState(false);
-  const [completedProjects, setCompletedProjects] = useState([]);
-  const [selectedProjectId, setSelectedProjectId] = useState('');
-  const [visitDlg, setVisitDlg] = useState(null);
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [openContract, setOpenContract] = useState(null);
-
-  const fetchAll = useCallback(async () => {
-    try {
-      const locParams = locScope.locationId ? { location_id: locScope.locationId } : {};
-      const [d, c, oc] = await Promise.all([
-        amcAPI.dashboard(locParams),
-        amcAPI.list({ ...(statusFilter !== 'all' ? { status: statusFilter } : {}), ...locParams }),
-        amcAPI.offers({ include_upcoming: true }).catch(() => ({ data: { due: 0, soon: 0 } })),
-      ]);
-      setDashboard(d.data); setContracts(c.data); setOfferCount((oc.data.due || 0) + (oc.data.soon || 0));
-    } catch (e) { console.error(e); setDashboard((x) => x || {}); }
-  }, [statusFilter, locScope.locationId]);
-  useEffect(() => { fetchAll(); }, [fetchAll, reloadKey]);
-  const changed = () => setReloadKey((k) => k + 1);
-  useLiveRefresh(['amc', 'projects'], changed);   // someone else's contract, visit, quote or finished project shows up by itself
-
-  const openQuote = (pre = null) => { setPrefill(pre); setQuoteOpen(true); };
-  const openFromProject = async () => {
-    setShowFromProject(true);
-    try { const r = await projectsAPI.getAll('completed'); setCompletedProjects(r.data || []); } catch (e) { console.error(e); }
-  };
-  const handleCreateFromProject = async () => {
-    setSaving(true);
-    try { await amcAPI.createFromProject(selectedProjectId); setShowFromProject(false); setSelectedProjectId(''); toast.success('AMC contract created'); changed(); }
-    catch (e) { toast.error(errText(e, 'Could not create contract')); } finally { setSaving(false); }
-  };
-  const handleCreate = async () => {
-    setSaving(true);
-    try {
-      await amcAPI.create({ ...form, system_type_other: form.system_type === 'others' ? form.system_type_other.trim() : null, notes: form.notes.trim() || null, system_capacity_kw: parseFloat(form.system_capacity_kw) || 0, annual_value: parseFloat(form.annual_value) || 0, duration_months: parseInt(form.duration_months, 10) || 12, visits_per_year: parseInt(form.visits_per_year, 10) || 2 });
-      setShowCreate(false); toast.success('Contract created'); changed();
-    } catch (e) { toast.error(errText(e, 'Could not create contract')); } finally { setSaving(false); }
-  };
-  const handleRenew = async (c) => { try { await amcAPI.renew(c.id); toast.success('Renewed for another term'); changed(); } catch (e) { toast.error(errText(e, 'Could not renew')); } };
-  const handleCancel = async (c) => {
-    const reason = window.prompt('Reason for cancelling (optional)');
-    if (reason === null) return;
-    try { await amcAPI.cancel(c.id, reason); changed(); } catch (e) { toast.error(errText(e, 'Could not cancel')); }
-  };
-  const scheduleVisit = async () => {
-    setSaving(true);
-    try {
-      const r = await amcAPI.scheduleWithNotifications(visitDlg.contract.id, { scheduled_date: visitDlg.date, technician_name: visitDlg.tech || null, lead_days: [3, 1], notes: visitDlg.notes || '' });
-      toast.success(`Visit planned · ${r.data.notifications_created} reminders queued`); setVisitDlg(null); changed();
-    } catch (e) { toast.error(errText(e, 'Could not plan the visit')); } finally { setSaving(false); }
-  };
-
-  const tabs = [
-    ['overview', 'Overview'],
-    ['offers', 'Time to offer AMC', offerCount],
-    ['quotes', 'Quotes'],
-    ['contracts', 'Contracts'],
-    ['report', 'Report'],
-  ];
-
-  if (!dashboard || !brand) return <div className="flex justify-center py-24"><Loader2 className="h-8 w-8 animate-spin text-emerald-600" /></div>;
-
+  const [offers, setOffers] = useState(0);
+  const [find, setFind] = useState('');
+  const [tick, setTick] = useState(0);
+  const [quote, setQuote] = useState(null);          // null, or what the quotation starts from
+  const [form, setForm] = useState(null);
+  const [settings, setSettings] = useState(false);
+  const go = useCallback((patch) => setSp((p) => { const n = new URLSearchParams(p); Object.entries(patch).forEach(([k, v]) => (v ? n.set(k, v) : n.delete(k))); return n; }, { replace: true }), [setSp]);
+  const goTab = (to) => { const [t, s] = to.split(':'); go({ tab: t, show: s || '' }); };
+  const load = useCallback(async () => {
+    if (!scope.ready) return;
+    const loc = scope.locationId ? { location_id: scope.locationId } : {};
+    try { const [a, b, o] = await Promise.all([amcAPI.dashboard(loc), amcAPI.list(loc), amcAPI.offers({ include_upcoming: true }).catch(() => ({ data: { due: 0, soon: 0 } }))]); setD(a.data); setContracts(b.data || []); setOffers((o.data.due || 0) + (o.data.soon || 0)); }
+    catch (e) { toast.error(errText(e, 'Could not load the contracts')); setD((x) => x || {}); }
+  }, [scope.ready, scope.locationId]);
+  useEffect(() => { load(); }, [load]);
+  const changed = useCallback(() => { load(); setTick((x) => x + 1); }, [load]);
+  useLiveRefresh(['amc', 'projects', 'money'], changed);
+  const shown = useMemo(() => { const q = find.trim().toLowerCase(); return contracts.filter(q ? (c) => `${c.customer_name} ${c.contact || ''} ${c.contract_number} ${c.district || ''}`.toLowerCase().includes(q) : SHOW[show][1]); }, [contracts, show, find]);
+  if (!d) return <Loading />;
   return (
-    <div className="px-4 py-5 sm:py-6">
-      <div className="mx-auto max-w-7xl space-y-4">
-        <BrandStrip brand={brand} />
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          <div>
-            <h1 className="flex items-center gap-2 font-['Outfit'] text-2xl font-bold text-slate-900" data-testid="amc-title"><RefreshCw className="h-6 w-6 text-emerald-600" />AMC &amp; service</h1>
-            <p className="text-sm text-slate-500">Maintenance contracts — kept apart from project revenue</p>
-          </div>
-          <div className="flex w-full flex-wrap items-end gap-2 sm:w-auto">
-            {ourManager && <div className="w-full sm:w-44"><LocationScopeSelect scope={locScope} testIdPrefix="amc-location" /></div>}
-            {canEdit && <Button onClick={() => openQuote()} className="h-10 gap-1.5 bg-emerald-600 text-white hover:bg-emerald-700" data-testid="amc-new-quote"><FileSignature className="h-4 w-4" />New quote</Button>}
-            {canEdit && <Can module="module_amc" action="create"><Button variant="outline" onClick={() => { setForm(blankContract); setShowCreate(true); }} className="h-10 gap-1.5" data-testid="add-amc-btn"><Plus className="h-4 w-4" />Contract</Button></Can>}
-            {(ourManager && can('module_amc', 'create')) || isAdmin ? (
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild><Button variant="outline" className="h-10 gap-1.5" data-testid="amc-more-btn" aria-label="More"><MoreHorizontal className="h-4 w-4" /><span className="hidden sm:inline">More</span></Button></DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="w-56">
-                  {ourManager && can('module_amc', 'create') && <DropdownMenuItem onSelect={openFromProject} data-testid="create-amc-from-project-btn"><Sparkles className="mr-2 h-4 w-4" />Contract from a finished project</DropdownMenuItem>}
-                  {isAdmin && <DropdownMenuItem onSelect={() => setSettingsOpen(true)} data-testid="amc-settings-btn"><Settings2 className="mr-2 h-4 w-4" />AMC settings</DropdownMenuItem>}
-                </DropdownMenuContent>
-              </DropdownMenu>
-            ) : null}
-          </div>
-        </div>
+    <div className="mx-auto max-w-6xl space-y-4 px-4 py-5" data-testid="amc-page">
+      <PageHeader icon={ShieldCheck} title="Maintenance (AMC)">
+        {scope.locations.length > 1 && <div className="w-full sm:w-44"><LocationScopeSelect scope={scope} testIdPrefix="amc-location" className="h-11" /></div>}
+        {canEdit && <Button className="h-11 bg-emerald-600 text-white hover:bg-emerald-700" onClick={() => setQuote({})} data-testid="amc-new-quote"><FileSignature className="mr-1.5 h-4 w-4" />New quotation</Button>}
+        {canMake && <Button variant="outline" className="h-11" onClick={() => setForm({})} data-testid="add-amc-btn"><Plus className="mr-1.5 h-4 w-4" />Contract</Button>}
+        {isAdmin && <DropdownMenu><DropdownMenuTrigger asChild><Button variant="outline" className="h-11 px-3" aria-label="More" data-testid="amc-more-btn"><MoreHorizontal className="h-4 w-4" /></Button></DropdownMenuTrigger><DropdownMenuContent align="end"><DropdownMenuItem onSelect={() => setSettings(true)} data-testid="amc-settings-btn">Plans, prices and company</DropdownMenuItem></DropdownMenuContent></DropdownMenu>}
+      </PageHeader>
+      <PillTabs tabs={[['overview', 'Overview'], ['contracts', 'Contracts'], ['visits', 'Visits', d.overdue_visits], ['offers', 'Offers', offers], ['quotes', 'Quotations'], ['report', 'Report']]} value={tab} onChange={(t) => go({ tab: t, show: '' })} label="Maintenance" testid="amc-tab" />
+      {tab === 'overview' && <AmcOverview d={d} contracts={contracts} offers={offers} onTab={goTab} />}
+      {tab === 'contracts' && <Card className="!p-0" testid="amc-contracts-tab">
+        <div className="flex gap-2 border-b border-slate-100 p-3"><div className="relative min-w-0 flex-1"><Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" /><input value={find} onChange={(e) => setFind(e.target.value)} placeholder="Name, phone or number" aria-label="Find a contract" className={box('pl-9')} data-testid="amc-search" /></div>
+          <select value={show === 'active' ? 'live' : show} onChange={(e) => go({ show: e.target.value })} aria-label="Which contracts" className={box('w-auto max-w-[11rem] pr-8')} data-testid="amc-status-filter">{Object.entries(SHOW).filter(([k]) => k !== 'active').map(([k, [l]]) => <option key={k} value={k}>{l}</option>)}</select></div>
+        {shown.length ? <ul className="divide-y divide-slate-100">{shown.map((c) => { const [l, tone] = stateOf(c); return (
+          <li key={c.id}><button type="button" onClick={() => go({ contract: c.id })} className="flex w-full items-start gap-3 px-4 py-3 text-left hover:bg-slate-50" data-testid={`amc-row-${c.id}`}>
+            <span className="min-w-0 flex-1"><span className="flex flex-wrap items-center gap-2 text-sm font-medium text-slate-900">{c.customer_name}<Chip tone={tone}>{l}</Chip></span><span className="block text-xs text-slate-500">{[c.contract_number, plantOf(c), c.plan_name, c.district].filter(Boolean).join(', ')}</span><span className="block text-xs text-slate-500">{[c.status === 'cancelled' ? null : `${c.status === 'expired' || c.status === 'renewed' ? 'Ended' : 'Ends'} ${fmtDate(c.end_date)}`, live(c) ? (c.next_visit_date ? `next visit ${fmtDate(c.next_visit_date, { day: 'numeric', month: 'short' })}` : c.visits_remaining > 0 ? `${c.visits_remaining} visits to plan` : 'visits done') : null].filter(Boolean).join(', ')}</span></span>
+            <span className="shrink-0 text-right">{c.value > 0 ? <span className="block text-sm font-semibold tabular-nums text-slate-900">{money(Math.round(c.value))}</span> : <span className="block text-sm text-amber-800">No price</span>}{c.outstanding > 0 && <span className="block text-xs text-rose-700">{money(c.outstanding)} due</span>}</span></button></li>); })}</ul>
+          : <div className="p-4"><Empty icon={ShieldCheck} title={find ? `No contract matches “${find}”` : contracts.length ? 'None of the contracts are like that' : 'No contracts yet'} text={contracts.length ? undefined : 'Make a quotation first, or enter a contract you already have.'} /></div>}
+      </Card>}
+      {tab === 'visits' && <VisitsTab canEdit={canEdit} manager={manager} onOpen={(id) => go({ contract: id })} onChanged={load} />}
+      {tab === 'offers' && <OffersTab canEdit={canEdit} manager={canMake} onQuote={setQuote} onContract={setForm} />}
+      {tab === 'quotes' && <QuotesTab brand={brand} canEdit={canEdit} reloadKey={tick} onChanged={load} onOpen={(id) => go({ contract: id })} />}
+      {tab === 'report' && <AmcReportTab />}
 
-        <div className="-mx-4 overflow-x-auto px-4" role="tablist" aria-label="AMC sections">
-          <div className="flex w-max gap-1.5">
-            {tabs.map(([k, l, n]) => (
-              <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => setTab(k)}
-                className={`flex items-center gap-1.5 whitespace-nowrap rounded-full border px-3.5 py-2 text-sm ${tab === k ? 'border-emerald-300 bg-emerald-100 font-medium text-emerald-800' : 'border-slate-200 bg-white text-slate-600'}`} data-testid={`amc-tab-${k}`}>
-                {l}{n > 0 && <span className="rounded-full bg-amber-500 px-1.5 text-[11px] font-semibold text-white" data-testid="amc-offers-count">{n}</span>}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {tab === 'overview' && (
-          <div className="space-y-4" data-testid="amc-overview">
-            <AmcOverview d={dashboard} offerCount={offerCount} onTab={setTab} />
-            {offerCount > 0 && (
-              <button type="button" onClick={() => setTab('offers')} className="flex w-full items-center gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-left" data-testid="amc-offers-banner">
-                <CalendarClock className="h-5 w-5 text-amber-700" /><span className="flex-1 text-sm text-amber-900"><b>{offerCount}</b> customer{offerCount === 1 ? ' is' : 's are'} ready for an AMC offer</span><span className="text-sm font-medium text-amber-800">See them →</span>
-              </button>
-            )}
-            <AmcOpsPanel canManage={ourManager} canComplete={canEdit} />
-          </div>
-        )}
-
-        {tab === 'offers' && <OffersTab canEdit={canEdit} onQuote={openQuote} reloadKey={reloadKey} />}
-        {tab === 'quotes' && <QuotesTab brand={brand} canEdit={canEdit} reloadKey={reloadKey} onChanged={changed} />}
-        {tab === 'report' && <AmcReportTab />}
-
-        {tab === 'contracts' && (
-          <div className="space-y-2" data-testid="amc-contracts-tab">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="text-sm text-slate-600">{contracts.length} contract{contracts.length === 1 ? '' : 's'}</p>
-              <Select value={statusFilter} onValueChange={setStatusFilter}><SelectTrigger className="h-9 w-40" data-testid="amc-status-filter"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All statuses</SelectItem>{Object.keys(STATUS_STYLES).map((s) => <SelectItem key={s} value={s}>{s}</SelectItem>)}</SelectContent></Select>
-            </div>
-            {contracts.length === 0 && <p className="rounded-xl border border-dashed border-slate-200 bg-white py-10 text-center text-sm text-slate-500">No AMC contracts here yet</p>}
-            <div className="grid grid-cols-1 gap-2 lg:grid-cols-2">
-              {contracts.map((c) => (
-                <div key={c.id} className="rounded-xl border border-slate-200 bg-white p-3" data-testid={`amc-row-${c.id}`}>
-                  <div className="flex flex-col gap-2 sm:flex-row sm:items-start">
-                    <div className="min-w-0 flex-1">
-                      <button type="button" onClick={() => setOpenContract(c.id)} className="group block w-full text-left" data-testid={`amc-open-${c.id}`}>
-                        <p className="flex flex-wrap items-center gap-1.5 font-medium text-slate-900 group-hover:text-emerald-800">{c.customer_name}<Badge className={STATUS_STYLES[c.status] || ''}>{c.status}</Badge><ChevronRight className="h-4 w-4 text-slate-300" /></p>
-                        <p className="text-xs text-slate-500">{c.contract_number} · {systemLabel(c)} {c.system_capacity_kw ? `${c.system_capacity_kw} kW` : ''}{c.plan_name ? ` · ${c.plan_name}` : ''} · ends {c.end_date}{c.district ? ` · ${c.district}` : ''}</p>
-                        {c.notes && <p className="mt-0.5 line-clamp-1 text-xs italic text-slate-500">“{c.notes}”</p>}
-                      </button>
-                      <p className="mt-0.5 text-xs text-slate-600">{inr(c.annual_value)} a year · visits {c.visits_completed || 0}/{c.visits_per_year}</p>
-                    </div>
-                    {c.status === 'active' && (
-                      <div className="flex flex-wrap gap-1.5">
-                        {canEdit && <Button size="sm" variant="outline" className="h-8 text-xs" onClick={() => setVisitDlg({ contract: c, date: localDate(new Date(Date.now() + 3 * 864e5)), tech: '', notes: '' })} data-testid={`amc-plan-visit-${c.id}`}>Plan visit</Button>}
-                        {ourManager && <Button size="sm" variant="outline" className="h-8 text-xs" onClick={() => handleRenew(c)} data-testid={`renew-amc-${c.id}`}>Renew</Button>}
-                        {ourManager && <Button size="sm" variant="ghost" className="h-8 text-xs text-rose-600" onClick={() => handleCancel(c)} data-testid={`cancel-amc-${c.id}`}>Cancel</Button>}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-      </div>
-
-      <ContractSheet contractId={openContract} onOpenChange={(v) => !v && setOpenContract(null)} isAdmin={isAdmin}
-        canChange={!!openContract && ourManager} onChanged={changed}
-        onPlanVisit={canEdit ? (c) => setVisitDlg({ contract: c, date: localDate(new Date(Date.now() + 3 * 864e5)), tech: '', notes: '' }) : null}
-        onRenew={handleRenew} onCancel={handleCancel} />
-      <QuoteBuilder open={quoteOpen} onOpenChange={setQuoteOpen} prefill={prefill} onSaved={() => { changed(); setTab('quotes'); }} />
-      {isAdmin && <AmcSettingsSheet open={settingsOpen} onOpenChange={setSettingsOpen} onSaved={() => { changed(); reloadBrand(); }} />}
-
-      <Dialog open={!!visitDlg} onOpenChange={(v) => !v && setVisitDlg(null)}>
-        <DialogContent className="max-w-md" data-testid="amc-visit-dialog">
-          <DialogHeader><DialogTitle>Plan a visit — {visitDlg?.contract.customer_name}</DialogTitle><DialogDescription>The customer gets a reminder 3 days and 1 day before.</DialogDescription></DialogHeader>
-          {visitDlg && <div className="space-y-2">
-            <div className="space-y-1"><Label className="text-xs">Date</Label><Input type="date" value={visitDlg.date} onChange={(e) => setVisitDlg((d) => ({ ...d, date: e.target.value }))} className="h-11" data-testid="amc-visit-date" /></div>
-            <div className="space-y-1"><Label className="text-xs">Technician</Label><Input value={visitDlg.tech} onChange={(e) => setVisitDlg((d) => ({ ...d, tech: e.target.value }))} placeholder="Name" className="h-11" data-testid="amc-visit-tech" /></div>
-            <div className="space-y-1"><Label className="text-xs">Note</Label><Input value={visitDlg.notes} onChange={(e) => setVisitDlg((d) => ({ ...d, notes: e.target.value }))} className="h-11" /></div>
-          </div>}
-          <DialogFooter><Button variant="ghost" onClick={() => setVisitDlg(null)}>Cancel</Button><Button onClick={scheduleVisit} disabled={saving || !visitDlg?.date} className="bg-emerald-600 text-white hover:bg-emerald-700" data-testid="amc-visit-save">{saving ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Plan visit'}</Button></DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      <Dialog open={showFromProject} onOpenChange={setShowFromProject}>
-        <DialogContent data-testid="amc-from-project-dialog">
-          <DialogHeader><DialogTitle>AMC for a finished project</DialogTitle><DialogDescription>Starts a 1-year contract at the default rate. To offer plans first, use New quote.</DialogDescription></DialogHeader>
-          <Select value={selectedProjectId} onValueChange={setSelectedProjectId}>
-            <SelectTrigger className="h-11" data-testid="amc-project-select"><SelectValue placeholder="Choose a finished project" /></SelectTrigger>
-            <SelectContent>{completedProjects.map((p) => <SelectItem key={p.id} value={p.id}>{p.customer?.name} — {p.reference_number}</SelectItem>)}</SelectContent>
-          </Select>
-          <DialogFooter><Button variant="outline" onClick={() => setShowFromProject(false)}>Cancel</Button><Button onClick={handleCreateFromProject} disabled={saving || !selectedProjectId} className="bg-emerald-600 text-white" data-testid="confirm-amc-from-project-btn">Create contract</Button></DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      <Dialog open={showCreate} onOpenChange={setShowCreate}>
-        <DialogContent className="max-h-[88vh] overflow-y-auto sm:max-w-lg" data-testid="create-amc-dialog">
-          <DialogHeader><DialogTitle>New AMC contract</DialogTitle></DialogHeader>
-          <div className="grid grid-cols-2 gap-2">
-            <Input placeholder="Customer name" value={form.customer_name} onChange={(e) => setForm((p) => ({ ...p, customer_name: e.target.value }))} className="col-span-2 h-10" data-testid="amc-customer-input" />
-            <Input placeholder="Phone" value={form.contact} onChange={(e) => setForm((p) => ({ ...p, contact: e.target.value }))} className="h-10" />
-            <Input placeholder="District" value={form.district} onChange={(e) => setForm((p) => ({ ...p, district: e.target.value }))} className="h-10" />
-            <Select value={form.system_type} onValueChange={(v) => setForm((p) => ({ ...p, system_type: v }))}><SelectTrigger className="h-10" data-testid="amc-contract-type"><SelectValue /></SelectTrigger><SelectContent>{SYSTEM_TYPE_OPTIONS.map(([v, l]) => <SelectItem key={v} value={v}>{l}</SelectItem>)}</SelectContent></Select>
-            <Input type="number" placeholder="Size (kW)" value={form.system_capacity_kw} onChange={(e) => setForm((p) => ({ ...p, system_capacity_kw: e.target.value }))} className="h-10" />
-            <Select value={form.contract_type} onValueChange={(v) => setForm((p) => ({ ...p, contract_type: v }))}><SelectTrigger className="h-10"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="comprehensive">Comprehensive</SelectItem><SelectItem value="non-comprehensive">Non-comprehensive</SelectItem><SelectItem value="labour-only">Labour only</SelectItem></SelectContent></Select>
-            <div className="space-y-1"><Label className="text-[11px] text-slate-500">Starts on</Label><Input type="date" value={form.start_date} onChange={(e) => setForm((p) => ({ ...p, start_date: e.target.value }))} className="h-10" data-testid="amc-start-date-input" /></div>
-            <Input type="number" placeholder="Months" value={form.duration_months} onChange={(e) => setForm((p) => ({ ...p, duration_months: e.target.value }))} className="h-10 self-end" />
-            <Input type="number" placeholder="Yearly value (₹)" value={form.annual_value} onChange={(e) => setForm((p) => ({ ...p, annual_value: e.target.value }))} className="h-10" data-testid="amc-value-input" />
-            <Select value={form.billing_frequency} onValueChange={(v) => setForm((p) => ({ ...p, billing_frequency: v }))}><SelectTrigger className="h-10"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="monthly">Monthly</SelectItem><SelectItem value="quarterly">Quarterly</SelectItem><SelectItem value="half-yearly">Half-yearly</SelectItem><SelectItem value="annual">Yearly</SelectItem></SelectContent></Select>
-            <Input type="number" placeholder="Visits a year" value={form.visits_per_year} onChange={(e) => setForm((p) => ({ ...p, visits_per_year: e.target.value }))} className="h-10" />
-            {form.system_type === 'others' && <Input placeholder="What system is it? (UPS, street lights, EV charger…)" value={form.system_type_other} onChange={(e) => setForm((p) => ({ ...p, system_type_other: e.target.value }))} className="col-span-2 h-10" data-testid="amc-contract-type-other" />}
-            <textarea rows={2} placeholder="Notes (optional) — gate code, best time to visit, who to call…" value={form.notes} onChange={(e) => setForm((p) => ({ ...p, notes: e.target.value }))} className="col-span-2 rounded-md border border-slate-200 p-2 text-sm outline-none focus:border-emerald-400" data-testid="amc-contract-notes" />
-          </div>
-          <DialogFooter><Button variant="outline" onClick={() => setShowCreate(false)}>Cancel</Button><Button onClick={handleCreate} disabled={saving || !form.customer_name || !form.start_date || (form.system_type === 'others' && !form.system_type_other.trim())} className="bg-emerald-600 text-white" data-testid="save-amc-btn">{saving ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Create'}</Button></DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <ContractSheet id={open} canEdit={canEdit} manager={manager} admin={isAdmin} onClose={() => go({ contract: '' })} onOpen={(id) => go({ contract: id })} onChanged={load} />
+      <ContractForm open={!!form} start={form} covered={contracts.filter(live).map((c) => c.project_id).filter(Boolean)} onClose={() => setForm(null)} onDone={(id) => { changed(); go({ contract: id }); }} />
+      <QuoteBuilder open={!!quote} onOpenChange={(o) => !o && setQuote(null)} prefill={quote?.source_id ? quote : null} onSaved={() => { changed(); go({ tab: 'quotes', show: '' }); }} />
+      {isAdmin && <AmcSettingsSheet open={settings} onOpenChange={setSettings} onSaved={() => { changed(); reloadBrand(); }} />}
     </div>
   );
 }

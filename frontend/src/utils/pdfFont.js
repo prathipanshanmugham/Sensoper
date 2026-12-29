@@ -76,6 +76,7 @@ export async function loadUnicodeFont(doc) {
     doc.addFont('Roboto-Regular.ttf', PDF_UNICODE_FONT, 'normal');
     doc.addFileToVFS('Roboto-Bold.ttf', fonts.bold);
     doc.addFont('Roboto-Bold.ttf', PDF_UNICODE_FONT, 'bold');
+    doc.addFont('Roboto-Regular.ttf', PDF_UNICODE_FONT, 'italic');          // no italic file: without this, small notes fell back to Times, which has no ₹
     doc.setFont(PDF_UNICODE_FONT, 'normal');
     return PDF_UNICODE_FONT;
   } catch (e) {

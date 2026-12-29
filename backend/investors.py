@@ -16,9 +16,14 @@ import jwt
 from bson import ObjectId
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field
-from project_numbers import project_margin
 
-IST = timezone(timedelta(hours=5, minutes=30))
+from companies import company_of
+from business_numbers import sold, summary, total, win_rate
+from dates import ist_day, months_back, to_day, today_ist
+from guard import client_ip
+from money import dues, paid_by_project, receipts
+from project_numbers import FIELDS, installed_day, is_won, project_kw, project_price, project_system_type
+
 COOKIE = "sp_investor"
 COOKIE_PATH = "/api/investor"
 SESSION_HOURS = 12
@@ -30,14 +35,14 @@ SECTIONS = [
     {"key": "growth", "label": "Monthly growth", "what": "Value of projects won and money collected, month by month."},
     {"key": "capacity", "label": "Capacity", "what": "kW installed over time, and the mix of system types."},
     {"key": "pipeline", "label": "Pipeline", "what": "How many projects are at each stage, with kW and value."},
-    {"key": "branches", "label": "Branches", "what": "Value and kW won by each branch."},
+    {"key": "branches", "label": "Branches", "what": "Sales and kW won by each branch."},
     {"key": "cash", "label": "Cash", "what": "Money collected and still to collect on won projects."},
     {"key": "amc", "label": "Service income", "what": "Maintenance (AMC) contracts and yearly service income."},
     {"key": "investment", "label": "Their investment", "what": "What they put in, their share and the payouts made."},
 ]
 SECTION_KEYS = [s["key"] for s in SECTIONS]
 LEDGER_TYPES = {"investment": "Money in", "payout": "Payout", "capital_return": "Capital returned"}
-STAGES = [("draft", "Leads"), ("submitted", "Quoted"), ("approved", "Won · installing"), ("completed", "Installed")]
+STAGES = [("draft", "Leads"), ("submitted", "Quoted"), ("approved", "Won, installing"), ("completed", "Installed")]
 
 
 def _now():
@@ -51,172 +56,77 @@ def _f(v) -> float:
         return 0.0
 
 
-def _day(iso) -> Optional[str]:
-    if not iso:
-        return None
-    s = str(iso)
-    if len(s) == 10:
-        return s
-    try:
-        return datetime.fromisoformat(s.replace("Z", "+00:00")).astimezone(IST).date().isoformat()
-    except ValueError:
-        return s[:10]
-
-
-def _kw(p) -> float:
-    ps = ((p.get("custom_fields") or {}).get("proposed_solution") or {})
-    return _f(ps.get("system_size_kw")) or _f((p.get("cost_estimation") or {}).get("total_capacity_kw")) or _f((p.get("solar_system") or {}).get("capacity_kw"))
-
-
-def _system_type(p) -> str:
-    ps = ((p.get("custom_fields") or {}).get("proposed_solution") or {})
-    return (ps.get("system_type") or (p.get("solar_system") or {}).get("system_type") or "on-grid").lower()
-
-
-def _won_day(p) -> Optional[str]:
-    return _day(p.get("approved_at") or (p.get("completed_at") if p.get("status") == "completed" else None) or p.get("updated_at") or p.get("created_at"))
-
-
-def _installed_day(p) -> Optional[str]:
-    return _day(p.get("commissioning_date") or p.get("completed_at") or p.get("installation_date") or p.get("updated_at"))
-
-
-def _months_back(n: int, today: date) -> List[str]:
-    y, m = today.year, today.month
-    out = []
-    for _ in range(n):
-        out.append(f"{y:04d}-{m:02d}")
-        m -= 1
-        if m == 0:
-            y, m = y - 1, 12
-    return list(reversed(out))
-
-
 async def business_snapshot(db, months: int = 12, today: Optional[date] = None) -> Dict[str, Any]:
-    """Totals-only picture of the business. months = 0 means all time. No customer names anywhere."""
-    today = today or _now().astimezone(IST).date()
-    projects = await db.projects.find({"deleted_at": {"$exists": False}}, {
-        "status": 1, "created_at": 1, "project_date": 1, "approved_at": 1, "completed_at": 1, "updated_at": 1, "commissioning_date": 1,
-        "installation_date": 1, "cost_estimation.total_cost": 1, "cost_estimation.margin_total": 1, "cost_estimation.total_margin": 1, "cost_estimation.system_lines": 1, "cost_estimation.system_cost": 1, "cost_estimation.total_capacity_kw": 1,
-        "custom_fields.proposed_solution.system_size_kw": 1, "custom_fields.proposed_solution.system_type": 1, "solar_system": 1,
-        "location_id": 1}).to_list(50000)
-    first = min((d for d in (_day(p.get("created_at")) for p in projects) if d), default=today.isoformat())
-    if months and months > 0:
-        month_keys = _months_back(months, today)
-    else:
-        fy, fm = int(first[:4]), int(first[5:7])
-        span = (today.year - fy) * 12 + (today.month - fm) + 1
-        month_keys = _months_back(max(1, min(span, 120)), today)
-    start = month_keys[0] + "-01"
-    in_period = lambda d: bool(d) and d >= start  # noqa: E731
-
-    won = [p for p in projects if p.get("status") in ("approved", "completed")]
-    value = lambda p: _f((p.get("cost_estimation") or {}).get("total_cost"))  # noqa: E731
-    margin = project_margin  # noqa: E731  (one definition of margin — see project_numbers.py)
-    won_period = [p for p in won if in_period(_won_day(p))]
-    installed = [p for p in projects if p.get("status") == "completed"]
-    installed_period = [p for p in installed if in_period(_installed_day(p))]
-    created_period = [p for p in projects if in_period(_day(p.get("created_at")))]
-    quoted_period = [p for p in created_period if p.get("status") != "draft"]
-
-    sales = await db.sales.find({"status": {"$ne": "cancelled"}}, {"grand_total": 1, "amount_paid": 1, "created_at": 1, "lines.margin_amount": 1}).to_list(50000)
-    sales_period = [s for s in sales if in_period(_day(s.get("created_at")))]
-    sales_rev = sum(_f(s.get("grand_total")) for s in sales_period)
-    sales_margin = sum(sum(_f(l.get("margin_amount")) for l in (s.get("lines") or [])) for s in sales_period)
-
-    live_ids = {str(p["_id"]) for p in projects}
-    payments = await db.payments.find({}, {"project_id": 1, "amount": 1, "created_at": 1}).to_list(100000)
-    payments = [x for x in payments if x.get("project_id") in live_ids]
+    """Totals-only picture of the business, from the same figures as the CEO report. months = 0 means all time. No customer names anywhere."""
+    from amc_terms import view
+    today = today or today_ist()
+    projects = await db.projects.find({"deleted_at": {"$exists": False}}, {**FIELDS, "rejected_at": 1, "updated_at": 1}).to_list(None)
+    projects = [p for p in projects if p.get("status") != "deleted"]
+    ever = await sold(db, {}, None, today.isoformat(), projects)
+    received = [r for r in await receipts(db, {}, None, today.isoformat()) if r["income"]]
+    first = to_day(min([ist_day(p.get("created_at")) for p in projects if p.get("created_at")] + [r["day"] for r in ever if r["day"]] + [today.isoformat()]))
+    span = (today.year - first.year) * 12 + today.month - first.month + 1
+    keys = months_back(today, months if months and months > 0 else max(1, min(span, 120)))
+    start = f"{keys[0]}-01"
+    rows = [r for r in ever if r["day"] >= start]
+    now, won = summary(rows), [p for p in projects if is_won(p)]
+    projects_now = [r for r in rows if r["stream"] == "projects"]
+    done = [p for p in projects if p.get("status") == "completed"]
+    done_now = [p for p in done if installed_day(p) >= start]
+    lost = sum(1 for p in projects if p.get("status") == "rejected" and ist_day(p.get("rejected_at") or p.get("updated_at")) >= start)
+    kw = lambda ps: round(sum(project_kw(p) for p in ps), 1)  # noqa: E731
 
     # ── headline numbers (for the chosen period) ──
-    revenue = sum(value(p) for p in won_period) + sales_rev
-    gross = sum(margin(p) for p in won_period) + sales_margin
-    collected_period = sum(_f(x.get("amount")) for x in payments if in_period(_day(x.get("created_at")))) + \
-        sum(_f(s.get("amount_paid")) for s in sales_period)
     kpis = {
-        "revenue": round(revenue), "project_revenue": round(sum(value(p) for p in won_period)), "direct_sales_revenue": round(sales_rev),
-        "gross_margin": round(gross), "margin_pct": round(gross / revenue * 100, 1) if revenue else 0.0,
-        "projects_won": len(won_period), "kw_won": round(sum(_kw(p) for p in won_period), 1),
-        "kw_installed": round(sum(_kw(p) for p in installed_period), 1), "plants_installed": len(installed_period),
-        "avg_project_value": round(sum(value(p) for p in won_period) / len(won_period)) if won_period else 0,
-        "collected": round(collected_period),
-        "win_rate_pct": round(len([p for p in quoted_period if p.get("status") in ("approved", "completed")]) / len(quoted_period) * 100, 1) if quoted_period else 0.0,
-        "all_time": {"plants_installed": len(installed), "kw_installed": round(sum(_kw(p) for p in installed), 1),
-                     "projects_won": len(won), "value_won": round(sum(value(p) for p in won))},
+        "revenue": round(now["value"]), "project_revenue": round(total(projects_now)), "direct_sales_revenue": round(total(r for r in rows if r["stream"] == "sales")),
+        "gross_margin": round(now["profit"]), "margin_pct": now["margin_pct"] or 0.0, "cost_unknown": round(now["unknown"]),
+        "projects_won": len(projects_now), "kw_won": round(total(projects_now, "kw"), 1), "kw_installed": kw(done_now), "plants_installed": len(done_now),
+        "avg_project_value": round(total(projects_now) / len(projects_now)) if projects_now else 0,
+        "collected": round(sum(r["amount"] for r in received if r["day"] >= start)), "win_rate_pct": win_rate(len(projects_now), lost) or 0.0,
+        "all_time": {"plants_installed": len(done), "kw_installed": kw(done), "projects_won": len(won), "value_won": round(sum(project_price(p) for p in won))},
     }
 
     # ── month by month ──
-    mrow = {k: {"month": k, "won_value": 0.0, "collected": 0.0, "kw_installed": 0.0, "projects_won": 0, "direct_sales": 0.0} for k in month_keys}
-    for p in won:
-        d = _won_day(p)
-        if d and d[:7] in mrow:
-            mrow[d[:7]]["won_value"] += value(p)
-            mrow[d[:7]]["projects_won"] += 1
-    for p in installed:
-        d = _installed_day(p)
-        if d and d[:7] in mrow:
-            mrow[d[:7]]["kw_installed"] += _kw(p)
-    for x in payments:
-        d = _day(x.get("created_at"))
-        if d and d[:7] in mrow:
-            mrow[d[:7]]["collected"] += _f(x.get("amount"))
-    for s in sales:
-        d = _day(s.get("created_at"))
-        if d and d[:7] in mrow:
-            mrow[d[:7]]["direct_sales"] += _f(s.get("grand_total"))
-            mrow[d[:7]]["collected"] += _f(s.get("amount_paid"))
-    cum_base = sum(_kw(p) for p in installed if (_installed_day(p) or "9999") < start)
-    monthly, cum = [], cum_base
-    for k in month_keys:
-        r = mrow[k]
-        cum += r["kw_installed"]
-        monthly.append({"month": k, "won_value": round(r["won_value"]), "collected": round(r["collected"]), "direct_sales": round(r["direct_sales"]),
-                        "kw_installed": round(r["kw_installed"], 1), "kw_cumulative": round(cum, 1), "projects_won": r["projects_won"]})
+    monthly, cum = [], kw(p for p in done if installed_day(p) < start)
+    for m in keys:
+        mine = [r for r in rows if r["day"][:7] == m]
+        up = kw(p for p in done_now if installed_day(p)[:7] == m)
+        cum += up
+        monthly.append({"month": m, "won_value": round(total(r for r in mine if r["stream"] == "projects")), "collected": round(sum(r["amount"] for r in received if r["day"][:7] == m)),
+                        "direct_sales": round(total(r for r in mine if r["stream"] == "sales")), "kw_installed": up, "kw_cumulative": round(cum, 1), "projects_won": sum(1 for r in mine if r["stream"] == "projects")})
 
     # ── pipeline (right now) ──
     pipeline = []
     for st, label in STAGES:
         ps = [p for p in projects if (p.get("status") or "draft") == st]
-        pipeline.append({"stage": st, "label": label, "count": len(ps), "kw": round(sum(_kw(p) for p in ps), 1), "value": round(sum(value(p) for p in ps))})
+        pipeline.append({"stage": st, "label": label, "count": len(ps), "kw": kw(ps), "value": round(sum(project_price(p) for p in ps))})
 
     # ── system types (won + installed) ──
-    mix = defaultdict(lambda: {"kw": 0.0, "count": 0})
+    mix: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
     for p in won:
-        t = _system_type(p)
-        mix[t]["kw"] += _kw(p)
-        mix[t]["count"] += 1
+        mix[project_system_type(p)].append(p)
     nice = {"on-grid": "On-grid", "off-grid": "Off-grid", "hybrid": "Hybrid", "solar-pump": "Solar pump"}
-    system_mix = sorted([{"type": nice.get(t, t.title()), "kw": round(v["kw"], 1), "count": v["count"]} for t, v in mix.items()], key=lambda x: -x["kw"])
+    system_mix = sorted([{"type": nice.get(t, t.title()), "kw": kw(ps), "count": len(ps)} for t, ps in mix.items()], key=lambda x: -x["kw"])
 
     # ── branches (period) ──
-    locs = {str(l["_id"]): l.get("name") for l in await db.locations.find({}, {"name": 1}).to_list(500)}
-    br = defaultdict(lambda: {"value": 0.0, "kw": 0.0, "projects": 0})
-    for p in won_period:
-        name = locs.get(str(p.get("location_id") or ""), "Not set")
-        br[name]["value"] += value(p)
-        br[name]["kw"] += _kw(p)
-        br[name]["projects"] += 1
-    branches = sorted([{"branch": k, "value": round(v["value"]), "kw": round(v["kw"], 1), "projects": v["projects"]} for k, v in br.items()], key=lambda x: -x["value"])
+    locs = {str(x["_id"]): x.get("name") for x in await db.locations.find({}, {"name": 1}).to_list(None)}
+    br: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+    for r in rows:
+        br[locs.get(r["location_id"], "Not set")].append(r)
+    branches = sorted([{"branch": k, "value": round(total(v)), "kw": round(total(v, "kw"), 1), "projects": sum(1 for r in v if r["stream"] == "projects")} for k, v in br.items()], key=lambda x: -x["value"])
 
     # ── cash (all won projects, all time) ──
-    billed = sum(value(p) for p in won)
-    paid_by_project = defaultdict(float)
-    for x in payments:
-        paid_by_project[x.get("project_id")] += _f(x.get("amount"))
-    collected_won = sum(min(paid_by_project.get(str(p["_id"]), 0.0), value(p) or paid_by_project.get(str(p["_id"]), 0.0)) for p in won)
-    credits = await db.customer_credits.find({"status": {"$ne": "closed"}}, {"balance": 1}).to_list(10000)
-    cash = {"billed": round(billed), "collected": round(collected_won), "to_collect": round(max(0.0, billed - collected_won)),
-            "collected_pct": round(collected_won / billed * 100, 1) if billed else 0.0,
-            "credit_outstanding": round(sum(_f(c.get("balance")) for c in credits))}
+    paid = await paid_by_project(db, [str(p["_id"]) for p in won])
+    billed = sum(project_price(p) for p in won)
+    got = sum(min(sum((paid.get(str(p["_id"])) or {}).values()), project_price(p)) for p in won)
+    cash = {"billed": round(billed), "collected": round(got), "to_collect": round(max(billed - got, 0)), "collected_pct": round(got / billed * 100, 1) if billed else 0.0,
+            "credit_outstanding": round(sum(d["balance"] for d in await dues(db, {}, today) if d["type"] != "project"))}
 
     # ── service income ──
-    contracts = await db.amc_contracts.find({}, {"status": 1, "annual_value": 1, "end_date": 1}).to_list(20000)
-    active = [c for c in contracts if c.get("status") == "active"]
-    soon = (today + timedelta(days=60)).isoformat()
-    amc = {"active_contracts": len(active), "yearly_income": round(sum(_f(c.get("annual_value")) for c in active)),
-           "renewals_due_60d": sum(1 for c in active if (c.get("end_date") or "9999") <= soon)}
+    active = [c for c in await view(db, await db.amc_contracts.find({}).to_list(None), today) if c["status"] == "active"]
+    amc = {"active_contracts": len(active), "yearly_income": round(sum(_f(c.get("annual_value")) for c in active)), "renewals_due_60d": sum(1 for c in active if not c["renewed"] and (c["days_left"] or 0) <= 60)}
 
-    return {"generated_at": _now().isoformat(), "period": {"months": months, "from": start, "to": today.isoformat(), "month_keys": month_keys},
+    return {"generated_at": _now().isoformat(), "period": {"months": months, "from": start, "to": today.isoformat(), "month_keys": keys},
             "kpis": kpis, "growth": monthly, "capacity": {"monthly": monthly, "system_mix": system_mix}, "pipeline": pipeline,
             "branches": branches, "cash": cash, "amc": amc}
 
@@ -283,7 +193,7 @@ def create_router(db, get_current_user, require_role, create_audit_log, jwt_secr
             raise HTTPException(status_code=404, detail=f"{what.capitalize()} not found")
 
     async def _company() -> Dict[str, Any]:
-        c = await db.company_profiles.find_one({"is_active": True}) or await db.company_profiles.find_one({}) or {}
+        c = await company_of(db)
         return {"name": c.get("company_name") or "Sensoper", "logo_url": c.get("logo_url"), "tagline": c.get("tagline")}
 
     async def _entries(inv_id: str) -> List[Dict[str, Any]]:
@@ -499,14 +409,10 @@ def create_router(db, get_current_user, require_role, create_audit_log, jwt_secr
             raise HTTPException(status_code=401, detail="Please sign in again")
         return inv
 
-    def _client_ip(request: Request) -> str:
-        fwd = request.headers.get("x-forwarded-for", "")
-        return (fwd.split(",")[0].strip() if fwd else "") or (request.client.host if request.client else "")
-
     @router.post("/investor/auth/login")
     async def investor_login(body: InvestorLogin, request: Request, response: Response):
         email = (body.email or "").strip().lower()
-        ip = _client_ip(request)
+        ip = client_ip(request)
         since = _now() - timedelta(minutes=TRY_WINDOW_MIN)
         tries = await db.investor_login_attempts.count_documents({"email": email, "at": {"$gte": since}})
         if tries >= MAX_TRIES:

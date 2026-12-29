@@ -138,7 +138,7 @@ class TestDirectSaleLocationScoping:
         sale_id = r.json()["id"]
         inv = r.json()["invoice_number"]
         try:
-            expected_prefix = f"SOC-{loc['code']}/"
+            expected_prefix = f"SOC-{loc['code']}/" if loc.get("code") else "SOC/"
             assert inv.startswith(expected_prefix), f"invoice {inv} not scoped with {expected_prefix}"
             g = client.get(f"{API}/sales/{sale_id}", timeout=30)
             assert g.status_code == 200, g.text[:300]

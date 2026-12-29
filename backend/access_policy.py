@@ -69,7 +69,7 @@ SECTIONS: List[Dict[str, Any]] = [
               options=[_opt("can_approve_deletion", "Approve deletion requests", "Say yes to a request to delete a project.")]),
         _page("module_customer_offers", "Customer offers", "Offers on customers’ dashboards and who to call back.", actions=(V, C, E, D),
               manager=(V, C, E, D)),
-        _page("module_leads", "Leads", "Every enquiry in one place — calls, walk-ins, WhatsApp, referrals and the website — with follow-ups and owners.",
+        _page("module_leads", "Leads", "Every enquiry in one place: calls, walk-ins, WhatsApp, referrals and the website, with follow-ups and owners.",
               staff=(V, C, E), manager=(V, C, E, D, X),
               options=[_opt("can_see_all_leads", "See everyone's leads", "Without it, people see the leads given to them, the ones they added and the ones nobody has taken.")]),
         _page("module_material_quotes", "Material quotations", "Itemised price quotes for panels, inverters, cables and other material, with a PDF and a one-click sale.",
@@ -82,7 +82,7 @@ SECTIONS: List[Dict[str, Any]] = [
         _page("module_direct_sales", "Direct sales", "Counter and B2B sales with GST invoices.", staff=(V, C), manager=(V, C, E, X)),
         _page("module_ecommerce", "Online orders", "Marketplace products and orders.", manager=(V, C, E, D, X)),
         _page("module_amc", "AMC & service", "Maintenance contracts, visits, offers and quotes.", manager=(V, C, E, X)),
-        _page("module_support", "Customer support", "Problems and requests from any Sensoper customer — tickets, SLA and ratings.",
+        _page("module_support", "Customer support", "Problems and requests from any Sensoper customer, with reply times and ratings.",
               manager=(V, C, E, X)),
     ]},
     {"id": "stock", "label": "Stock & purchase", "pages": [
@@ -90,7 +90,7 @@ SECTIONS: List[Dict[str, Any]] = [
         _page("module_kits", "Solution kits", "Ready-made material bundles.", actions=(V, C, E, D), manager=(V, C, E, D)),
         _page("module_purchase_inbound", "Purchases", "Purchase requests with vendor quotes, and purchase orders from order to stock.", manager=(V, C, E, X),
               options=[_opt("can_approve_purchase", "Approve purchase orders", "Approve / Reject on a pending PO."),
-                       _opt("can_select_quote", "Choose the vendor quote", "Pick the winning quote on a purchase request — this makes the PO.")]),
+                       _opt("can_select_quote", "Choose the vendor quote", "Pick the winning quote on a purchase request. This makes the PO.")]),
         _page("module_delivery_outbound", "Deliveries", "Material sent to sites.", manager=(V, C, E, X)),
         _page("module_returns", "Brand returns", "Material going back to suppliers.", manager=(V, C, E, D, X)),
         _page("module_vendors", "Vendors", "Supplier directory, ratings, tags and scorecards.", manager=(V, C, E, D, X)),
@@ -396,6 +396,7 @@ def option(key):
 rule("GET", "/api/attendance/team", option("can_view_team_attendance"))
 rule("GET", "/api/attendance/register", option("can_view_team_attendance"))
 rule("PUT", "/api/attendance/{record_id}", option("can_view_team_attendance"))
+rule("POST", "/api/attendance/manual", option("can_view_team_attendance"))
 rule("GET", "/api/daily-reports/team", option("can_review_daily_reports"))
 rule("PUT", "/api/daily-reports/{report_id}/review", option("can_review_daily_reports"))
 rule("POST", "/api/projects/{project_id}/approve", option("can_approve_quotation"))
@@ -403,6 +404,7 @@ rule("POST", "/api/projects/{project_id}/reject", option("can_approve_quotation"
 rule("PUT", "/api/projects/{project_id}/status", option("can_approve_quotation"))
 rule("POST", "/api/projects/{project_id}/complete", option("can_complete_project"))
 rule("POST", "/api/projects/{project_id}/invoice", option("can_make_invoice"))
+rule("POST", "/api/projects/{project_id}/invoice/cancel", option("can_make_invoice"))
 rule("PUT", "/api/projects/{project_id}/margin", option("can_set_margin"))
 rule("DELETE", "/api/projects/{project_id}/force", option("can_delete_project"))
 rule("PUT", "/api/projects/{project_id}/reference", option("can_approve_quotation"))
@@ -451,12 +453,13 @@ for m, pat in [("GET", "/api/inventory/items*"), ("GET", "/api/inventory/alerts"
                ("GET", "/api/vendors/price-history"), ("GET", "/api/vendors/tags"), ("GET", "/api/brands"), ("GET", "/api/procurement/settings"),
                ("GET", "/api/hr/shifts"), ("GET", "/api/hr/covers"), ("GET", "/api/hr/roster"), ("GET", "/api/hr/settings"),
                ("PUT,DELETE", "/api/calendar/events/{event_id}"), ("GET", "/api/payroll/me"), ("GET", "/api/payroll/me/payslip/{month}"),
-               ("GET", "/api/users/directory")]:
+               ("GET", "/api/users/directory"), ("*", "/api/data-check*")]:        # the data check is for admins (the code checks)
     rule(m, pat, None)
 
 # pages
 rule("GET", "/api/dashboard/ceo", page("module_ceo_dashboard", V))
 rule("GET", "/api/reports/ceo", page("module_ceo_dashboard", V))
+rule("GET", "/api/dashboard/health/score", page("module_ceo_dashboard", V))
 rule("GET", "/api/dashboard/health/history", page("module_ceo_dashboard", V))
 rule("POST", "/api/dashboard/health/snapshot", page("module_ceo_dashboard", V))
 rule("POST", "/api/attendance/check-*", page("module_attendance", C))
@@ -485,6 +488,8 @@ rule("POST", "/api/projects/{project_id}/*", page("module_projects", E))
 rule("PUT", "/api/projects/{project_id}/*", page("module_projects", E))
 rule("DELETE", "/api/projects/{project_id}/*", page("module_projects", E))
 rule("POST", "/api/payments", page("module_projects", E))
+rule("POST", "/api/payments/{payment_id}/void", page("module_credits", D))
+rule("GET", "/api/payments/project/*", None)                    # shown on the project page, to whoever can open the project
 
 rule("GET", "/api/approvals/inbox*", page("module_approvals", V))
 rule("POST", "/api/approvals/inbox/*", page("module_approvals", E))
@@ -531,6 +536,8 @@ rule("GET", "/api/purchase-requests*", page("module_purchase_inbound", V))
 rule("POST", "/api/purchase-requests", page("module_purchase_inbound", C))
 rule("*", "/api/purchase-requests*", page("module_purchase_inbound", E))
 rule("POST", "/api/pricelist/items/*", page("module_pricelist", E))
+rule("POST", "/api/pricelist/bulk", page("module_pricelist", E))
+rule("POST", "/api/pricelist/normalise-categories", page("module_pricelist", E))
 rule("*", "/api/pricelist*", page("module_pricelist"))
 rule("*", "/api/pricing-slabs*", page("module_pricelist"))
 rule("*", "/api/catalogue*", page("module_pricelist"))
@@ -539,6 +546,7 @@ rule("GET", "/api/org-structure", page("module_org", V))
 rule("PUT", "/api/hr/settings", page("module_hr", E, grant=False))   # admin only (code checks)
 for _p in ("openings", "candidates", "covers", "shifts"):
     rule("POST", f"/api/hr/{_p}", page("module_hr", C))
+rule("POST", "/api/hr/leave*", page("module_attendance", C))          # everyone's own leave
 rule("POST", "/api/hr/*", page("module_hr", E))
 rule("*", "/api/hr*", page("module_hr"))
 rule("PUT", "/api/payroll/settings", page("module_payroll", E, grant=False))   # admin only (code checks)
@@ -553,6 +561,7 @@ rule("*", "/api/helpdesk*", page("module_helpdesk", C))      # handlers are name
 rule("GET", "/api/calendar", page("module_calendar", V))
 rule("GET", "/api/calendar/people", page("module_calendar", V))
 rule("POST", "/api/calendar/events", page("module_calendar", C))
+rule("POST", "/api/partners/payments/{payment_id}/void", page("module_partners", E))
 rule("*", "/api/partners/tags*", page("module_partners", E, grant=False))
 rule("POST", "/api/partners/{partner_id}/*", page("module_partners", E))
 rule("POST", "/api/partners/assignments/*", page("module_partners", E))
@@ -562,10 +571,15 @@ rule("GET", "/api/assets/reports/*", page("module_assets", X))
 rule("POST", "/api/assets/{asset_id}/documents", page("module_assets", E, grant=False))
 rule("DELETE", "/api/assets/{asset_id}/documents/*", page("module_assets", E, grant=False))
 rule("PUT", "/api/assets/{asset_id}", page("module_assets", E, grant=False))
+rule("POST", "/api/assets/{asset_id}/status", page("module_assets", E, grant=False))          # lost, scrapped, sold: a manager says so
 rule("POST", "/api/assets/{asset_id}/*", page("module_assets", E))
 rule("*", "/api/assets*", page("module_assets"))
 
 rule("POST", "/api/credits/{credit_id}/pay", page("module_credits", E))
+rule("POST", "/api/credits/{credit_id}/write-off", page("module_credits", D))
+rule("POST", "/api/credits/{credit_id}/move-to-project", page("module_credits", E))
+rule("POST", "/api/accounts/receipts/void", page("module_credits", D))
+rule("POST", "/api/accounts/{entry_id}/to-receipt", page("module_credits", E))
 rule("PUT", "/api/credits*", page("module_credits", E))
 rule("*", "/api/credits*", page("module_credits"))
 rule("*", "/api/accounts*", page("module_credits"))

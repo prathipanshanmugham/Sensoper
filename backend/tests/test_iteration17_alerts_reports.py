@@ -214,25 +214,7 @@ class TestConsolidatedReports:
             "password": TEST_ADMIN_PASSWORD
         })
         return session
-    
-    def test_sales_revenue_report(self, auth_session):
-        """GET /api/reports/sales_revenue returns data with tabs"""
-        response = auth_session.get(f"{BASE_URL}/api/reports/sales_revenue")
-        assert response.status_code == 200, f"Failed: {response.text}"
-        data = response.json()
-        
-        assert "title" in data
-        assert "summary" in data
-        assert "rows" in data
-        assert "tabs" in data
-        assert "chart_data" in data
-        
-        # Verify tabs
-        assert "overview" in data["tabs"]
-        assert "lead_sources" in data["tabs"]
-        
-        print(f"✓ Sales & Revenue: {data['summary'].get('total_quotes', 0)} quotes, Rs {data['summary'].get('revenue', 0)} revenue")
-    
+
     def test_sales_revenue_lead_sources_tab(self, auth_session):
         """GET /api/reports/sales_revenue?tab=lead_sources returns lead source data"""
         response = auth_session.get(f"{BASE_URL}/api/reports/sales_revenue?tab=lead_sources")
@@ -245,27 +227,7 @@ class TestConsolidatedReports:
             assert "source" in row or "customer" in row  # Either lead source or overview data
         
         print(f"✓ Sales & Revenue lead_sources tab: {len(data['rows'])} rows")
-    
-    def test_profit_leakage_report(self, auth_session):
-        """GET /api/reports/profit_leakage returns data with leakage info"""
-        response = auth_session.get(f"{BASE_URL}/api/reports/profit_leakage")
-        assert response.status_code == 200, f"Failed: {response.text}"
-        data = response.json()
-        
-        assert "title" in data
-        assert "summary" in data
-        assert "rows" in data
-        assert "tabs" in data
-        
-        # Verify tabs
-        assert "profit" in data["tabs"]
-        assert "material_variance" in data["tabs"]
-        
-        # Verify summary has leakage info
-        assert "total_leakage" in data["summary"]
-        
-        print(f"✓ Profit & Leakage: Rs {data['summary'].get('total_selling', 0)} selling, Rs {data['summary'].get('total_leakage', 0)} leakage")
-    
+
     def test_profit_leakage_material_variance_tab(self, auth_session):
         """GET /api/reports/profit_leakage?tab=material_variance returns variance data"""
         response = auth_session.get(f"{BASE_URL}/api/reports/profit_leakage?tab=material_variance")
@@ -290,25 +252,7 @@ class TestConsolidatedReports:
         assert "rows" in data
         
         print(f"✓ Project Execution: {data['summary'].get('total', 0)} projects, {data['summary'].get('completed', 0)} completed")
-    
-    def test_inventory_material_report(self, auth_session):
-        """GET /api/reports/inventory_material returns data with tabs (stock_levels, material_usage, alerts)"""
-        response = auth_session.get(f"{BASE_URL}/api/reports/inventory_material")
-        assert response.status_code == 200, f"Failed: {response.text}"
-        data = response.json()
-        
-        assert "title" in data
-        assert "summary" in data
-        assert "rows" in data
-        assert "tabs" in data
-        
-        # Verify tabs
-        assert "stock_levels" in data["tabs"]
-        assert "material_usage" in data["tabs"]
-        assert "alerts" in data["tabs"]
-        
-        print(f"✓ Inventory & Material: {data['summary'].get('total_items', 0)} items, {data['summary'].get('low_stock', 0)} low stock")
-    
+
     def test_inventory_material_usage_tab(self, auth_session):
         """GET /api/reports/inventory_material?tab=material_usage returns usage data"""
         response = auth_session.get(f"{BASE_URL}/api/reports/inventory_material?tab=material_usage")

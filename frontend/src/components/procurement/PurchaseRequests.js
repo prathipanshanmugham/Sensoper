@@ -16,7 +16,7 @@ import { useLiveRefresh } from '../../lib/liveSync';
 import VendorPicker from './VendorPicker';
 import { Chip, Empty, Field, FileAttach, Loading, Stars, Tile, Tiles, addDaysISO, errText, fmtDate, inputCls, inr, inrShort, todayISO } from '../kit/PageBits';
 
-import { confirmAction } from '../kit/confirm';
+import { askReason, confirmAction } from '../kit/confirm';
 const STATUS = { open: ['Waiting for quotes', 'amber'], quoting: ['Getting quotes', 'blue'], ordered: ['PO made', 'green'], cancelled: ['Cancelled', 'slate'] };
 const blankLine = () => ({ name: '', qty: '', unit: 'no', inventory_item_id: null, specs: '' });
 
@@ -28,12 +28,12 @@ function ItemLine({ line, items, onChange, onRemove, index }) {
     <div className="grid grid-cols-[1fr_5.5rem_auto] items-start gap-2" data-testid={`pr-line-${index}`}>
       <div className="relative">
         <Input value={line.name} onChange={(e) => { onChange({ ...line, name: e.target.value, inventory_item_id: null }); setOpen(true); }} onBlur={() => setTimeout(() => setOpen(false), 150)}
-          placeholder="Item — type to pick from stock" className="h-11" data-testid={`pr-line-name-${index}`} />
+          placeholder="Item. Type to pick from stock" className="h-11" data-testid={`pr-line-name-${index}`} />
         {line.inventory_item_id && <span className="absolute right-2 top-1/2 -translate-y-1/2"><Chip tone="green">in stock list</Chip></span>}
         {open && hits.length > 0 && (
           <ul className="absolute z-50 mt-1 max-h-56 w-full overflow-y-auto rounded-lg border border-slate-200 bg-white shadow-lg">
             {hits.map((i) => <li key={i.id}><button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => { onChange({ ...line, name: i.name, inventory_item_id: i.id }); setOpen(false); }}
-              className="w-full px-3 py-2 text-left text-sm hover:bg-emerald-50">{i.name} <span className="text-xs text-slate-400">{i.sku_code} · {i.quantity} in stock</span></button></li>)}
+              className="w-full px-3 py-2 text-left text-sm hover:bg-emerald-50">{i.name} <span className="text-xs text-slate-400">{i.sku_code}, {i.quantity} in stock</span></button></li>)}
           </ul>
         )}
       </div>
@@ -59,7 +59,7 @@ function NewRequestDialog({ open, onOpenChange, onCreated }) {
     setSaving(true);
     try {
       const r = await procurementAPI.create({ ...f, needed_by: f.needed_by || null, lines: lines.map((l) => ({ ...l, qty: Number(l.qty) })) });
-      toast.success(`${r.data.number} made — now add the vendors' quotes`); onCreated(r.data); onOpenChange(false);
+      toast.success(`${r.data.number} made. Now add the vendors' quotes`); onCreated(r.data); onOpenChange(false);
     } catch (e) { toast.error(errText(e, 'Could not save')); } finally { setSaving(false); }
   };
   return (
@@ -111,7 +111,7 @@ function QuoteDialog({ pr, quote, open, onOpenChange, onSaved }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[92vh] max-w-xl overflow-y-auto" data-testid="pr-quote-dialog">
-        <DialogHeader><DialogTitle>{quote ? `Edit quote — ${quote.vendor_name}` : 'Add a vendor quote'}</DialogTitle><DialogDescription>Prices before GST. Leave a price blank if they can't supply that item.</DialogDescription></DialogHeader>
+        <DialogHeader><DialogTitle>{quote ? `Edit quote: ${quote.vendor_name}` : 'Add a vendor quote'}</DialogTitle><DialogDescription>Prices before GST. Leave a price blank if they can't supply that item.</DialogDescription></DialogHeader>
         <div className="space-y-3">
           <Field label="Vendor *">
             <VendorPicker value={f.vendor_id || ''} vendors={vendors} exclude={quotedIds} testid="pr-quote-vendor"
@@ -122,7 +122,7 @@ function QuoteDialog({ pr, quote, open, onOpenChange, onSaved }) {
           <div className="space-y-2">
             {pr.lines.map((ln, i) => (
               <div key={i} className="grid grid-cols-[1fr_6.5rem_4.5rem] items-end gap-2">
-                <div className="min-w-0 pb-2 text-sm"><p className="truncate font-medium text-slate-800">{ln.name}</p><p className="text-[11px] text-slate-500">{ln.qty} {ln.unit || 'no'}{pr.last_paid?.[i] ? ` · last paid ${inr(pr.last_paid[i].price)}` : ''}</p></div>
+                <div className="min-w-0 pb-2 text-sm"><p className="truncate font-medium text-slate-800">{ln.name}</p><p className="text-[11px] text-slate-500">{ln.qty} {ln.unit || 'no'}{pr.last_paid?.[i] ? `, last paid ${inr(pr.last_paid[i].price)}` : ''}</p></div>
                 <Field label="Price / unit"><Input type="number" inputMode="decimal" min="0" value={f.lines[i]?.unit_price ?? ''} onChange={(e) => setLine(i, 'unit_price', e.target.value)} className="h-11" data-testid={`pr-quote-price-${i}`} /></Field>
                 <Field label="GST %"><Input type="number" inputMode="decimal" min="0" max="28" value={f.lines[i]?.gst_pct ?? 18} onChange={(e) => setLine(i, 'gst_pct', e.target.value)} className="h-11" /></Field>
               </div>
@@ -160,7 +160,7 @@ function ChooseDialog({ pr, row, onOpenChange, onDone }) {
     setBusy(true);
     try {
       const r = await procurementAPI.select(pr.id, { quote_id: row.id, reason: reason.trim() || null, expected_delivery: exp || null });
-      toast.success(`Purchase order ${r.data.po_number} made — waiting for approval`); onDone(r.data); onOpenChange(false);
+      toast.success(`Purchase order ${r.data.po_number} made. Waiting for approval`); onDone(r.data); onOpenChange(false);
     } catch (e) { toast.error(errText(e, 'Could not choose this quote')); } finally { setBusy(false); }
   };
   return (
@@ -172,7 +172,7 @@ function ChooseDialog({ pr, row, onOpenChange, onDone }) {
             <Tile label="Landed cost" value={inr(row.landed_total)} sub={`${row.delivery_days ?? '—'} days delivery`} />
             <Tile label="vs average quote" value={vsAvg >= 0 ? `${inr(vsAvg)} less` : `${inr(-vsAvg)} more`} tone={vsAvg >= 0 ? 'good' : 'warn'} sub={`highest ${inr(c.highest_total)}`} />
           </div>
-          {short && <p className="rounded-lg bg-amber-50 px-3 py-2 text-amber-900">Only {pr.quote_count} quote{pr.quote_count === 1 ? '' : 's'} — the rule is {pr.min_quotes}. {isAdmin ? 'As an admin you can go ahead with a reason.' : 'Get more quotes first.'}</p>}
+          {short && <p className="rounded-lg bg-amber-50 px-3 py-2 text-amber-900">Only {pr.quote_count} quote{pr.quote_count === 1 ? '' : 's'}. The rule is {pr.min_quotes}. {isAdmin ? 'As an admin you can go ahead with a reason.' : 'Get more quotes first.'}</p>}
           {!cheapest && <p className="rounded-lg bg-amber-50 px-3 py-2 text-amber-900">This isn't the cheapest quote. Say why you chose it.</p>}
           {needReason && <Field label="Why this vendor? *"><textarea rows={2} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Faster delivery, better quality, longer credit…" className="w-full rounded-md border border-slate-200 p-2 text-sm outline-none focus:border-emerald-400" data-testid="pr-choose-reason" /></Field>}
           <Field label="Expected delivery"><input type="date" value={exp} onChange={(e) => setExp(e.target.value)} className={inputCls} /></Field>
@@ -193,7 +193,7 @@ function RequestSheet({ prId, onOpenChange, onChanged, canEdit, canChoose }) {
   useLiveRefresh(['purchases'], load);
   const changed = (data) => { if (data?.id) setPr(data); else load(); onChanged?.(); };
   const removeQuote = async (q) => { if (!await confirmAction(`Remove ${q.vendor_name}'s quote?`)) return; try { changed((await procurementAPI.removeQuote(pr.id, q.id)).data); } catch (e) { toast.error(errText(e)); } };
-  const cancel = async () => { const r = window.prompt('Why cancel this request?'); if (r === null) return; try { await procurementAPI.cancel(pr.id, r); changed(); load(); } catch (e) { toast.error(errText(e)); } };
+  const cancel = async () => { const r = await askReason({ title: `Cancel ${pr.number}?`, confirmLabel: 'Cancel request', cancelLabel: 'Keep it', placeholder: 'Not needed any more' }); if (r === null) return; try { await procurementAPI.cancel(pr.id, r); changed(); load(); } catch (e) { toast.error(errText(e)); } };
   const open = pr && ['open', 'quoting'].includes(pr.status);
   const c = pr?.comparison;
   const rowsById = useMemo(() => Object.fromEntries((c?.rows || []).map((r) => [r.id, r])), [c]);
@@ -203,13 +203,13 @@ function RequestSheet({ prId, onOpenChange, onChanged, canEdit, canChoose }) {
         {!pr ? <Loading /> : (
           <div className="space-y-4">
             <SheetHeader className="space-y-1 text-left">
-              <SheetTitle className="flex flex-wrap items-center gap-2">{pr.number} · {pr.title}<Chip tone={STATUS[pr.status][1]}>{STATUS[pr.status][0]}</Chip></SheetTitle>
-              <SheetDescription>{pr.needed_by ? `Needed by ${fmtDate(pr.needed_by)} · ` : ''}asked by {pr.created_by_name} on {fmtDate(pr.created_at)}{pr.notes ? ` · ${pr.notes}` : ''}</SheetDescription>
+              <SheetTitle className="flex flex-wrap items-center gap-2">{pr.number}, {pr.title}<Chip tone={STATUS[pr.status][1]}>{STATUS[pr.status][0]}</Chip></SheetTitle>
+              <SheetDescription>{pr.needed_by ? `Needed by ${fmtDate(pr.needed_by)}, ` : ''}asked by {pr.created_by_name} on {fmtDate(pr.created_at)}{pr.notes ? `, ${pr.notes}` : ''}</SheetDescription>
             </SheetHeader>
             {pr.status === 'ordered' && (
               <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900" data-testid="pr-ordered">
-                <p><b>{pr.selected_vendor}</b> chosen by {pr.selected_by} · PO <Link to="/dashboard/purchase-inbound?tab=orders" className="font-semibold underline">{pr.po_number}</Link></p>
-                {pr.savings && <p className="mt-0.5">{pr.savings.vs_average > 0 ? `${inr(pr.savings.vs_average)} below the average quote` : 'At or above the average quote'} · {pr.savings.was_cheapest ? 'the cheapest quote' : `not the cheapest — ${pr.selection_reason}`}</p>}
+                <p><b>{pr.selected_vendor}</b> chosen by {pr.selected_by}, PO <Link to="/dashboard/purchase-inbound?tab=orders" className="font-semibold underline">{pr.po_number}</Link></p>
+                {pr.savings && <p className="mt-0.5">{pr.savings.vs_average > 0 ? `${inr(pr.savings.vs_average)} below the average quote` : 'At or above the average quote'}, {pr.savings.was_cheapest ? 'the cheapest quote' : `not the cheapest: ${pr.selection_reason}`}</p>}
               </div>
             )}
             {pr.status === 'cancelled' && <p className="rounded-xl bg-slate-100 p-3 text-sm text-slate-700">Cancelled{pr.cancel_reason ? `: ${pr.cancel_reason}` : ''}</p>}
@@ -231,8 +231,8 @@ function RequestSheet({ prId, onOpenChange, onChanged, canEdit, canChoose }) {
                       </div>
                       <div className="mt-1 flex flex-wrap gap-1">{c.cheapest_id === q.id && <Chip tone="green"><TrendingDown className="h-3 w-3" />Cheapest</Chip>}{c.recommended_id === q.id && c.recommended_id !== c.cheapest_id && <Chip tone="blue"><Award className="h-3 w-3" />Best value</Chip>}{r.low_rating && <Chip tone="amber">low rating</Chip>}</div>
                       <ul className="mt-2 space-y-0.5 text-xs">{pr.lines.map((ln, i) => { const p = q.lines[i]?.unit_price; const best = c.line_best[i]?.best_quote_id === q.id; return (
-                        <li key={i} className="flex justify-between gap-2"><span className="min-w-0 truncate text-slate-600">{ln.name} × {ln.qty}</span><span className={`shrink-0 tabular-nums ${best ? 'font-semibold text-emerald-800' : 'text-slate-800'}`}>{p ? `${inr(p)}${best ? ' · lowest' : ''}` : "can't supply"}</span></li>); })}</ul>
-                      <p className="mt-1 text-[11px] text-slate-500">{q.delivery_days != null ? `${q.delivery_days} days delivery` : 'delivery not given'}{q.freight ? ` · freight ${inr(q.freight)}` : ''}{q.payment_terms ? ` · ${q.payment_terms}` : ''}{q.attachment ? ' · ' : ''}{q.attachment && <a href={uploadAPI.getFileUrl(q.attachment)} target="_blank" rel="noreferrer" className="text-emerald-700 underline">their quote</a>}</p>
+                        <li key={i} className="flex justify-between gap-2"><span className="min-w-0 truncate text-slate-600">{ln.name} × {ln.qty}</span><span className={`shrink-0 tabular-nums ${best ? 'font-semibold text-emerald-800' : 'text-slate-800'}`}>{p ? `${inr(p)}${best ? ', lowest' : ''}` : "can't supply"}</span></li>); })}</ul>
+                      <p className="mt-1 text-[11px] text-slate-500">{q.delivery_days != null ? `${q.delivery_days} days delivery` : 'delivery not given'}{q.freight ? `, freight ${inr(q.freight)}` : ''}{q.payment_terms ? `, ${q.payment_terms}` : ''}{q.attachment ? ', ' : ''}{q.attachment && <a href={uploadAPI.getFileUrl(q.attachment)} target="_blank" rel="noreferrer" className="text-emerald-700 underline">their quote</a>}</p>
                       {open && canEdit && <div className="mt-2 flex items-center gap-2">
                         {canChoose && <Button size="sm" className="h-9 gap-1 bg-emerald-600 text-white hover:bg-emerald-700" disabled={!r.complete} onClick={() => setChoose(r)} data-testid={`pr-choose-m-${q.id}`}><Check className="h-4 w-4" />Choose</Button>}
                         <Button size="sm" variant="ghost" className="h-9 gap-1 text-xs" onClick={() => setQuoteDlg({ quote: q })}><Pencil className="h-3.5 w-3.5" />Edit</Button>
@@ -258,7 +258,7 @@ function RequestSheet({ prId, onOpenChange, onChanged, canEdit, canChoose }) {
                 <tbody className="divide-y divide-slate-100">
                   {pr.lines.map((ln, i) => (
                     <tr key={i}>
-                      <td className="sticky left-0 bg-white p-2"><span className="block font-medium text-slate-800">{ln.name}</span><span className="text-[11px] text-slate-500">{ln.qty} {ln.unit || 'no'}{pr.last_paid?.[i] ? ` · last ${inr(pr.last_paid[i].price)} (${pr.last_paid[i].vendor})` : ''}</span></td>
+                      <td className="sticky left-0 bg-white p-2"><span className="block font-medium text-slate-800">{ln.name}</span><span className="text-[11px] text-slate-500">{ln.qty} {ln.unit || 'no'}{pr.last_paid?.[i] ? `, last ${inr(pr.last_paid[i].price)} (${pr.last_paid[i].vendor})` : ''}</span></td>
                       {pr.quotes.map((q) => { const p = q.lines[i]?.unit_price; const best = c.line_best[i]?.best_quote_id === q.id; return (
                         <td key={q.id} className={`p-2 text-right tabular-nums ${best ? 'bg-emerald-50 font-semibold text-emerald-900' : ''}`}>{p ? inr(p) : <span className="text-slate-400">can't supply</span>}{best && <span className="block text-[10px] font-medium">lowest</span>}</td>); })}
                     </tr>
@@ -270,7 +270,7 @@ function RequestSheet({ prId, onOpenChange, onChanged, canEdit, canChoose }) {
                       <td key={q.id} className="p-2 text-right tabular-nums" data-testid={`pr-total-${q.id}`}>{r.complete ? inr(r.landed_total) : <span className="text-amber-700">incomplete</span>}
                         <span className="mt-0.5 flex flex-wrap justify-end gap-1">{c.cheapest_id === q.id && <Chip tone="green"><TrendingDown className="h-3 w-3" />Cheapest</Chip>}{c.recommended_id === q.id && c.recommended_id !== c.cheapest_id && <Chip tone="blue"><Award className="h-3 w-3" />Best value</Chip>}{r.low_rating && <Chip tone="amber">low rating</Chip>}</span></td>); })}
                   </tr>
-                  <tr className="text-slate-600"><td className="sticky left-0 bg-white p-2">Delivery · terms</td>{pr.quotes.map((q) => <td key={q.id} className="p-2 text-right text-xs">{q.delivery_days != null ? `${q.delivery_days} days` : '—'}{q.payment_terms ? ` · ${q.payment_terms}` : ''}{q.valid_until ? <span className="block text-slate-400">valid to {fmtDate(q.valid_until)}</span> : null}{q.attachment && <a href={uploadAPI.getFileUrl(q.attachment)} target="_blank" rel="noreferrer" className="block text-emerald-700 underline">their quote</a>}</td>)}</tr>
+                  <tr className="text-slate-600"><td className="sticky left-0 bg-white p-2">Delivery, terms</td>{pr.quotes.map((q) => <td key={q.id} className="p-2 text-right text-xs">{q.delivery_days != null ? `${q.delivery_days} days` : '—'}{q.payment_terms ? `, ${q.payment_terms}` : ''}{q.valid_until ? <span className="block text-slate-400">valid to {fmtDate(q.valid_until)}</span> : null}{q.attachment && <a href={uploadAPI.getFileUrl(q.attachment)} target="_blank" rel="noreferrer" className="block text-emerald-700 underline">their quote</a>}</td>)}</tr>
                   {open && canEdit && (
                     <tr><td className="sticky left-0 bg-white p-2" />{pr.quotes.map((q) => (
                       <td key={q.id} className="p-2 text-right">
@@ -283,7 +283,7 @@ function RequestSheet({ prId, onOpenChange, onChanged, canEdit, canChoose }) {
                   )}
                 </tbody>
               </table>
-              {pr.quotes.length === 0 && <p className="p-4 text-center text-sm text-slate-500">No quotes yet — call or message at least {pr.min_quotes} vendors and add their prices.</p>}
+              {pr.quotes.length === 0 && <p className="p-4 text-center text-sm text-slate-500">No quotes yet. Call or message at least {pr.min_quotes} vendors and add their prices.</p>}
             </div>
             {open && canEdit && (
               <div className="flex flex-wrap gap-2">
@@ -362,14 +362,14 @@ export default function PurchaseRequests({ openId, onOpen }) {
         <div className="grid grid-cols-1 gap-2 lg:grid-cols-2">
           {rows.map((r) => (
             <button key={r.id} type="button" onClick={() => onOpen(r.id)} className="rounded-xl border border-slate-200 bg-white p-3 text-left hover:border-emerald-300" data-testid={`pr-row-${r.id}`}>
-              <div className="flex flex-wrap items-center gap-2"><p className="font-medium text-slate-900">{r.number} · {r.title}</p><Chip tone={STATUS[r.status][1]}>{STATUS[r.status][0]}</Chip></div>
-              <p className="mt-0.5 text-xs text-slate-500">{r.lines.length} item{r.lines.length === 1 ? '' : 's'}{r.needed_by ? ` · needed by ${fmtDate(r.needed_by)}` : ''} · {r.created_by_name}</p>
+              <div className="flex flex-wrap items-center gap-2"><p className="font-medium text-slate-900">{r.number}, {r.title}</p><Chip tone={STATUS[r.status][1]}>{STATUS[r.status][0]}</Chip></div>
+              <p className="mt-0.5 text-xs text-slate-500">{r.lines.length} item{r.lines.length === 1 ? '' : 's'}{r.needed_by ? `, needed by ${fmtDate(r.needed_by)}` : ''}, {r.created_by_name}</p>
               <div className="mt-2 flex items-center gap-2 text-xs">
                 {['open', 'quoting'].includes(r.status) ? <>
                   <div className="h-1.5 w-24 rounded-full bg-slate-100"><div className="h-1.5 rounded-full bg-emerald-500" style={{ width: `${Math.min(100, (r.quote_count / r.min_quotes) * 100)}%` }} /></div>
                   <span className={r.quotes_short ? 'text-amber-700' : 'text-emerald-700'}>{r.quote_count}/{r.min_quotes} quotes</span>
                   {r.lowest_total && <span className="ml-auto text-slate-600">lowest {inr(r.lowest_total)}</span>}
-                </> : r.status === 'ordered' ? <span className="text-emerald-800">{r.selected_vendor} · {r.po_number}{r.savings?.vs_average > 0 ? ` · saved ${inr(r.savings.vs_average)}` : ''}</span> : null}
+                </> : r.status === 'ordered' ? <span className="text-emerald-800">{r.selected_vendor}, {r.po_number}{r.savings?.vs_average > 0 ? `, saved ${inr(r.savings.vs_average)}` : ''}</span> : null}
               </div>
             </button>
           ))}

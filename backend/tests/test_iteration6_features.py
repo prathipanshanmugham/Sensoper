@@ -565,7 +565,7 @@ class TestFullProjectWorkflow:
         print(f"✓ Step 3: Project submitted")
         
         # 4. Approve project
-        approve_response = admin_session.post(f"{BASE_URL}/api/projects/{project_id}/approve")
+        approve_response = admin_session.post(f"{BASE_URL}/api/projects/{project_id}/approve", json={"anyway": True})
         assert approve_response.status_code == 200
         print(f"✓ Step 4: Project approved")
         

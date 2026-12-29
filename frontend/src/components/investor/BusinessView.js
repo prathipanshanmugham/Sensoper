@@ -82,7 +82,7 @@ function HBars({ rows, valueKey, format, sub, colors, testid }) {
       {rows.map((r, i) => {
         const v = Number(r[valueKey]) || 0;
         return (
-          <li key={r.label} title={`${r.label}: ${format(v)}${sub ? ` · ${sub(r)}` : ''}`}>
+          <li key={r.label} title={`${r.label}: ${format(v)}${sub ? `, ${sub(r)}` : ''}`}>
             <div className="mb-1 flex items-baseline justify-between gap-2 text-xs">
               <span className="truncate text-slate-700">{r.label}</span>
               <span className="shrink-0 font-semibold tabular-nums text-slate-900">{format(v)}{sub && <span className="ml-1 font-normal text-slate-500">· {sub(r)}</span>}</span>
@@ -117,20 +117,20 @@ export default function BusinessView({ data, audience = 'admin' }) {
       {show('kpis') && (
         <Card title="Headline numbers" icon={TrendingUp} note={`For the ${periodText}. Won = approved or installed projects, plus direct sales.`} testid="bv-kpis">
           <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
-            <Tile label="Revenue" value={inrShort(k.revenue)} sub={`${inrShort(k.project_revenue)} projects · ${inrShort(k.direct_sales_revenue)} sales`} testid="kpi-revenue" />
+            <Tile label="Revenue" value={inrShort(k.revenue)} sub={`${inrShort(k.project_revenue)} projects, ${inrShort(k.direct_sales_revenue)} sales`} testid="kpi-revenue" />
             <Tile label="Gross margin" value={inrShort(k.gross_margin)} sub={`${k.margin_pct}% of revenue`} testid="kpi-margin" />
-            <Tile label="Projects won" value={k.projects_won.toLocaleString('en-IN')} sub={`${kw(k.kw_won)} · ${k.win_rate_pct}% of quotes`} testid="kpi-won" />
+            <Tile label="Projects won" value={k.projects_won.toLocaleString('en-IN')} sub={`${kw(k.kw_won)}, ${k.win_rate_pct}% of quotes`} testid="kpi-won" />
             <Tile label="Installed" value={kw(k.kw_installed)} sub={`${k.plants_installed} plant${k.plants_installed === 1 ? '' : 's'} switched on`} testid="kpi-installed" />
           </div>
           <p className="mt-3 rounded-lg bg-emerald-50 px-3 py-2 text-xs text-emerald-900">
-            Since the start: <b>{k.all_time.plants_installed}</b> plant{k.all_time.plants_installed === 1 ? '' : 's'} · <b>{kw(k.all_time.kw_installed)}</b> installed · <b>{inrShort(k.all_time.value_won)}</b> of projects won.
-            {' '}Average project {inrShort(k.avg_project_value)} · {inrShort(k.collected)} collected in this period.
+            Since the start: <b>{k.all_time.plants_installed}</b> plant{k.all_time.plants_installed === 1 ? '' : 's'}, <b>{kw(k.all_time.kw_installed)}</b> installed, <b>{inrShort(k.all_time.value_won)}</b> of projects won.
+            {' '}Average project {inrShort(k.avg_project_value)}, {inrShort(k.collected)} collected in this period.
           </p>
         </Card>
       )}
 
       {inv && (
-        <Card title={audience === 'investor' ? 'Your investment' : 'Investment'} icon={Landmark} note="Money in, payouts and your share — as recorded by the company." testid="bv-investment">
+        <Card title={audience === 'investor' ? 'Your investment' : 'Investment'} icon={Landmark} note="Money in, payouts and your share, as recorded by the company." testid="bv-investment">
           <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
             <Tile label="You put in" value={inrShort(inv.invested)} sub={inv.since ? `since ${dateLabel(inv.since)}` : 'nothing recorded yet'} testid="inv-invested" />
             <Tile label="Your share" value={inv.share_pct ? `${inv.share_pct}%` : '—'} sub="as agreed" testid="inv-share" />
@@ -148,7 +148,7 @@ export default function BusinessView({ data, audience = 'admin' }) {
               {inv.entries.slice(0, 12).map((e) => (
                 <li key={e.id} className="flex items-center gap-3 px-3 py-2 text-sm">
                   <span className={`h-2 w-2 shrink-0 rounded-full ${e.type === 'investment' ? 'bg-[#2a78d6]' : 'bg-[#eb6834]'}`} />
-                  <span className="min-w-0 flex-1"><span className="block text-slate-800">{e.type_label}</span><span className="block truncate text-[11px] text-slate-500">{dateLabel(e.date)}{e.note ? ` · ${e.note}` : ''}</span></span>
+                  <span className="min-w-0 flex-1"><span className="block text-slate-800">{e.type_label}</span><span className="block truncate text-[11px] text-slate-500">{dateLabel(e.date)}{e.note ? `, ${e.note}` : ''}</span></span>
                   <span className="font-semibold tabular-nums text-slate-900">{inr(e.amount)}</span>
                 </li>
               ))}
@@ -191,7 +191,7 @@ export default function BusinessView({ data, audience = 'admin' }) {
                 </AreaChart>
               </ResponsiveContainer>
             </div>
-            <p className="mt-1 text-xs text-slate-500">Now <b className="text-slate-800">{kw(cap.monthly.at(-1)?.kw_cumulative)}</b> · +{kw(cap.monthly.reduce((s, r) => s + r.kw_installed, 0))} in the {periodText}</p>
+            <p className="mt-1 text-xs text-slate-500">Now <b className="text-slate-800">{kw(cap.monthly.at(-1)?.kw_cumulative)}</b>, +{kw(cap.monthly.reduce((s, r) => s + r.kw_installed, 0))} in the {periodText}</p>
             {cap.system_mix?.length > 0 && (
               <div className="mt-4">
                 <p className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-slate-500"><PieChart className="h-3.5 w-3.5" />Won by system type</p>
@@ -205,14 +205,14 @@ export default function BusinessView({ data, audience = 'admin' }) {
         {show('pipeline') && (
           <Card title="Pipeline today" icon={Layers} note="Every live project by stage, with its size and value" testid="bv-pipeline">
             <HBars rows={data.pipeline.map((p) => ({ ...p, label: p.label }))} valueKey="count" format={(v) => `${v} project${v === 1 ? '' : 's'}`}
-              sub={(r) => `${kw(r.kw)} · ${inrShort(r.value)}`} colors={STAGE} testid="bv-pipeline-bars" />
+              sub={(r) => `${kw(r.kw)}, ${inrShort(r.value)}`} colors={STAGE} testid="bv-pipeline-bars" />
             <p className="mt-3 text-[11px] text-slate-500">Leads are site visits still being written; Quoted are waiting for approval.</p>
           </Card>
         )}
 
         {show('branches') && (
           <Card title="By branch" icon={Building2} note={`Value of projects won in the ${periodText}`} testid="bv-branches">
-            {data.branches.length ? <HBars rows={data.branches.map((b) => ({ ...b, label: b.branch }))} valueKey="value" format={inrShort} sub={(r) => `${kw(r.kw)} · ${r.projects} project${r.projects === 1 ? '' : 's'}`} testid="bv-branch-bars" />
+            {data.branches.length ? <HBars rows={data.branches.map((b) => ({ ...b, label: b.branch }))} valueKey="value" format={inrShort} sub={(r) => `${kw(r.kw)}, ${r.projects} project${r.projects === 1 ? '' : 's'}`} testid="bv-branch-bars" />
               : <p className="py-6 text-center text-sm text-slate-400">No projects won in this period.</p>}
           </Card>
         )}
@@ -228,12 +228,12 @@ export default function BusinessView({ data, audience = 'admin' }) {
               <p className="flex items-center gap-1.5 text-slate-600"><span className="h-2 w-2 rounded-full bg-[#2a78d6]" />Collected <b className="ml-auto tabular-nums text-slate-900">{inrShort(data.cash.collected)}</b></p>
               <p className="flex items-center gap-1.5 text-slate-600"><span className="h-2 w-2 rounded-full bg-[#cde2fb]" />To collect <b className="ml-auto tabular-nums text-slate-900">{inrShort(data.cash.to_collect)}</b></p>
             </div>
-            <p className="mt-2 text-[11px] text-slate-500">Billed {inrShort(data.cash.billed)} · customer credit outstanding {inrShort(data.cash.credit_outstanding)}</p>
+            <p className="mt-2 text-[11px] text-slate-500">Billed {inrShort(data.cash.billed)}, customer credit outstanding {inrShort(data.cash.credit_outstanding)}</p>
           </Card>
         )}
 
         {show('amc') && (
-          <Card title="Service income" icon={Wrench} note="Maintenance contracts (AMC) — steady yearly income" testid="bv-amc">
+          <Card title="Service income" icon={Wrench} note="Yearly income from maintenance contracts" testid="bv-amc">
             <div className="grid grid-cols-3 gap-2">
               <Tile label="Active contracts" value={data.amc.active_contracts} />
               <Tile label="Yearly income" value={inrShort(data.amc.yearly_income)} />
@@ -246,7 +246,7 @@ export default function BusinessView({ data, audience = 'admin' }) {
       {!Object.keys(SECTION_TITLES).some(show) && (
         <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-slate-500"><Gauge className="mx-auto mb-2 h-6 w-6 text-slate-300" />Nothing has been shared here yet.</div>
       )}
-      <p className="text-center text-[11px] text-slate-400">Totals only — no customer names or contact details. Updated {new Date(data.generated_at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}.</p>
+      <p className="text-center text-[11px] text-slate-400">Totals only. No customer names or contact details. Updated {new Date(data.generated_at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}.</p>
     </div>
   );
 }

@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { Loader2, Receipt } from 'lucide-react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '../ui/dialog';
 import { Button } from '../ui/button';
-import { inputCls, inr, errText } from '../kit/PageBits';
+import { inr, errText, box } from '../kit/PageBits';
 
 const MODES = [['cash', 'Cash'], ['upi', 'UPI'], ['card', 'Card'], ['bank', 'Bank'], ['cheque', 'Cheque']];
 
@@ -42,7 +42,7 @@ export default function ConfirmBillDialog({ quote, total, onClose, onConfirm }) 
             <div className="flex flex-wrap items-center gap-2">
               <div className="relative w-40 shrink-0">
                 <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-slate-500">₹</span>
-                <input id="cb-paid" type="number" inputMode="decimal" min="0" className={`${inputCls} pl-7`} value={paid} onChange={(e) => setPaid(e.target.value)} data-testid="cb-paid" />
+                <input id="cb-paid" type="number" inputMode="decimal" min="0" className={box('pl-7')} value={paid} onChange={(e) => setPaid(e.target.value)} data-testid="cb-paid" />
               </div>
               <div className="flex flex-wrap gap-1" role="radiogroup" aria-label="Paid by">
                 {MODES.map(([v, l]) => (
@@ -52,7 +52,7 @@ export default function ConfirmBillDialog({ quote, total, onClose, onConfirm }) 
               </div>
             </div>
             <p className="mt-1 text-xs text-slate-500">
-              {amount <= 0 ? 'Nothing paid yet — the full amount goes on credit.' : credit > 0 ? `${inr(credit)} goes on credit; collect it from Accounts → Credits.` : 'Fully paid.'}
+              {amount <= 0 ? 'Nothing paid yet. The full amount goes on credit.' : credit > 0 ? `${inr(credit)} goes on credit; collect it from Accounts → Credits.` : 'Fully paid.'}
               {amount > 0 && mode === 'cash' ? ' Cash in hand goes up by this amount.' : ''}
             </p>
           </div>

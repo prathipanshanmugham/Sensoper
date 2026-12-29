@@ -23,7 +23,7 @@ def _env(key):
 
 
 def dbc():
-    return MongoClient(_env("MONGO_URL"))[_env("DB_NAME")]
+    return MongoClient(_env("TEST_MONGO_URL"))[_env("TEST_DB_NAME")]
 
 
 @pytest.fixture(scope="module")

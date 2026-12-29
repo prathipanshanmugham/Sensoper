@@ -16,12 +16,14 @@ import mongomock_motor  # noqa: E402
 import motor.motor_asyncio as _m  # noqa: E402
 _m.AsyncIOMotorClient = mongomock_motor.AsyncMongoMockClient
 import server  # noqa: E402
+import core  # noqa: E402
+import routes.files  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 
 @pytest.fixture(scope="module")
 def client():
-    root = server.STORAGE_ROOT
+    root = core.STORAGE_ROOT
     for rel, data in ((".keys/vault_master.key", b"SECRET-KEY"), ("app/images/a.png", b"\x89PNG..."),
                       ("app/images/a.png.meta", b"image/png"), ("app/log-archives/2026-Q3.json.gz", b"AUDIT")):
         p = root / rel
@@ -44,7 +46,7 @@ def test_ordinary_upload_still_served(client):
 
 
 def test_servable_rules():
-    ok = server._publicly_servable
+    ok = routes.files._publicly_servable
     assert ok("app/images/a.png")
     for bad in ("", ".keys/x", "a/.hidden/b", "a/b.meta", "x/log-archives/y", "a\\.keys\\b"):
         assert not ok(bad), bad

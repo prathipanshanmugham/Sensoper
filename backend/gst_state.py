@@ -55,7 +55,10 @@ def state_code(value) -> Optional[str]:
 
 def is_inter_state(supplier_state=None, supplier_gstin=None, recipient_state=None, recipient_gstin=None) -> bool:
     """True when the supply crosses a state border (IGST). GSTINs decide when present; otherwise the state names,
-    compared by code; if a side is still unknown, the plain text (spaces and case ignored), as before."""
+    compared by code; if a side is still unknown, the plain text (spaces and case ignored), as before. A bill with no state
+    and no GSTIN for the customer is a supply at the shop itself, so it is never inter-state."""
+    if not str(recipient_state or "").strip() and not state_code(recipient_gstin):
+        return False
     a = state_code(supplier_gstin) or state_code(supplier_state)
     b = state_code(recipient_gstin) or state_code(recipient_state)
     if a and b:
@@ -63,3 +66,33 @@ def is_inter_state(supplier_state=None, supplier_gstin=None, recipient_state=Non
     def norm(v):
         return re.sub(r"\s+", " ", str(v or "")).strip().lower()
     return norm(recipient_state) != norm(supplier_state)
+
+
+_GSTIN_EXACT = re.compile(r"^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$")
+_PAN = re.compile(r"^[A-Z]{5}\d{4}[A-Z]$")
+
+
+def clean_gstin(value) -> str:
+    """The GSTIN in capitals without spaces ("" when none was given); ValueError with what to say when it can't be one."""
+    g = re.sub(r"[\s-]", "", str(value or "")).upper()
+    if g and (not _GSTIN_EXACT.match(g) or g[:2] not in CODES):
+        raise ValueError("That GSTIN doesn't look right. It has 15 characters, like 33ABCDE1234F1Z5")
+    return g
+
+
+def pan_of(gstin) -> Optional[str]:
+    """The PAN inside a GSTIN (its 3rd to 12th characters)."""
+    g = re.sub(r"\s", "", str(gstin or "")).upper()
+    return g[2:12] if _GSTIN_EXACT.match(g) else None
+
+
+def pan_problem(pan, gstin=None) -> Optional[str]:
+    """What is wrong with a PAN, or None."""
+    p, inside = re.sub(r"\s", "", str(pan or "")).upper(), pan_of(gstin)
+    if not p:
+        return None
+    if not _PAN.match(p):
+        return f"“{p}” isn't a PAN (a PAN is like ABCDE1234F)"
+    if inside and p != inside:
+        return f"The PAN {p} doesn't match the GSTIN, which has {inside} in it"
+    return None

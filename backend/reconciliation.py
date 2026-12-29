@@ -10,6 +10,11 @@ from bson import ObjectId
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
+import stock
+from guard import oid
+from locations import location_allowed
+from project_items import key, quoted_items, sent_items
+
 
 class ReconciliationLine(BaseModel):
     inventory_item_id: Optional[str] = None
@@ -35,46 +40,45 @@ class ReconciliationSubmit(BaseModel):
 def create_router(db, get_current_user, require_role, create_audit_log):
     router = APIRouter()
 
-    async def _build_draft(project_id: str) -> List[Dict[str, Any]]:
-        project = await db.projects.find_one({"_id": ObjectId(project_id)})
-        if not project:
+    async def _project(user: Dict[str, Any], project_id: str) -> Dict[str, Any]:
+        project = await db.projects.find_one({"_id": oid(project_id, "Project")})
+        if not project or not location_allowed(user, project.get("location_id")):
             raise HTTPException(status_code=404, detail="Project not found")
-        bom = project.get("selected_items", []) or []
-        deliveries = await db.deliveries.find({"project_id": project_id}).to_list(200)
-        issued_by_name: Dict[str, float] = {}
-        for d in deliveries:
-            for it in d.get("items", []):
-                issued_by_name[it.get("name")] = issued_by_name.get(it.get("name"), 0) + float(it.get("qty", 0) or 0)
-        lines = []
-        for item in bom:
-            name = item.get("name")
-            lines.append({
-                "inventory_item_id": item.get("item_id") or item.get("inventory_item_id"),
-                "name": name, "sku_code": item.get("sku_code"), "category": item.get("category"),
-                "qty_quoted": float(item.get("quantity", 0) or 0),
-                "qty_issued": issued_by_name.get(name, float(item.get("quantity", 0) or 0)),
-                "qty_consumed": 0, "qty_returned": 0, "qty_damaged": 0, "qty_at_site": 0,
-                "unit_cost": float(item.get("unit_price", 0) or 0),
-                "reason": None, "notes": None,
-            })
+        return project
+
+    async def _build_draft(project: Dict[str, Any], project_id: str) -> List[Dict[str, Any]]:
+        """Quoted against sent, with everything that went to the site even when it wasn't in the quotation."""
+        sent = await sent_items(db, project_id)
+        lines, used = [], set()
+        blank = {"qty_consumed": 0, "qty_returned": 0, "qty_damaged": 0, "qty_at_site": 0, "reason": None, "notes": None}
+        for item in await quoted_items(db, project):
+            k = key(item["inventory_item_id"], item["name"])
+            hit = sent.get(k) or sent.get(key(None, item["name"]))
+            used.update((k, key(None, item["name"])))
+            lines.append({"inventory_item_id": item["inventory_item_id"], "name": item["name"], "sku_code": item["sku_code"], "category": item["category"], "qty_quoted": item["qty"],
+                          "qty_issued": hit["qty"] if hit else (0 if sent else item["qty"]), "issued_assumed": not sent, "unit_cost": item["unit_cost"] or 0, **blank})      # no delivery on record at all: taken as quoted
+        for k, row in sent.items():
+            if k in used:
+                continue
+            it = await db.inventory_items.find_one({"_id": ObjectId(str(row["item"]))}, {"sku_code": 1, "category": 1, "unit_price": 1}) if row["item"] and ObjectId.is_valid(str(row["item"])) else None
+            lines.append({"inventory_item_id": row["item"], "name": row["name"], "sku_code": (it or {}).get("sku_code"), "category": (it or {}).get("category"), "qty_quoted": 0, "qty_issued": row["qty"],
+                          "issued_assumed": False, "unit_cost": float((it or {}).get("unit_price") or 0), **blank})
         return lines
 
     @router.get("/material-reconciliation/{project_id}")
     async def get_reconciliation(project_id: str, request: Request):
-        await get_current_user(request)
+        project = await _project(await get_current_user(request), project_id)
         doc = await db.material_reconciliation.find_one({"project_id": project_id})
         if doc:
             doc["id"] = str(doc.pop("_id"))
             return doc
-        lines = await _build_draft(project_id)
+        lines = await _build_draft(project, project_id)
         return {"project_id": project_id, "lines": lines, "status": "pending"}
 
     @router.put("/material-reconciliation/{project_id}")
     async def submit_reconciliation(project_id: str, payload: ReconciliationSubmit, request: Request):
         user = await get_current_user(request)
-        project = await db.projects.find_one({"_id": ObjectId(project_id)})
-        if not project:
-            raise HTTPException(status_code=404, detail="Project not found")
+        await _project(user, project_id)
         if payload.status not in ("submitted", "verified"):
             raise HTTPException(status_code=400, detail="Status must be submitted or verified")
         if payload.status == "verified" and user.get("role") not in ("admin", "manager"):
@@ -83,9 +87,11 @@ def create_router(db, get_current_user, require_role, create_audit_log):
             nums = (l.qty_quoted, l.qty_issued, l.qty_consumed, l.qty_returned, l.qty_damaged, l.qty_at_site, l.unit_cost)
             if any(not math.isfinite(v) or v < 0 for v in nums):
                 raise HTTPException(status_code=400, detail=f"{l.name}: quantities and cost can't be negative")
+            if l.qty_consumed + l.qty_returned + l.qty_damaged + l.qty_at_site > l.qty_issued + 1e-6:
+                raise HTTPException(status_code=400, detail=f"{l.name}: used, returned, damaged and left at site add up to more than the {l.qty_issued:g} sent")
         prev = await db.material_reconciliation.find_one({"project_id": project_id}) or {}
         if prev.get("status") == "verified" and user.get("role") not in ("admin", "manager"):
-            raise HTTPException(status_code=403, detail="This reconciliation has been verified — ask a manager to change it")
+            raise HTTPException(status_code=403, detail="This reconciliation has been verified. Ask a manager to change it")
 
         # Saving again must not add the same returned stock twice: only the change since the last save moves stock,
         # and only newly damaged pieces become brand returns
@@ -98,22 +104,26 @@ def create_router(db, get_current_user, require_role, create_audit_log):
             prev_dmg[_key(pl)] = prev_dmg.get(_key(pl), 0.0) + float(pl.get("qty_damaged") or 0)
 
         now_iso = datetime.now(timezone.utc).isoformat()
-        lines, movements = [], []
+        sent = await sent_items(db, project_id)
+        lines, moves, not_moved = [], [], []
         for l in payload.lines:
-            variance = l.qty_issued - (l.qty_consumed + l.qty_returned + l.qty_damaged)
+            variance = round(l.qty_issued - (l.qty_consumed + l.qty_returned + l.qty_damaged + l.qty_at_site), 3)      # what nobody can account for
             variance_value = round(variance * l.unit_cost, 2)
-            lines.append({**l.dict(), "variance": variance, "variance_value": variance_value})
             k = _key(l.dict())
-            ret_delta = l.qty_returned - prev_ret.pop(k, 0.0)
+            had = next((pl for pl in prev.get("lines") or [] if _key(pl) == k), {})
+            # only what a delivery took out of stock can come back into it — otherwise stock would grow from nothing
+            out = (sent.get(str(l.inventory_item_id or "")) or {}).get("from_stock", 0.0)
+            into_stock = min(l.qty_returned, out)
+            before = float(had["qty_into_stock"]) if had.get("qty_into_stock") is not None else min(prev_ret.get(k, 0.0), float(had.get("qty_returned") or 0))
+            prev_ret.pop(k, None)
+            ret_delta = round(into_stock - before, 3)
             dmg_delta = l.qty_damaged - prev_dmg.pop(k, 0.0)
+            lines.append({**l.dict(), "variance": variance, "variance_value": variance_value, "qty_into_stock": into_stock})
+            if l.qty_returned > into_stock:
+                not_moved.append(l.name)
             if ret_delta and l.inventory_item_id and ObjectId.is_valid(l.inventory_item_id):
-                await db.inventory_items.update_one({"_id": ObjectId(l.inventory_item_id)}, {"$inc": {"quantity": ret_delta}})
-                movements.append({
-                    "inventory_item_id": l.inventory_item_id, "movement_type": "reconciliation_return",
-                    "quantity": ret_delta, "reference_type": "project", "reference_id": project_id,
-                    "note": f"Returned to stores from site: {l.name}" if ret_delta > 0 else f"Reconciliation corrected: {l.name}",
-                    "created_by": user["id"], "created_at": now_iso,
-                })
+                moves.append({"item": l.inventory_item_id, "qty": ret_delta, "kind": "reconciliation_return", "ref_type": "project", "ref_id": project_id,
+                              "note": f"Returned to stores from site: {l.name}" if ret_delta > 0 else f"Reconciliation corrected: {l.name}"})
             if dmg_delta > 0:
                 # brand_returns is the collection the Returns page lists (this used to go to an unread "returns")
                 await db.brand_returns.insert_one({
@@ -122,8 +132,9 @@ def create_router(db, get_current_user, require_role, create_audit_log):
                     "notes": f"Flagged during material reconciliation. {l.notes or ''}".strip(),
                     "status": "pending", "created_by": user["id"], "created_by_name": user["name"], "created_at": now_iso,
                 })
-        if movements:
-            await db.inventory_movements.insert_many(movements)
+        for m in moves:
+            await stock.put(db, {m["item"]: m["qty"]})
+        await stock.log(db, moves, user)
 
         doc = {
             "project_id": project_id, "lines": lines, "status": payload.status,
@@ -133,7 +144,8 @@ def create_router(db, get_current_user, require_role, create_audit_log):
             doc["verified_by"] = user["id"]; doc["verified_by_name"] = user["name"]; doc["verified_at"] = now_iso
         await db.material_reconciliation.update_one({"project_id": project_id}, {"$set": doc}, upsert=True)
         await create_audit_log(user["id"], user["name"], "material_reconciliation", "project", project_id, None, {"status": payload.status})
-        return {"message": "Reconciliation saved", "status": payload.status}
+        return {"message": "Reconciliation saved", "status": payload.status,
+                "note": f"Stock wasn't increased for {', '.join(not_moved[:5])}. No delivery took {'them' if len(not_moved) > 1 else 'it'} out of stock for this project." if not_moved else None}
 
     @router.get("/material-reconciliation-report")
     async def reconciliation_report(request: Request, category: Optional[str] = None, threshold: float = 0):

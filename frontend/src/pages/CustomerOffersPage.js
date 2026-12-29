@@ -31,7 +31,7 @@ function OfferDialog({ offer, onClose, onSaved }) {
       <DialogContent className="max-w-md" data-testid="offer-dialog">
         <DialogHeader><DialogTitle>{offer?.id ? 'Edit offer' : 'New offer'}</DialogTitle><DialogDescription>Shown on every matching customer's dashboard while it's on.</DialogDescription></DialogHeader>
         <div className="space-y-3">
-          <Field label="Title"><input value={f.title} onChange={(e) => set({ title: e.target.value })} placeholder="e.g. Add a battery — 10% off" className={inputCls} data-testid="offer-title" /></Field>
+          <Field label="Title"><input value={f.title} onChange={(e) => set({ title: e.target.value })} placeholder="e.g. Add a battery: 10% off" className={inputCls} data-testid="offer-title" /></Field>
           <Field label="Details"><textarea value={f.description} onChange={(e) => set({ description: e.target.value })} placeholder="What the customer gets, in one or two lines" className={textareaCls} data-testid="offer-description" /></Field>
           <div className="grid grid-cols-2 gap-3">
             <Field label="Badge"><input value={f.badge} onChange={(e) => set({ badge: e.target.value })} placeholder="10% off" className={inputCls} /></Field>
@@ -79,7 +79,7 @@ export default function CustomerOffersPage() {
           {open.length === 0 && <li className="px-4 py-5 text-center text-sm text-slate-400">Nobody waiting.</li>}
           {open.map((i) => (
             <li key={i.id} className="flex flex-wrap items-center gap-3 px-4 py-3">
-              <div className="min-w-0 flex-1"><p className="text-sm font-medium text-slate-900">{i.customer_name}</p><p className="text-xs text-slate-500">{i.offer_title} · {i.reference_number} · {fmt(i.created_at)}</p></div>
+              <div className="min-w-0 flex-1"><p className="text-sm font-medium text-slate-900">{i.customer_name}</p><p className="text-xs text-slate-500">{i.offer_title}, {i.reference_number}, {fmt(i.created_at)}</p></div>
               {i.phone && <a href={`tel:${i.phone}`} className="flex items-center gap-1 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700"><Phone className="h-3.5 w-3.5" />{i.phone}</a>}
               <Link to={`/dashboard/projects/${i.project_id}`} className="text-xs font-medium text-emerald-700 hover:underline">Project</Link>
               <button type="button" onClick={() => handled(i)} className="flex items-center gap-1 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white" data-testid={`interest-done-${i.id}`}><Check className="h-3.5 w-3.5" />Called</button>
@@ -98,7 +98,7 @@ export default function CustomerOffersPage() {
               <li key={o.id} className={`rounded-xl border bg-white p-4 ${o.active ? 'border-slate-200' : 'border-dashed border-slate-300 opacity-70'}`} data-testid={`offer-${o.id}`}>
                 <div className="flex items-start justify-between gap-2"><p className="font-semibold text-slate-900">{o.title}</p>{o.badge && <span className="rounded-full bg-amber-500 px-2 py-0.5 text-[11px] font-bold text-white">{o.badge}</span>}</div>
                 {o.description && <p className="mt-1 text-sm text-slate-600">{o.description}</p>}
-                <p className="mt-2 text-[11px] text-slate-500">{o.active ? 'Live' : 'Hidden'}{o.valid_till ? ` · till ${fmt(o.valid_till)}` : ''} · {o.system_types?.length ? o.system_types.join(', ') : 'all customers'} · {o.interest_count} interested</p>
+                <p className="mt-2 text-[11px] text-slate-500">{o.active ? 'Live' : 'Hidden'}{o.valid_till ? `, till ${fmt(o.valid_till)}` : ''}, {o.system_types?.length ? o.system_types.join(', ') : 'all customers'}, {o.interest_count} interested</p>
                 <div className="mt-2 flex gap-2"><Button size="sm" variant="outline" onClick={() => setEdit(o)} className="h-8 gap-1"><Pencil className="h-3.5 w-3.5" />Edit</Button><Button size="sm" variant="ghost" onClick={() => remove(o)} className="h-8 gap-1 text-slate-500"><Trash2 className="h-3.5 w-3.5" />Delete</Button></div>
               </li>
             ))}

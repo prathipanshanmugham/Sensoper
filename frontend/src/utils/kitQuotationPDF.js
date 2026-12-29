@@ -15,7 +15,8 @@
 import autoTable from 'jspdf-autotable';
 import { parseTermsHtml } from './termsParser';
 import { loadTermsFont } from './pdfFont';
-import { createBrandDoc, drawHeader, drawFooters, drawCoverPage, drawWhyUs, drawComparisonChart, drawFinancing, drawCTA, ensureSpace, sectionTitle, inr, inrCompact, fmtDate, INK, MUTED, LINE, PAPER } from './pdfBrand';
+import { createBrandDoc, drawHeader, drawFooters, drawCoverPage, drawWhyUs, drawComparisonChart, drawFinancing, drawCTA, ensureSpace, headsLikeColumns, sectionTitle, inr, inrCompact, fmtDate, INK, MUTED, LINE, PAPER } from './pdfBrand';
+import { priceBox, priceParts, priceRows } from './priceParts';
 import { deriveSalesNumbers } from './detailedQuotationPDF';
 
 /**
@@ -48,7 +49,7 @@ export function roundKitPrice(val, step = 500, mode = 'nearest') {
  * @param {Array}  addonGroups - from /api/catalogue/addon-groups
  * @returns {{ systemLine, addonGroupLines, totals, meta }}
  */
-export function buildKitPresentation(project, config = {}, addonGroups = []) {
+export function buildKitPresentation(project, config = {}, addonGroups = [], names = {}) {
   const kwp = project.solar_system?.system_size_kw
     || project.custom_fields?.proposed_solution?.system_size_kw
     || 0;
@@ -67,8 +68,9 @@ export function buildKitPresentation(project, config = {}, addonGroups = []) {
   items.forEach(it => {
     const line = (it.unit_price || 0) * (it.quantity || 1);
     const withMargin = line * (1 + (it.margin_percentage || 0) / 100);
-    const gst = line * ((it.gst_percentage || 0) / 100);
-    if (!it.addon_group) {
+    const gst = withMargin * ((it.gst_percentage || 0) / 100);          // on what the customer pays for the line, as the server does
+    const shown = it.addon_group && addonGroups.find((g) => g.name === it.addon_group)?.show_on_pdf !== false;
+    if (!shown) {          // a group kept off the paper is still in the price, so it counts with the system
       systemSubtotal += withMargin;
       systemGst += gst;
       systemInclusions.push(`${it.quantity || 1} × ${it.name}${it.specifications ? ` — ${it.specifications}` : ''}`);
@@ -93,14 +95,15 @@ export function buildKitPresentation(project, config = {}, addonGroups = []) {
   const baseSystemGst = parseFloat(project.cost_estimation?.system_gst ?? project.custom_fields?.proposed_solution?._quick?.total_gst) || 0;
   systemSubtotal += baseSystemCost;
   systemGst += baseSystemGst;
-  if (baseSystemCost > 0 && baseSystemGst === 0) pricingIssues.push('Base system GST missing — re-run the Solar Calculator.');
+  if (baseSystemCost > 0 && baseSystemGst === 0) pricingIssues.push('The system’s GST is missing. Run the solar calculator again.');
+  const included = [...(baseSystemCost > 0 ? systemInclusionsOf(project, names) : []), ...systemInclusions];
 
   const systemPrice = Math.round(systemSubtotal);
 
   const systemLine = {
     name: `${kwp} kWp ${sysTypeLabel(sysType)} Solar Power Plant`,
     price: systemPrice,
-    inclusions: systemInclusions.length ? systemInclusions : defaultInclusions(sysType, kwp),
+    inclusions: included.length ? included : defaultInclusions(sysType, kwp),
   };
 
   const addonGroupLines = Object.entries(groupMap).map(([groupName, g]) => {
@@ -111,31 +114,29 @@ export function buildKitPresentation(project, config = {}, addonGroups = []) {
       price: Math.round(g.subtotal),
       gst: g.gst,
       inclusions: g.items,
-      show_on_pdf: meta.show_on_pdf !== false,           // default true
-      optional_priced_separately: !!meta.optional_priced_separately,
     };
-  }).filter(g => g.show_on_pdf);
+  });
 
-  const addonsTotal = addonGroupLines
-    .filter(g => !g.optional_priced_separately)
-    .reduce((s, g) => s + g.price, 0);
-  const optionalTotal = addonGroupLines
-    .filter(g => g.optional_priced_separately)
-    .reduce((s, g) => s + g.price, 0);
+  // everything on the project is in its price: "optional" groups were left out of the sum here and came back as a "round off"
+  const addonsTotal = addonGroupLines.reduce((s, g) => s + g.price, 0);
 
   const subtotal = systemPrice + addonsTotal;
   // GST = sum of every line's own GST (system lines + add-on lines) — no composite rate
-  const addonsGst = addonGroupLines.filter(g => !g.optional_priced_separately).reduce((s, g) => s + (g.gst || 0), 0);
+  const addonsGst = addonGroupLines.reduce((s, g) => s + (g.gst || 0), 0);
   const gst = Math.round(systemGst + addonsGst);
   const gstPct = subtotal > 0 ? Math.round(gst / subtotal * 1000) / 10 : 0;   // effective rate, display only
   const subsidy = project.cost_estimation?.subsidy ?? (project.subsidy_tracking?.eligible_amount || parseFloat(project.custom_fields?.proposed_solution?.subsidy) || 0);
   const netExact = subtotal + gst - subsidy;
   const netPayable = roundCash(netExact, { rounding_step: step, rounding_mode: mode });
+  // the price on the project is the price on every paper; only an unsaved draft is added up here
+  const parts = project.price > 0 ? { ...priceParts(project), roundOff: Math.round((project.price - subtotal - gst) * 100) / 100 }
+    : priceParts({ ...project, price: roundCash(subtotal + gst, { rounding_step: step, rounding_mode: mode }), net_cost: undefined, cost_estimation: { gross_total: subtotal + gst, taxable_total: subtotal, total_gst: gst, subsidy } });
 
   return {
     systemLine,
     addonGroupLines,
-    totals: { subtotal, gst, gstPct, subsidy, netPayable, netExact, roundOff: netPayable - netExact, optionalTotal, addonsTotal, systemPrice },
+    parts,
+    totals: { subtotal, gst, gstPct, subsidy, netPayable, netExact, roundOff: netPayable - netExact, addonsTotal, systemPrice },
     meta: { kwp, sysType, step, mode, pricingIssues },
   };
 }
@@ -167,7 +168,7 @@ export function buildKitSalesBreakdown(project, config = {}, addonGroups = []) {
     const marginPct = it.margin_percentage ?? null;
     const gstPctLine = it.gst_percentage ?? null;
     const lineWithMargin = rawLine * (1 + (marginPct || 0) / 100);
-    const lineGst = rawLine * ((gstPctLine || 0) / 100);
+    const lineGst = lineWithMargin * ((gstPctLine || 0) / 100);
     linesGst += lineGst;
     const entry = {
       name: it.name, qty,
@@ -235,14 +236,13 @@ export function buildKitSalesBreakdown(project, config = {}, addonGroups = []) {
     return {
       ...g, rounded, roundingDelta: 0,
       show_on_pdf: meta.show_on_pdf !== false,
-      optional_priced_separately: !!meta.optional_priced_separately,
       description: meta.description || '',
     };
   });
 
   const groupsRawCost = groups.reduce((s, g) => s + g.subtotal, 0);
   const groupsWithMargin = groups.reduce((s, g) => s + g.withMargin, 0);
-  const groupsRounded = groups.filter(g => !g.optional_priced_separately).reduce((s, g) => s + g.rounded, 0);
+  const groupsRounded = groups.reduce((s, g) => s + g.rounded, 0);
 
   const rawCost = systemCost + coreSubtotal + groupsRawCost;
   const rawWithMargin = systemWithMargin + coreWithMargin + groupsWithMargin;
@@ -273,16 +273,32 @@ export function buildKitSalesBreakdown(project, config = {}, addonGroups = []) {
 
 
 
+/** The system the calculator priced, in words: the panels and inverter really chosen (the paper said "550 Wp Mono PERC" whatever was quoted). */
+function systemInclusionsOf(project, names) {
+  const ps = project.custom_fields?.proposed_solution || {}, q = ps._quick || {}, lines = project.cost_estimation?.system_lines || q.lines || {};
+  const priced = (k) => lines[k]?.amount > 0;
+  const name = (k) => (ps[`${k}_mode`] === 'custom' ? ps[`${k}_custom`]?.name : names[ps[`${k}_item_id`]]) || '';
+  const panels = ps.panel_count || q.panel_count, watt = q.panel_wattage_w, rated = q.inverter_rated_kw;
+  const out = [];
+  if (priced('panels') && ps.panel_mode !== 'none') out.push(`${panels ? `${panels} × ` : ''}${name('panel') || 'Solar panels'}${watt && !name('panel').includes(String(watt)) ? `, ${watt} W each` : ''}`);
+  if (priced('inverter') && ps.inverter_mode !== 'none') out.push(name('inverter') || `Inverter${rated ? `, ${rated} kW` : ''}`);
+  if (priced('battery')) out.push(`${q.battery_count > 1 ? `${q.battery_count} × ` : ''}${name('battery') || 'Battery'}`);
+  if (priced('structure')) out.push('Galvanised mounting structure');
+  if (priced('cabling')) out.push('DC and AC cables, DCDB, ACDB, earthing and lightning arrester');
+  if (priced('installation')) out.push('Installation, testing and commissioning');
+  return out;
+}
+
 function defaultInclusions(sysType, kwp) {
   const panels = Math.max(1, Math.ceil(kwp * 1000 / 550));
   const common = [
-    `${panels} × 550 Wp Mono PERC panels`,
-    `Suitable capacity inverter with dual MPPT`,
-    `Galvanised iron mounting structure — cyclone rated`,
-    `DC + AC cabling, DCDB, ACDB, earthing (3 pits), lightning arrestor`,
-    `Installation, commissioning, testing`,
+    `About ${panels} solar panels for ${kwp} kW`,
+    `An inverter of the right size`,
+    `Galvanised mounting structure`,
+    `DC and AC cables, DCDB, ACDB, earthing and lightning arrester`,
+    `Installation, testing and commissioning`,
   ];
-  if (sysType === 'on-grid') common.push('Net-metering liaison with DISCOM');
+  if (sysType === 'on-grid') common.push('Help with the net-metering application');
   if (sysType === 'off-grid' || sysType === 'hybrid') common.push('LiFePO4 / Tubular battery bank with charge controller');
   if (sysType === 'solar-pump') common.push('MPPT solar pump controller with dry-run protection');
   return common;
@@ -295,7 +311,7 @@ function defaultInclusions(sysType, kwp) {
  * @param {object} extra - { stats, apiUrl } — real cumulative company figures for "Why us"
  */
 export async function generateKitQuotationPDF(project, companyProfile, config, addonGroups, terms, extra = {}) {
-  const pres = buildKitPresentation(project, config, addonGroups);
+  const pres = buildKitPresentation(project, config, addonGroups, extra.inventoryNames);
   const cp = companyProfile || {};
   const { doc, ctx } = await createBrandDoc(cp, extra.apiUrl || process.env.REACT_APP_BACKEND_URL);
   const { FONT, m, contentW, W, p } = ctx;
@@ -303,7 +319,7 @@ export async function generateKitQuotationPDF(project, companyProfile, config, a
   const cust = project.customer || {};
   const first = (cust.name || 'your').split(' ')[0];
   const refNo = project.reference_number || `SC/${project.id?.slice(-6).toUpperCase() || 'DRAFT'}`;
-  const netPay = Math.max(pres.totals.netPayable, 0);
+  const netPay = Math.max(pres.parts.net, 0);          // what it costs them in the end; pres.parts.payUs is what they pay us
   const payback = n.annualSaving > 0 ? (netPay > 0 ? Math.round(netPay / n.annualSaving * 10) / 10 : 0) : null;
   const hasSavings = n.monthlySaving > 0;
 
@@ -317,10 +333,10 @@ export async function generateKitQuotationPDF(project, companyProfile, config, a
     headline: hasSavings ? `Cut ${first}'s electricity bill by ${inr(n.monthlySaving)} every month.` : `${pres.systemLine.name} for ${first}.`,
     subhead: [pres.systemLine.name, pres.systemLine.inclusions.length ? `${pres.systemLine.inclusions.length} inclusions, one price` : null, payback ? `pays for itself in ${payback} years` : null].filter(Boolean).join('  ·  '),
     boxes: hasSavings
-      ? [{ label: 'You pay', value: inr(netPay), sub: pres.totals.subsidy > 0 ? `after ${inr(pres.totals.subsidy)} subsidy · incl. GST` : 'one price, incl. GST' },
+      ? [priceBox(pres.parts, inr),
          { label: 'You save', value: `${inr(n.monthlySaving)}/mo`, sub: `${inr(n.annualSaving)} every year` },
          { label: 'Payback', value: payback == null ? '—' : payback === 0 ? 'Day one' : `${payback} yrs`, sub: payback == null ? '' : payback === 0 ? 'fully covered by subsidy' : `then ${Math.max(25 - Math.ceil(payback), 0)} more years of near-free power` }]
-      : [{ label: 'You pay', value: inr(netPay), sub: pres.totals.subsidy > 0 ? `after ${inr(pres.totals.subsidy)} subsidy` : 'incl. GST' },
+      : [priceBox(pres.parts, inr),
          { label: 'System', value: `${pres.meta.kwp} kW`, sub: sysTypeLabel(pres.meta.sysType) },
          { label: 'GST included', value: inr(pres.totals.gst), sub: 'per line, as applicable' }],
     strip: [lifetime > 0 && { value: inrCompact(lifetime), label: '25-year savings' }, n.annualGen > 0 && { value: `${Math.round(n.annualGen).toLocaleString('en-IN')} units`, label: 'generated every year' }, cp.warranty_headline && { value: cp.warranty_headline.split(' ').slice(0, 2).join(' '), label: cp.warranty_headline.split(' ').slice(2).join(' ') }].filter(Boolean),
@@ -339,7 +355,7 @@ export async function generateKitQuotationPDF(project, companyProfile, config, a
   y = sectionTitle(doc, ctx, y, 'Your solar kit', 'One complete system, one price');
   autoTable(doc, { startY: y, margin: { left: m, right: m }, theme: 'grid', styles: { font: FONT, fontSize: 11, cellPadding: 4, textColor: INK, lineColor: LINE, lineWidth: 0.3 },
     headStyles: { fillColor: INK, textColor: [255, 255, 255], fontStyle: 'bold' }, columnStyles: { 0: { cellWidth: 'auto' }, 1: { cellWidth: 50, halign: 'right', fontStyle: 'bold' } },
-    head: [['System', 'Price']], body: [[pres.systemLine.name, inr(pres.systemLine.price)]] });
+    head: [['System', 'Price']], didParseCell: headsLikeColumns({ 1: { halign: 'right' } }), body: [[pres.systemLine.name, inr(pres.systemLine.price)]] });
   y = doc.lastAutoTable.finalY + 4;
   doc.setFont(FONT, 'bold'); doc.setFontSize(8); doc.setTextColor(...MUTED); doc.text('WHAT\'S INCLUDED', m, y); y += 5;
   doc.setFont(FONT, 'normal'); doc.setFontSize(9); doc.setTextColor(...INK);
@@ -351,7 +367,7 @@ export async function generateKitQuotationPDF(project, companyProfile, config, a
     y = ensureSpace(doc, ctx, y, 30, 'Kit Quotation');
     autoTable(doc, { startY: y, margin: { left: m, right: m }, theme: 'grid', styles: { font: FONT, fontSize: 10, cellPadding: 3.2, textColor: INK, lineColor: LINE, lineWidth: 0.3 },
       headStyles: { fillColor: PAPER, textColor: INK, fontStyle: 'bold' }, columnStyles: { 0: { cellWidth: 'auto' }, 1: { cellWidth: 62, halign: 'right', fontStyle: 'bold' } },
-      head: [[`Add-on — ${g.name}`, g.optional_priced_separately ? `${inr(g.price)} (optional)` : inr(g.price)]], body: [] });
+      head: [[`Also included: ${g.name}`, inr(g.price)]], body: [] });
     y = doc.lastAutoTable.finalY + 3;
     if (g.description) { doc.setFont(FONT, 'italic'); doc.setFontSize(8); doc.setTextColor(...MUTED); const ls = doc.splitTextToSize(g.description, contentW - 4); doc.text(ls, m + 2, y); y += ls.length * 4; }
     doc.setFont(FONT, 'normal'); doc.setFontSize(8.5); doc.setTextColor(...INK);
@@ -363,20 +379,18 @@ export async function generateKitQuotationPDF(project, companyProfile, config, a
   y = ensureSpace(doc, ctx, y, 50, 'Kit Quotation');
   const rows = [['System', inr(pres.totals.systemPrice)]];
   if (pres.totals.addonsTotal > 0) rows.push(['Add-ons', inr(pres.totals.addonsTotal)]);
-  rows.push(['GST (as applicable per line)', inr(pres.totals.gst)]);
-  if (Math.abs(pres.totals.roundOff || 0) >= 0.5) rows.push(['Round off', `${pres.totals.roundOff > 0 ? '+' : '−'} ${inr(Math.abs(pres.totals.roundOff))}`]);
-  if (pres.totals.subsidy > 0) rows.push(['Less subsidy (PM Surya Ghar / KUSUM)', `− ${inr(pres.totals.subsidy)}`]);
-  rows.push([{ content: 'YOU PAY', styles: { fontStyle: 'bold', fillColor: p, textColor: INK, fontSize: 11 } }, { content: inr(netPay), styles: { fontStyle: 'bold', fillColor: p, textColor: INK, fontSize: 11, halign: 'right' } }]);
+  rows.push(['GST', inr(pres.totals.gst)]);
+  const hi = (label, value) => [{ content: label, styles: { fontStyle: 'bold', fillColor: p, textColor: INK, fontSize: 11 } }, { content: value, styles: { fontStyle: 'bold', fillColor: p, textColor: INK, fontSize: 11, halign: 'right' } }];
+  rows.push(...priceRows(pres.parts, inr, hi));
   autoTable(doc, { startY: y, margin: { left: W / 2, right: m }, theme: 'plain', styles: { font: FONT, fontSize: 9.5, cellPadding: 2.4, textColor: INK }, columnStyles: { 0: { cellWidth: 'auto' }, 1: { cellWidth: 45, halign: 'right' } }, body: rows });
   y = doc.lastAutoTable.finalY + 4;
-  if (pres.totals.optionalTotal > 0) { doc.setFont(FONT, 'italic'); doc.setFontSize(8); doc.setTextColor(...MUTED); doc.text(`Optional add-ons (priced separately, not in total): ${inr(pres.totals.optionalTotal)}`, m, y); y += 6; }
   y += 4;
 
   // 6. Terms
   y = ensureSpace(doc, ctx, y, 40, 'Kit Quotation');
   y = sectionTitle(doc, ctx, y, 'Terms & conditions');
   const termsFont = await loadTermsFont(doc, terms, FONT);
-  const termsLines = terms?.content ? parseTermsHtml(terms.content) : ['No terms configured yet — set one under Terms & Conditions.'];
+  const termsLines = terms?.content ? parseTermsHtml(terms.content) : ['No terms have been written yet.'];
   autoTable(doc, { startY: y, margin: { left: m, right: m, top: 44 }, theme: 'plain', styles: { font: termsFont, fontSize: 7.5, cellPadding: { top: 1.2, bottom: 1.2, left: 1, right: 1 }, textColor: [60, 70, 85] }, body: termsLines.map((t, i) => [`${i + 1}. ${t}`]), didDrawPage: () => drawHeader(doc, ctx, 'Kit Quotation') });
   y = doc.lastAutoTable.finalY + 3;
   doc.setFont(termsFont, 'italic'); doc.setFontSize(7); doc.setTextColor(...MUTED); doc.text(`Terms used: ${terms?.title || 'Standard Terms'} (v${terms?.version ?? 0})`, m, y); y += 10;

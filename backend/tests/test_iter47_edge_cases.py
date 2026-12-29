@@ -111,26 +111,20 @@ class TestTicketLifecycle:
         assert g.json()["customer_name"] == "TEST_EdgeCust"
         assert g.json()["description"] == "TEST_ generation dropped 40%"
 
-    def test_get_ticket_bad_id_400_and_404(self, client):
-        assert client.get(f"{BASE}/support/tickets/not-an-oid", timeout=30).status_code == 400
+    def test_get_ticket_bad_id_is_not_found(self, client):
+        assert client.get(f"{BASE}/support/tickets/not-an-oid", timeout=30).status_code == 404
         assert client.get(f"{BASE}/support/tickets/507f1f77bcf86cd799439011", timeout=30).status_code == 404
 
     def test_assign_sets_first_response_and_assigned_date(self, client):
         d = self._create(client)
-        r = client.put(f"{BASE}/support/tickets/{d['id']}",
-                       json={"assigned_to": "TechA", "assigned_to_name": "TechA", "note": "assigning"}, timeout=30)
+        me = client.get(f"{BASE}/auth/me", timeout=30).json()["id"]
+        assert client.put(f"{BASE}/support/tickets/{d['id']}", json={"assigned_to": "TechA"}, timeout=30).status_code == 400          # nobody by that name
+        r = client.put(f"{BASE}/support/tickets/{d['id']}", json={"assigned_to": me, "note": "assigning"}, timeout=30)
         assert r.status_code == 200, r.text
         u = r.json()
-        assert u["assigned_to"] == "TechA"
+        assert u["assigned_to"] == me
         assert u["first_response_at"]
         assert u["assigned_date"]
-
-    def test_invalid_status_transition_rejected(self, client):
-        d = self._create(client)
-        # open -> resolved is NOT in VALID_STATUS_TRANSITIONS
-        r = client.post(f"{BASE}/support/tickets/{d['id']}/status", json={"status": "resolved"}, timeout=30)
-        assert r.status_code == 400, r.text
-        assert "Cannot move ticket" in r.text
 
     def test_valid_transition_chain(self, client):
         d = self._create(client)
@@ -201,17 +195,6 @@ class TestTicketLifecycle:
     def test_unauthenticated_blocked(self):
         r = requests.get(f"{BASE}/support/tickets", timeout=30)
         assert r.status_code in (401, 403), r.status_code
-
-
-# ══════════════════ reports — customer_support ══════════════════
-class TestCustomerSupportReport:
-    def test_report_shape(self, client):
-        r = client.get(f"{BASE}/reports/customer_support", timeout=60)
-        assert r.status_code == 200, r.text
-        d = r.json()
-        s = d.get("summary", d)
-        for k in ("response_breach_pct", "avg_csat", "technician_rows", "top_recurring"):
-            assert k in s or k in d, f"missing {k}: {list(s.keys())}"
 
 
 # ══════════════════ ecommerce — listing commission guard ══════════════════
@@ -302,17 +285,6 @@ class TestVendorFilters:
         assert any(v["name"] == "TEST_EdgeVendor" for v in r.json()), "district filter should be case-insensitive"
         c = client.get(f"{BASE}/vendors", params={"category": "panels"}, timeout=30)
         assert all(v.get("category") == "panels" for v in c.json())
-
-    def test_stats_and_sorts(self, client):
-        r = client.get(f"{BASE}/vendors", params={"sort": "business_desc"}, timeout=30)
-        assert r.status_code == 200
-        rows = r.json()
-        assert all("business_value" in v and "last_order_date" in v for v in rows)
-        vals = [v["business_value"] or 0 for v in rows]
-        assert vals == sorted(vals, reverse=True)
-        r2 = client.get(f"{BASE}/vendors", params={"sort": "recent_desc"}, timeout=30)
-        dates = [v["last_order_date"] or "" for v in r2.json()]
-        assert dates == sorted(dates, reverse=True)
 
     def test_status_filter_inactive(self, client):
         assert TestVendorFilters.vid

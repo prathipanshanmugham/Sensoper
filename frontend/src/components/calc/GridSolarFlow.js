@@ -13,7 +13,7 @@ function StepTitle({ n, title, sub }) {
   return (
     <div className="flex items-baseline gap-2 pt-1">
       <span className="h-5 w-5 rounded-full bg-slate-900 text-white text-[11px] font-bold inline-flex items-center justify-center flex-shrink-0">{n}</span>
-      <p className="text-sm font-semibold text-slate-800">{title}{sub && <span className="text-slate-400 font-normal"> — {sub}</span>}</p>
+      <p className="text-sm font-semibold text-slate-800">{title}{sub && <span className="text-slate-400 font-normal">: {sub}</span>}</p>
     </div>
   );
 }
@@ -24,7 +24,7 @@ function More({ title, note, startOpen, children, testid }) {
   return (
     <div className="rounded-lg border border-slate-200 bg-slate-50/60" data-testid={testid}>
       <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} className="flex w-full items-center gap-2 px-3 py-2.5 text-left" data-testid={`${testid}-toggle`}>
-        <span className="flex-1 text-xs font-semibold text-slate-700">{title}{note && <span className="font-normal text-slate-500"> — {note}</span>}</span>
+        <span className="flex-1 text-xs font-semibold text-slate-700">{title}{note && <span className="font-normal text-slate-500">: {note}</span>}</span>
         <ChevronDown className={`h-4 w-4 text-slate-400 transition-transform ${open ? 'rotate-180' : ''}`} />
       </button>
       {open && <div className="space-y-3 border-t border-slate-200 p-3">{children}</div>}
@@ -56,8 +56,8 @@ function EquipmentPicker({ kind, label, items, mode, onMode, value, onChange, cu
             <SelectTrigger className="h-11 bg-white text-base" data-testid={testid}><SelectValue placeholder={empty ? 'None in inventory' : `Choose ${label.toLowerCase()}…`} /></SelectTrigger>
             <SelectContent>{items.map(it => <SelectItem key={it.id} value={it.id}>{format(it)}</SelectItem>)}</SelectContent>
           </Select>
-          {empty && <p className="text-[11px] text-amber-800 flex items-start gap-1" data-testid={`${testid}-empty`}><PackageOpen className="h-3 w-3 mt-0.5 flex-shrink-0" />No {label.toLowerCase()}s in Inventory yet — tap “Type it in” to price one now.</p>}
-          {!empty && !value && <p className="text-[11px] text-slate-500">Not chosen yet — a typical market price is used until you pick one.</p>}
+          {empty && <p className="text-[11px] text-amber-800 flex items-start gap-1" data-testid={`${testid}-empty`}><PackageOpen className="h-3 w-3 mt-0.5 flex-shrink-0" />No {label.toLowerCase()}s in Inventory yet. Tap “Type it in” to price one now.</p>}
+          {!empty && !value && <p className="text-[11px] text-slate-500">Not chosen yet. A typical market price is used until you pick one.</p>}
         </>
       )}
       {m === 'custom' && (
@@ -105,7 +105,7 @@ export function GridSolarFlow({ data, r, set, config, panels, inverters, batteri
       {configMissing && <p className="text-[11px] text-amber-800 flex items-center gap-1" data-testid="calc-config-loading"><AlertTriangle className="h-3 w-3" />Loading calculator constants… results use built-in defaults until then.</p>}
 
       {/* Step 1 — customer's bill */}
-      <StepTitle n={1} title="How much power the customer uses" sub="the bill or the units — or skip and type a size in step 2" />
+      <StepTitle n={1} title="How much power the customer uses" sub="the bill or the units, or skip and type a size in step 2" />
       <div className="flex flex-wrap items-center gap-2" role="group" aria-label="How often the EB bill comes" data-testid="billing-cycle">
         <span className="text-xs text-slate-700">EB bill comes every</span>
         <div className="grid grid-cols-2 rounded-md border border-slate-200 bg-white p-0.5 h-10 text-sm">
@@ -117,9 +117,9 @@ export function GridSolarFlow({ data, r, set, config, panels, inverters, batteri
       </div>
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         <NumberField label={bimonthly ? 'EB bill (2 months)' : 'Monthly EB bill'} unit="₹" value={data.monthly_eb_bill} onChange={(v) => set({ monthly_eb_bill: v })} step={100} placeholder={bimonthly ? 'e.g. 6000' : 'e.g. 3000'} testid="bill"
-          hint={r?.units_source === 'from_bill' ? `≈ ${bimonthly ? `${r.bill_units} units per bill · ` : ''}${r.monthly_eb_units} units/month at ₹${r.tariff_per_unit}/unit` : undefined} />
+          hint={r?.units_source === 'from_bill' ? `≈ ${bimonthly ? `${r.bill_units} units per bill, ` : ''}${r.monthly_eb_units} units/month at ₹${r.tariff_per_unit}/unit` : undefined} />
         <NumberField label={bimonthly ? 'Units per bill (2 months)' : 'Units per month'} unit="kWh" value={data.monthly_eb_units_entered} onChange={(v) => set({ monthly_eb_units_entered: v })} step={10} placeholder="if known" testid="units" optional
-          hint={r?.units_source === 'entered' ? (bimonthly ? `= ${r.monthly_eb_units} units/month · overrides the bill` : 'Units override the bill') : undefined} />
+          hint={r?.units_source === 'entered' ? (bimonthly ? `= ${r.monthly_eb_units} units/month, overrides the bill` : 'Units override the bill') : undefined} />
         <OverridableNumber label="Tariff" unit="₹/unit" autoValue={config?.default_tariff_per_unit ?? 8} value={data.tariff_per_unit_manual} onChange={(v) => set({ tariff_per_unit_manual: v })} step={0.5} testid="tariff"
           hint="What the customer pays the EB per unit" />
       </div>
@@ -148,17 +148,17 @@ export function GridSolarFlow({ data, r, set, config, panels, inverters, batteri
       {/* Step 2 — system size & equipment */}
       <StepTitle n={2} title="System" sub={hasUnits ? `${r.daily_units} units/day ÷ ${r.specific_yield} sun-hours` : undefined} />
       <OverridableNumber label="System size" unit="kW" autoValue={r?.system_size_kw_auto ?? 0} value={ov.system_size_kw} onChange={(v) => setOv('system_size_kw', v)} step={0.5} testid="system-size"
-        warnings={warnFor('system_size_kw')} hint={hasUnits ? 'Worked out from the bill (rounded up to 0.5 kW) — type to change' : 'Type the size, or fill in the bill above'} />
+        warnings={warnFor('system_size_kw')} hint={hasUnits ? 'Worked out from the bill (rounded up to 0.5 kW). Type to change' : 'Type the size, or fill in the bill above'} />
       <EquipmentPicker kind="panel" label="Panel" items={panels} mode={data.panel_mode} onMode={(v) => set({ panel_mode: v })} value={data.panel_item_id} onChange={(v) => set({ panel_item_id: v })}
         custom={data.panel_custom} onCustom={(c) => set({ panel_custom: c })} testid="panel-picker" warnings={warnFor('panel_item_id')}
-        format={(p) => `${p.name}${p.specs?.wattage ? ` — ${p.specs.wattage} W` : ''}`} hint={r?.lines?.panels?.unit_price ? `${inr(r.lines.panels.unit_price)} each` : undefined} />
+        format={(p) => `${p.name}${p.specs?.wattage ? `: ${p.specs.wattage} W` : ''}`} hint={r?.lines?.panels?.unit_price ? `${inr(r.lines.panels.unit_price)} each` : undefined} />
       {!panelOff && (
         <OverridableNumber label="Number of panels" unit="nos" autoValue={r?.panel_count_auto ?? ''} value={ov.panel_count} onChange={(v) => setOv('panel_count', v)} step={1} testid="panel-count"
           placeholder={r?.panel_wattage_w ? '' : 'needs the panel watts'} hint={r?.panel_wattage_w ? `${r.system_size_kw} kW ÷ ${r.panel_wattage_w} W, rounded up` : undefined} />
       )}
       <EquipmentPicker kind="inverter" label="Inverter" items={inverters} mode={data.inverter_mode} onMode={(v) => set({ inverter_mode: v })} value={data.inverter_item_id} onChange={(v) => set({ inverter_item_id: v })}
         custom={data.inverter_custom} onCustom={(c) => set({ inverter_custom: c })} testid="inverter-picker" warnings={warnFor('inverter_item_id')}
-        format={(i) => `${i.name}${i.specs?.rated_kw ? ` — ${i.specs.rated_kw} kW` : ''}`} hint={r?.inverter_rated_kw ? `${r.inverter_rated_kw} kW inverter for a ${r.system_size_kw} kW array — OK` : undefined} />
+        format={(i) => `${i.name}${i.specs?.rated_kw ? `: ${i.specs.rated_kw} kW` : ''}`} hint={r?.inverter_rated_kw ? `${r.inverter_rated_kw} kW inverter for a ${r.system_size_kw} kW array. OK` : undefined} />
 
       {needsBattery && (
         <div className="rounded-lg border border-sky-200 bg-sky-50/40 p-3 space-y-3" data-testid="battery-block">
@@ -170,7 +170,7 @@ export function GridSolarFlow({ data, r, set, config, panels, inverters, batteri
               <Label className="text-xs text-slate-700">Battery</Label>
               <Select value={data.battery_item_id || ''} onValueChange={(v) => set({ battery_item_id: v })} disabled={!batteries.length}>
                 <SelectTrigger className="h-11 bg-white text-base" data-testid="battery-picker"><SelectValue placeholder={batteries.length ? 'Choose battery…' : 'None in inventory'} /></SelectTrigger>
-                <SelectContent>{batteries.map(b => <SelectItem key={b.id} value={b.id}>{`${b.name}${b.specs?.kwh ? ` — ${b.specs.kwh} kWh` : ''}`}</SelectItem>)}</SelectContent>
+                <SelectContent>{batteries.map(b => <SelectItem key={b.id} value={b.id}>{`${b.name}${b.specs?.kwh ? `: ${b.specs.kwh} kWh` : ''}`}</SelectItem>)}</SelectContent>
               </Select>
               {warnFor('battery_item_id').map((w, i) => <p key={i} className="text-[11px] text-amber-800" data-testid="battery-picker-warning">{w}</p>)}
             </div>
@@ -190,8 +190,8 @@ export function GridSolarFlow({ data, r, set, config, panels, inverters, batteri
       {r?.slab && (
         <div className={`rounded-lg border p-3 flex flex-wrap items-center gap-3 ${r.pricing_source === 'slab' ? 'border-emerald-300 bg-emerald-50/60' : 'border-slate-200 bg-slate-50'}`} data-testid="slab-rate-strip">
           <div className="flex-1 min-w-[220px]">
-            <p className="text-xs font-semibold text-slate-800">Package rate available · {r.slab.from_value}–{r.slab.to_value ?? '∞'} {r.slab.unit} @ {inr(r.slab.rate_per_unit)}/{r.slab.unit}</p>
-            <p className="text-[11px] text-slate-500">{r.system_size_kw} {r.slab.unit} × {inr(r.slab.rate_per_unit)} = <span className="font-medium text-slate-800" data-testid="slab-rate-total">{inr(r.slab.total)}</span> before GST{r.slab.gst_pct !== null ? ` · GST ${r.slab.gst_pct}%` : ' · GST% not set'} · item by item {inr(r.itemised_total)}</p>
+            <p className="text-xs font-semibold text-slate-800">Package rate available, {r.slab.from_value}–{r.slab.to_value ?? '∞'} {r.slab.unit} @ {inr(r.slab.rate_per_unit)}/{r.slab.unit}</p>
+            <p className="text-[11px] text-slate-500">{r.system_size_kw} {r.slab.unit} × {inr(r.slab.rate_per_unit)} = <span className="font-medium text-slate-800" data-testid="slab-rate-total">{inr(r.slab.total)}</span> before GST{r.slab.gst_pct !== null ? `, GST ${r.slab.gst_pct}%` : ', GST% not set'}, item by item {inr(r.itemised_total)}</p>
           </div>
           <div className="grid grid-cols-2 rounded-md border border-slate-200 bg-white p-0.5 h-9 text-xs" data-testid="pricing-mode-toggle">
             {[['itemised', 'Item by item'], ['slab', 'Package rate']].map(([v, l]) => (
@@ -202,10 +202,10 @@ export function GridSolarFlow({ data, r, set, config, panels, inverters, batteri
         </div>
       )}
       <div className={`rounded-lg border border-slate-200 bg-white divide-y divide-slate-100 text-sm ${r?.pricing_source === 'slab' ? 'opacity-90' : ''}`} data-testid="cost-lines">
-        {r?.pricing_source === 'slab' && <p className="px-3 py-1.5 text-[11px] text-emerald-800 bg-emerald-50" data-testid="slab-pricing-note">Priced by package rate — the lines below are for reference only.</p>}
-        <CostLine label={`Panels${r?.panel_count ? ` · ${r.panel_count} × ${r.panel_wattage_w || '?'} W` : ''}`} line={r?.lines?.panels} testid="line-panels" />
+        {r?.pricing_source === 'slab' && <p className="px-3 py-1.5 text-[11px] text-emerald-800 bg-emerald-50" data-testid="slab-pricing-note">Priced by package rate. The lines below are for reference only.</p>}
+        <CostLine label={`Panels${r?.panel_count ? `, ${r.panel_count} × ${r.panel_wattage_w || '?'} W` : ''}`} line={r?.lines?.panels} testid="line-panels" />
         <CostLine label="Inverter" line={r?.lines?.inverter} testid="line-inverter" />
-        {needsBattery && <CostLine label={`Battery${r?.battery_count ? ` · ${r.battery_count} nos` : ''}`} line={r?.lines?.battery} testid="line-battery" />}
+        {needsBattery && <CostLine label={`Battery${r?.battery_count ? `, ${r.battery_count} nos` : ''}`} line={r?.lines?.battery} testid="line-battery" />}
         <div className="px-3 py-2.5 space-y-2" data-testid="line-services">
           <div className="flex items-center justify-between gap-3">
             <span className="text-slate-700">Structure, cabling &amp; installation{svcMissing && <span className="ml-2 rounded bg-amber-100 text-amber-800 px-1.5 py-0.5 text-[11px]" data-testid="line-services-missing">needs GST% / margin%</span>}</span>
@@ -220,7 +220,7 @@ export function GridSolarFlow({ data, r, set, config, panels, inverters, batteri
           </More>
         </div>
         <div className="flex items-center justify-between px-3 py-2.5 bg-slate-50">
-          <span className="font-semibold text-slate-800">Total system price <span className="text-slate-400 font-normal text-xs">before GST{r?.pricing_source === 'slab' ? ' · package rate' : ''}</span></span>
+          <span className="font-semibold text-slate-800">Total system price <span className="text-slate-400 font-normal text-xs">before GST{r?.pricing_source === 'slab' ? ', package rate' : ''}</span></span>
           <span className="font-bold text-slate-900 text-base" data-testid="result-total-cost">{inr(r?.total_cost)}</span>
         </div>
         <div className="flex items-center justify-between px-3 py-2 text-xs text-slate-600">
@@ -233,7 +233,7 @@ export function GridSolarFlow({ data, r, set, config, panels, inverters, batteri
         </div>
         {(r?.pricing_issues || []).length > 0 && (
           <div className="px-3 py-2 bg-amber-50 border-t border-amber-200" data-testid="pricing-issues">
-            <p className="text-[11px] font-semibold text-amber-800 mb-0.5">To finish the price — {r.pricing_issues.length} thing{r.pricing_issues.length === 1 ? '' : 's'} to fill in</p>
+            <p className="text-[11px] font-semibold text-amber-800 mb-0.5">To finish the price: {r.pricing_issues.length} thing{r.pricing_issues.length === 1 ? '' : 's'} to fill in</p>
             {r.pricing_issues.map((m, i) => <p key={i} className="text-[11px] text-amber-800">• {m}</p>)}
           </div>
         )}
@@ -254,7 +254,7 @@ export function GridSolarFlow({ data, r, set, config, panels, inverters, batteri
 
 function CostLine({ label, line, testid }) {
   if (line?.excluded) {
-    return <div className="flex items-center justify-between gap-3 px-3 py-2 text-slate-400" data-testid={testid}><span>{label.split(' · ')[0]} <span className="text-[11px]">— not in this quote</span></span><span>—</span></div>;
+    return <div className="flex items-center justify-between gap-3 px-3 py-2 text-slate-400" data-testid={testid}><span>{label.split(', ')[0]} <span className="text-[11px]">— not in this quote</span></span><span>—</span></div>;
   }
   const missing = line && !line.benchmark && (line.gst_pct === null || line.margin_pct === null);
   return (
@@ -262,7 +262,7 @@ function CostLine({ label, line, testid }) {
       <span className="text-slate-700">{label}
         {line?.benchmark && <span className="ml-2 rounded bg-slate-100 text-slate-500 px-1.5 py-0.5 text-[11px]" data-testid={`${testid}-benchmark`}>market rate</span>}
         {line?.custom && <span className="ml-2 rounded bg-sky-50 text-sky-700 px-1.5 py-0.5 text-[11px]" data-testid={`${testid}-custom`}>typed in</span>}
-        {line && !line.benchmark && !line.custom && !missing && <span className="ml-2 text-[10px] text-slate-400">margin {line.margin_pct}% · GST {line.gst_pct}%</span>}
+        {line && !line.benchmark && !line.custom && !missing && <span className="ml-2 text-[10px] text-slate-400">margin {line.margin_pct}%, GST {line.gst_pct}%</span>}
         {missing && <span className="ml-2 rounded bg-amber-100 text-amber-800 px-1.5 py-0.5 text-[11px]" data-testid={`${testid}-missing`}>{line.margin_pct === null ? 'margin' : ''}{line.margin_pct === null && line.gst_pct === null ? ' + ' : ''}{line.gst_pct === null ? 'GST' : ''} missing</span>}
       </span>
       <span className="font-medium text-slate-900 whitespace-nowrap">{inr(line?.amount)}</span>

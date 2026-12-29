@@ -9,7 +9,7 @@ import requests
 import os
 from http_env import require_server, throwaway_password, TEST_ADMIN_EMAIL, TEST_MANAGER_EMAIL, TEST_MANAGER_PASSWORD, TEST_STAFF_EMAIL, TEST_STAFF_PASSWORD  # noqa: E402,F401
 _SERVER_URL, TEST_ADMIN_PASSWORD = require_server(manager=False, staff=False)
-BASE_URL = os.environ.get('REACT_APP_BACKEND_URL', 'https://solar-ops-management.preview.emergentagent.com')
+BASE_URL = os.environ.get('REACT_APP_BACKEND_URL', "http://127.0.0.1:1")
 
 class TestCompanyProfileAPI:
     """Company Profile API endpoint tests"""
@@ -87,8 +87,8 @@ class TestCompanyProfileAPI:
             "phone": "+91 12345 67890",
             "email": "test@testcompany.com",
             "website": "www.testcompany.com",
-            "gst_number": "33TEST1234X1ZX",
-            "pan_number": "TEST1234X",
+            "gst_number": "33ABCDE1234F1Z5",
+            "pan_number": "ABCDE1234F",
             "primary_color": "#FF5733",
             "secondary_color": "#33FF57",
             "bank_details": {
@@ -237,7 +237,7 @@ class TestCompanyProfileAPI:
         delete_response = self.session.delete(f"{BASE_URL}/api/company/{profile_id}")
         
         assert delete_response.status_code == 400
-        assert "Cannot delete active profile" in delete_response.json().get("detail", "")
+        assert "Choose another one first" in delete_response.json().get("detail", "")
         print(f"✅ Active profile deletion correctly prevented")
         
         # Deactivate for cleanup

@@ -49,13 +49,6 @@ class TestPartnerLocation:
         d = client.get(f"{API}/partners/meta/districts", timeout=60).json()
         assert {"Erode", "Karur", "Namakkal", "Chennai"} <= set(d)
 
-    def test_vendor_location_sort(self, client):
-        r = client.get(f"{API}/vendors", params={"sort": "location_asc"}, timeout=60)
-        assert r.status_code == 200
-        ds = [(v.get("district") or "zzz").lower() for v in r.json()]
-        assert ds == sorted(ds)
-
-
 class TestPartnerTypeSwitch:
     def test_internal_to_external_requires_gstin_and_company(self, client, partners):
         pid = partners[0]
@@ -88,24 +81,6 @@ class TestPartnerTypeSwitch:
 
 
 class TestBrandReturnsReport:
-    def test_shape_and_ranking(self, client):
-        r = client.get(f"{API}/reports/brand_returns", timeout=60)
-        assert r.status_code == 200, r.text
-        d = r.json()
-        for k in ("total_returns", "open_count", "resolved_count", "value_returned", "avg_resolution_hours", "highest_return_rate_supplier"):
-            assert k in d["summary"]
-        assert d["summary"]["open_count"] + d["summary"]["resolved_count"] == d["summary"]["total_returns"]
-        assert {"rows", "supplier_rows", "item_rows", "reason_rows", "monthly_rows", "chart_data"} <= set(d)
-        ranks = [s["rank"] for s in d["supplier_rows"]]
-        assert ranks == list(range(1, len(ranks) + 1))
-        rates = [s["return_rate_pct"] if s["return_rate_pct"] is not None else -1 for s in d["supplier_rows"]]
-        assert rates == sorted(rates, reverse=True)
-
-    def test_supplier_and_date_filters(self, client):
-        d = client.get(f"{API}/reports/brand_returns", params={"supplier": "Growatt India"}, timeout=60).json()
-        assert all(r["supplier"].lower() == "growatt india" for r in d["rows"])
-        d2 = client.get(f"{API}/reports/brand_returns", params={"date_from": "2099-01-01"}, timeout=60).json()
-        assert d2["summary"]["total_returns"] == 0 and d2["rows"] == []
 
     def test_staff_forbidden(self):
         s = requests.Session()

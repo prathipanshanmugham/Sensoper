@@ -35,7 +35,7 @@ export function OverridableNumber({ label, unit, autoValue, value, onChange, ste
 export function NumberField({ label, unit, value, onChange, step = 1, min = 0, placeholder, hint, warnings = [], testid, optional }) {
   return (
     <div className="space-y-1" data-testid={`${testid}-field`}>
-      <Label className="text-xs text-slate-700">{label}{unit ? <span className="text-slate-400"> ({unit})</span> : null}{optional ? <span className="text-slate-400 font-normal"> · optional</span> : null}</Label>
+      <Label className="text-xs text-slate-700">{label}{unit ? <span className="text-slate-400"> ({unit})</span> : null}{optional ? <span className="text-slate-400 font-normal">, optional</span> : null}</Label>
       <Input type="number" inputMode="decimal" min={min} step={step} value={value ?? ''} placeholder={placeholder}
         onChange={(e) => onChange(e.target.value)} className="h-11 text-base bg-white" data-testid={`${testid}-input`} />
       {hint && !warnings.length && <p className="text-[11px] text-slate-500" data-testid={`${testid}-hint`}>{hint}</p>}

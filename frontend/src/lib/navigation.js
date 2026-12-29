@@ -13,7 +13,7 @@ import {
   CreditCard, AlertTriangle, BarChart3, MapPin, Building2, UserCog, Shield, Map, SlidersHorizontal, ScrollText,
   Layers, History, KeyRound, LockKeyhole, FileText, UserRound, Clock, Network, Gift, Landmark,
   LifeBuoy, CalendarDays, BadgeCheck, IdCard, HandCoins, Bot, Wallet, Banknote, MessageCircleQuestion, Globe, Contact, FileSpreadsheet, CloudDownload,
-  Sun, PieChart,
+  Sun, PieChart, SearchCheck,
 } from 'lucide-react';
 
 // Every page, with its help. The menu itself is NAV_SECTIONS below: the same pages grouped by the job they're for.
@@ -39,10 +39,11 @@ const RAW_SECTIONS = [
         keywords: 'check in check out punch time gps present absent register',
         help: {
           what: 'Check in when you start work and check out when you finish. The time and your phone’s location are saved.',
-          steps: ['Tap "Check in" when you reach work or the site — allow location when the phone asks.',
+          steps: ['Tap "Check in" when you reach work or the site. Allow location when the phone asks.',
             'Tap "Check out" when you leave. Your hours for the day appear straight away.',
-            'Managers: the Team tab shows who is in today; the Monthly register downloads to Excel.'],
-          tip: 'Forgot to check out? A manager can correct the time with the pencil button — the change is logged.',
+            'Ask for leave: choose the days and why. You get a note in the bell when it is decided.',
+            'Managers: Team shows who is in, who is on leave and who is missing. The monthly register downloads to Excel.'],
+          tip: 'Forgot to check in or out? A manager opens Team, picks the day and taps Correct or Add.',
         },
       },
       {
@@ -50,11 +51,11 @@ const RAW_SECTIONS = [
         keywords: 'end of day update eod',
         help: {
           what: 'One short report per person per day: the sites you worked on, leads, payments collected, service visits, problems and tomorrow’s plan.',
-          steps: ['Fill only the sections that apply to your day — empty sections are skipped.',
+          steps: ['Fill only the sections that apply to your day. Empty sections are skipped.',
             'Press "Save draft" any time; press "Submit report" before you leave for the day.',
             'Managers: the "Team" tab shows who has submitted, who is still in draft and who is missing.',
             'Use "Download PDF" for one day or a date range.'],
-          tip: 'Payments and leads you enter here flow into Accounts and the Marketing report automatically.',
+          tip: 'Leads you enter here go to the Leads page. A payment written here is only a note: enter it in Accounts → Money received so it counts.',
         },
       },
       {
@@ -69,12 +70,13 @@ const RAW_SECTIONS = [
         },
       },
       {
-        href: '/dashboard/readings', label: 'Readings', icon: Activity, module: 'module_readings',
-        keywords: 'generation meter',
+        href: '/dashboard/readings', label: 'Generation readings', icon: Activity, module: 'module_readings',
+        keywords: 'generation meter units kwh plant performance',
         help: {
-          what: 'Tracks finished sites during their reading period — expected vs actual generation.',
-          steps: ['Add a site when it enters the reading phase.', 'Log generation readings with the lightning button on each row.',
-            'Compare actual units with the estimate to catch under-performing systems early.'],
+          what: 'The units each finished plant makes in a month, next to what it should make.',
+          steps: ['Watch a plant: choose the project. Its size gives the expected units.', 'Once a month enter the units from the inverter app or the meter.',
+            'A plant under 75% of the expected units turns red: look for shade, dust or a fault.'],
+          tip: 'The customer sees these units on their own page.',
         },
       },
       {
@@ -90,7 +92,7 @@ const RAW_SECTIONS = [
         keywords: 'calendar events meeting holiday training schedule emi interview visit',
         help: {
           what: 'Company events (meetings, holidays, training, deadlines) together with the dated work from the pages you can open: AMC visits, installations, deliveries, interviews, covers, EMIs and trademark renewals.',
-          steps: ['Tap a day to see everything on it; use “Show” to pick what to see.', 'Add event: choose everyone or just some people — they get a note in the bell.', 'Holidays can repeat every year.'],
+          steps: ['Tap a day to see everything on it; use “Show” to pick what to see.', 'Add event: choose everyone or just some people. They get a note in the bell.', 'Holidays can repeat every year.'],
           tip: 'You can change the events you added yourself.',
         },
       },
@@ -101,7 +103,7 @@ const RAW_SECTIONS = [
           what: 'Ask for help inside the company: a laptop or phone problem, a salary or leave question, a tool or vehicle, the office or a site, or the Sensoper app. It goes to the person who handles that kind of request.',
           steps: ['Ask for help: choose what it is about, write one line and the details, and how urgent it is.', 'You get a note in the bell when someone replies; answer in the same request.',
             'Handlers: “To handle” lists your categories. Reply, add internal notes, assign, and mark it solved.', 'Admins: Settings sets the categories, who handles each, and the answer times.'],
-          tip: 'Rate the help once it’s solved — it shows in the Report.',
+          tip: 'Rate the help once it’s solved. It shows in the Report.',
         },
       },
     ],
@@ -112,11 +114,11 @@ const RAW_SECTIONS = [
         href: '/dashboard/leads', label: 'Leads', icon: Contact, module: 'module_leads', badge: 'leads_due',
         keywords: 'crm leads enquiry enquiries follow up follow-up call back customers prospects pipeline indiamart justdial walk in referral',
         help: {
-          what: 'Every enquiry in one list — calls, walk-ins, WhatsApp, referrals and the website — sorted so the people to call today come first.',
+          what: 'Every enquiry in one list: calls, walk-ins, WhatsApp, referrals and the website, sorted so the people to call today come first.',
           steps: ['Press N (or “New lead”) the moment someone calls: the number is enough, add when to call back.',
             'Open a lead, tap Call or WhatsApp, then log what happened in two taps and pick when to call again.',
             'Move it along: Called → Site visit → Quote sent → Won or Lost (with the reason). The board view lets you drag.',
-            'From a lead, make a material quotation or start a project — their details fill in by themselves.'],
+            'From a lead, make a material quotation or start a project. Their details fill in by themselves.'],
           tip: 'Follow-ups ring in your bell at the time you set. Press ? to see every keyboard shortcut.',
         },
       },
@@ -124,12 +126,12 @@ const RAW_SECTIONS = [
         href: '/dashboard/quotations', label: 'Material quotations', icon: FileSpreadsheet, module: 'module_material_quotes',
         keywords: 'material quotation quote estimate proforma price offer panels inverter cable items pdf whatsapp',
         help: {
-          what: 'Itemised quotations for panels, inverters, cables, structures and other material — with HSN, GST, a PDF and WhatsApp.',
-          steps: ['New quotation (Q): fill the customer, then type an item name and press Enter — the Price list rate comes in.',
+          what: 'Itemised quotations for panels, inverters, cables, structures and other material, with HSN, GST, a PDF and WhatsApp.',
+          steps: ['New quotation (Q): fill the customer, then type an item name and press Enter. The Price list rate comes in.',
             'Change the quantity, rate, discount or GST on any line; add transport or labour with “Add a line”.',
             'Save (Ctrl+S), then send it on WhatsApp or download the PDF. Editing a sent quotation makes the next revision.',
             'When they say yes, “Make the sale” opens Direct sales with everything filled in.'],
-          tip: 'Cost and margin show only to people who can see the Price list — never on the PDF.',
+          tip: 'Cost and margin show only to people who can see the Price list. Never on the PDF.',
         },
       },
       {
@@ -137,10 +139,10 @@ const RAW_SECTIONS = [
         keywords: 'site visit quotation estimate photos gps location coordinates',
         help: {
           what: 'Record a site visit and build the quotation for a new customer, step by step.',
-          steps: ['Customer: name, phone and address.', 'Location: at the site, tap "Use my location" — the GPS coordinates fill in by themselves.',
+          steps: ['Customer: name, phone and address.', 'Location: at the site, tap "Use my location". The GPS coordinates fill in by themselves.',
             'Site & electrical: roof, load, monthly units and tariff.',
             'Proposed solution: system type and size, then choose panels, inverter and other materials.',
-            'Site photos: work down the checklist — each photo is copied to Google Drive automatically.'],
+            'Site photos: work down the checklist. Each photo is copied to Google Drive automatically.'],
           tip: 'The form saves a draft as you go. Missing photos can be added later from the project page.',
         },
       },
@@ -148,16 +150,21 @@ const RAW_SECTIONS = [
         href: '/dashboard/projects', label: 'Projects', icon: FolderKanban, module: 'module_projects',
         keywords: 'all projects customers quotation',
         help: {
-          what: 'Every project and quotation, with its status from draft to completed.',
-          steps: ['Search by customer name or phone, or filter by status.', 'Open a project to see costs, download the quotation PDF, generate the GST invoice or mark it complete.'],
-          tip: 'Status flow: Draft → Submitted → Approved → Completed.',
+          what: 'Every quotation and project, from the first draft to the finished plant.',
+          steps: ['Search by name, phone or number, or pick a status.',
+            'Open one: Overview has the price and what was paid, Site the survey, Work the material, crew and progress, Papers the quotation PDF, GST invoice and handover.',
+            'Send it for approval when the price is right. Approving it makes it a sale.',
+            'Receive payments on the project’s page. They show in Accounts by themselves.'],
+          tip: 'A saved quotation keeps its price. When stock prices have changed since, the edit page shows both prices and asks which one to use.',
         },
       },
       {
         href: '/dashboard/approvals', label: 'Approvals', icon: ClipboardCheck, module: 'module_approvals', badge: 'pending_approvals',
         help: {
-          what: 'Everything waiting for a manager’s decision: project reviews, deletions, stock reversals and purchase orders.',
-          steps: ['Open a request to see what changes.', 'Approve or reject it; the person who asked is updated straight away.'],
+          what: 'Everything that waits for a decision: quotations, purchases, deliveries, returns, leave and requests to delete.',
+          steps: ['Open one to see what it is and what will change.',
+            'Approve it, or send it back with a reason. The person who asked is told.'],
+          tip: 'Nobody can approve their own request, except an admin.',
         },
       },
       {
@@ -165,9 +172,9 @@ const RAW_SECTIONS = [
         keywords: 'website leads enquiries sensoper.in shop shop.sensoper.in customer login client login popup pop-up whatsapp',
         help: {
           what: 'The products in the online shop, testimonials, pickup stores, customer logins and the pop-ups visitors see on sensoper.in.',
-          steps: ['Enquiries from the website go straight to Leads, with everyone else’s — call them from there.',
+          steps: ['Enquiries from the website go straight to Leads, with everyone else’s. Call them from there.',
             'Shop: pick an item from Inventory, set the shop price (including GST), add a photo, and show it in the shop.',
-            'Customer logins: make a login for a customer, then send them the password on WhatsApp — they sign in at sensoper.in/account.',
+            'Customer logins: make a login for a customer, then send them the password on WhatsApp. They sign in at sensoper.in/account.',
             'Pop-ups: short notices on the website, like an offer or a deadline.'],
           tip: 'You can also make a customer’s login from their project page → Customer dashboard.',
         },
@@ -177,7 +184,7 @@ const RAW_SECTIONS = [
         keywords: 'customer dashboard portal offers promotion amc battery referral interested',
         help: {
           what: 'Offers shown on customers’ own dashboards, and the customers who tapped “I’m interested”.',
-          steps: ['Create an offer — AMC plan, battery add-on, cleaning, referral bonus.', 'Choose which customers see it, or leave it for everyone.',
+          steps: ['Create an offer. AMC plan, battery add-on, cleaning, referral bonus.', 'Choose which customers see it, or leave it for everyone.',
             'Call back the people listed under “To call back” and tap “Called”.'],
           tip: 'Share a customer’s dashboard from their project page → Customer dashboard → Send on WhatsApp.',
         },
@@ -186,34 +193,45 @@ const RAW_SECTIONS = [
         href: '/dashboard/sales', label: 'Direct sales', icon: ShoppingCart, module: 'module_direct_sales',
         keywords: 'counter sale b2b invoice',
         help: {
-          what: 'Counter, B2B and walk-in sales of materials, with GST invoices. Stock is reduced automatically.',
-          steps: ['Add the customer and the items sold.', 'Save the sale and download the invoice.', 'Cancel a sale to return the stock.'],
+          what: 'Sales over the counter and to dealers, with the bill, the stock and the payments together.',
+          steps: ['New sale: pick the customer and the items. The selling price and GST fill in.',
+            'Say if it was paid, in part or not yet. What is left shows under customer dues.',
+            'Give the bill or the GST invoice as a PDF or on WhatsApp.',
+            'Goods came back? Use “Return” on the sale: the stock comes back and the money owed goes down.'],
+          tip: 'A wrong sale is cancelled with a reason, not deleted, so the bill numbers stay in order.',
         },
       },
       {
         href: '/dashboard/ecommerce', label: 'Online orders', icon: ShoppingBag, module: 'module_ecommerce',
         keywords: 'ecommerce amazon flipkart marketplace',
         help: {
-          what: 'Products listed on Amazon, Flipkart and other marketplaces, and the orders they bring in.',
-          steps: ['Products: link an inventory item to a platform and set its price and commission.', 'Orders: record or import orders; stock goes down automatically and comes back on returns.'],
+          what: 'What you sell on Amazon, Flipkart, Meesho or your own shop, and what they still owe you.',
+          steps: ['Add each platform with its usual fee.', 'New order, or bring in the platform’s order file. The stock goes out by itself and comes back on a return.',
+            'When the platform pays, open the order and tap “They paid us”. A different amount than expected is marked red.', 'Listed items: the price on each platform and what is left after GST, the fee and the cost.'],
         },
       },
       {
-        href: '/dashboard/amc', label: 'AMC & service', icon: RefreshCw, module: 'module_amc',
+        href: '/dashboard/amc', label: 'Maintenance (AMC)', icon: RefreshCw, module: 'module_amc',
         keywords: 'maintenance contract amc offer quote renewal visit',
         help: {
-          what: 'Annual maintenance contracts: who to offer an AMC, quotes with three plans, contracts, visits and the AMC report.',
-          steps: ['Time to offer AMC: customers whose plant is old enough — make a quote in one tap.', 'Quotes: send the PDF or WhatsApp; when the customer says yes, the contract is made.', 'Contracts: plan visits, renew, cancel. An admin can delete a cancelled contract for good.'],
-          tip: 'AMC settings (⋯ menu) choose the company whose logo and details go on AMC quotes and reports.',
+          what: 'Yearly maintenance contracts: who to offer one to, quotations, visits, payments and renewals.',
+          steps: ['Offers: customers whose plant is old enough, or who asked for a contract.',
+            'Quotations: three plans with prices. When the customer says yes, the contract is made.',
+            'Contracts: open one to receive a payment, plan a visit, change it or renew it.',
+            'Visits: late ones come first. Mark a visit done and note what was found.'],
+          tip: 'Admins set the plans and prices under the … button.',
         },
       },
       {
         href: '/dashboard/support', label: 'Customer support', icon: LifeBuoy, module: 'module_support',
         keywords: 'support ticket complaint problem service sla rating customer',
         help: {
-          what: 'Problems and requests from any Sensoper customer — with or without an AMC.',
-          steps: ['New ticket: who, what is wrong, how urgent.', 'Assign a technician and move it along: in progress → resolved → closed with the customer’s rating.'],
-          tip: 'Tickets show red when they are past their response or fix deadline.',
+          what: 'What customers reported, who looks after it, and how fast it was fixed.',
+          steps: ['New request: type the customer’s name or phone and pick them, then say what is wrong.',
+            'Give it to someone. They get a note in the bell with the customer’s number.',
+            'Start work, mark it fixed and say what was done. Use “Wait for customer” when they have to do something first: the clock stops.',
+            'Close it with the rating the customer gave. Leave it empty when they didn’t say.'],
+          tip: 'Requests a customer sends from their own page come in here by themselves.',
         },
       },
     ],
@@ -225,15 +243,16 @@ const RAW_SECTIONS = [
         keywords: 'stock items materials sku',
         help: {
           what: 'All materials in stock: quantity, price, GST, location and reorder level.',
-          steps: ['Add items one by one or import an Excel file.', 'Items below their reorder level are flagged as low stock.', 'Use the location fields (zone, rack, bin) so anyone can find an item.'],
+          steps: ['Add items one by one or import an Excel file. The cost is before GST.', 'Set “warn at” for items you must never run out of; 0 means no warning.', 'Open an item to see every movement and how many were left.', 'Changed the count? Say why, so the history stays clear.'],
         },
       },
       {
         href: '/dashboard/inventory/kits', label: 'Solution kits', icon: Boxes, module: 'module_kits',
         keywords: 'bundle package material kit',
         help: {
-          what: 'Ready-made material bundles (for example a 3 kW on-grid kit) that fill a project’s material list in one tap.',
-          steps: ['Create a kit and add its items and quantities.', 'Pick the kit while creating a project to load all its materials.'],
+          what: 'Parts that belong together, for example everything for a 3 kW on-grid plant. One tap puts them in a project.',
+          steps: ['New kit: add its parts from the stock list. What it costs and sells for follows today’s prices.', 'Say which plant sizes it fits. In a new project of that size it is offered by itself.',
+            'The list shows how many you can make from what is in stock.'],
         },
       },
       {
@@ -242,7 +261,7 @@ const RAW_SECTIONS = [
         help: {
           what: 'Buying material: a purchase request gets quotes from at least 3 vendors, you compare and choose one, and the purchase order is made from it → approve → receive → QC → into stock.',
           steps: ['Purchase requests: list what you need and by when.', 'Add each vendor’s quote (price per line, GST, freight, delivery days). The table shows the cheapest and what we paid last time.',
-            'Choose the vendor — if it isn’t the cheapest, say why. The PO is made for you.', 'Purchase orders: approve, record arrival and QC; accepted items go into stock.'],
+            'Choose the vendor. If it isn’t the cheapest, say why. The PO is made for you.', 'Purchase orders: type the prices as on the bill, tick whether they include GST, approve, then receive. Received items go into stock and set the item’s cost before GST.', 'Only part of it came? Receive that much; the order stays open for the rest.'],
           tip: 'Only an admin can raise a PO without quotes (with a reason). The minimum number of quotes is in purchase settings.',
         },
       },
@@ -251,7 +270,7 @@ const RAW_SECTIONS = [
         keywords: 'dispatch outbound',
         help: {
           what: 'Material dispatched from the store to a project or customer.',
-          steps: ['Create a delivery for a project and pick the items.', 'Mark it delivered when it reaches site; stock is reduced.'],
+          steps: ['Create a delivery for a project and pick the items from stock.', '“Take out of stock” is on: the quantity leaves stock when you save.', 'Mark it delivered when it reaches the site. Cancelling a delivery puts the material back.'],
         },
       },
       {
@@ -259,7 +278,7 @@ const RAW_SECTIONS = [
         keywords: 'damaged defective return warranty',
         help: {
           what: 'Damaged, unused or defective material being returned to the brand or supplier.',
-          steps: ['Log the item, quantity and reason.', 'Mark it complete when the supplier credits or replaces it.'],
+          steps: ['Log the item, quantity and reason. If it is lying in our stock, it is taken out.', 'When the supplier answers, say what happened: replaced, refunded, credit note, repaired or refused. Stock and money follow.'],
         },
       },
       {
@@ -267,7 +286,7 @@ const RAW_SECTIONS = [
         keywords: 'supplier',
         help: {
           what: 'Your suppliers: contacts, GSTIN, credit days, tags, ratings and a scorecard (spend, on-time delivery, QC, quotes won, prices against the best).',
-          steps: ['Filter with the dropdowns: state, district, category, tag, rating.', 'Rate a vendor after an order — quality, delivery, price and service.',
+          steps: ['Filter with the dropdowns: state, district, category, tag, rating.', 'Rate a vendor after an order: quality, delivery, price and service.',
             'Mark good suppliers Preferred; Block one (with a reason) to keep it out of purchase requests.'],
         },
       },
@@ -275,8 +294,8 @@ const RAW_SECTIONS = [
         href: '/dashboard/brands', label: 'Brands', icon: BadgeCheck, module: 'module_brands',
         keywords: 'brand trademark logo dealership distribution distributor nasol waaree registration renewal',
         help: {
-          what: 'Our own brands with their logos and trademarks, and the brands we hold a dealership or distribution for — with brand-wise stock, purchases and sales.',
-          steps: ['Add a brand: our own, a dealership or a distribution (with the agreement dates, territory and target).', 'Trademarks: classes, application number, status and renewal — you get a note well before a renewal is due.',
+          what: 'Our own brands with their logos and trademarks, and the brands we hold a dealership or distribution for, with brand-wise stock, purchases and sales.',
+          steps: ['Add a brand: our own, a dealership or a distribution (with the agreement dates, territory and target).', 'Trademarks: classes, application number, status and renewal. You get a note well before a renewal is due.',
             'Link stock items to the brand (it suggests items whose name has the brand in it).', 'Report: sales by brand, by channel (counter, online, projects), and against the target.'],
         },
       },
@@ -284,8 +303,12 @@ const RAW_SECTIONS = [
         href: '/dashboard/pricelist', label: 'Price list', icon: Tags, module: 'module_pricelist',
         keywords: 'pricelist margin selling price slab package rate service rates installation structure cabling benchmark subsidy',
         help: {
-          what: 'Every rate quotes use: product prices, package slab rates and service rates. Changes save instantly and update the calculator and PDFs.',
-          steps: ['Products: edit a margin % or price right in the table.', 'Package slabs and Service rates: change a rate and save the row.', 'Use "Price List PDF" to share prices with dealers or customers.'],
+          what: 'What every item sells for, package prices by plant size, and rates for work. New quotations use them straight away.',
+          steps: ['Items: tap one and enter its margin, or the price you want to sell at and the margin is worked out. “Save, next” takes you through the list.',
+            'Choose several items to change their margin, GST or cost together.',
+            'Packages: one rate per kW, HP or piece for each size. Work rates: installation, structure, cabling.',
+            'PDF makes a price list for a customer or dealer. Items without a full price are left out.'],
+          tip: 'Show “Price not complete” first: quotations can’t price an item without a cost, margin and GST.',
         },
       },
     ],
@@ -297,18 +320,19 @@ const RAW_SECTIONS = [
         keywords: 'org chart structure hierarchy branch location managers staff team',
         help: {
           what: 'The org chart (who reports to whom) and who works where, with who has checked in today. Admins only.',
-          steps: ['Chart: the reporting lines. Dashed lines are a guess — set “reports to” in HR → People to fix them.', 'By branch: every location with its managers, staff and field teams.'],
-          tip: 'Add branches under Settings → Locations.',
+          steps: ['Chart: the reporting lines. Dashed lines are a guess. Set “reports to” in HR → People to fix them.', 'By branch: every location with its managers, staff and field teams.'],
+          tip: 'Add branches under Settings, Branches.',
         },
       },
       {
         href: '/dashboard/hr', label: 'HR', icon: IdCard, module: 'module_hr',
         keywords: 'hr hiring recruitment candidate interview proxy cover leave absent shift roster notice period resignation termination exit firing',
         help: {
-          what: 'People details, hiring, cover for absent staff, shifts and exits with notice periods.',
-          steps: ['People: designation, department, reports-to (this draws the org chart) and default shift.', 'Hiring: openings and candidates from applied to hired; plan interviews.',
-            'Cover: when someone is away, choose who covers and write the handover — they get a note.', 'Shifts: set timings and the weekly roster; late check-ins show in red.',
-            'Exits: resignation or termination with the notice period; the login closes after the last working day.'],
+          what: 'People, hiring, leave, shifts, and exits with their notice period.',
+          steps: ['People: what each one does, who they report to and their usual shift.', 'Hiring: openings, and candidates from applied to hired, with interviews.',
+            'Leave: say yes or no to what people ask for, enter someone who is away, and choose who does their work.', 'Shifts: the weekly roster. Late check-ins are red; Sundays and holidays are free by themselves.',
+            'Exits: a resignation or termination with its notice. The login ends with the last working day.'],
+          tip: 'Leave, holidays and the weekly day off count the same way in attendance and in payroll.',
         },
       },
       {
@@ -320,7 +344,7 @@ const RAW_SECTIONS = [
             'Incentives & commission: commission is worked out from customer payments for whoever made the project. Check it and add it to salary; add incentives and bonus.',
             'Payroll: prepare the month, check each line (unpaid days, TDS, adjustments), approve, then mark paid. Download the bank file, PF ECR and ESI file.',
             'Insurance: the company’s policies, who is covered with which family, renewals and claims.'],
-          tip: 'Rates (PF ceiling, ESI limit, PT slabs, tax slabs) are in Payroll settings — check them with your auditor.',
+          tip: 'Rates (PF ceiling, ESI limit, PT slabs, tax slabs) are in Payroll settings. Check them with your auditor.',
         },
       },
       {
@@ -335,9 +359,11 @@ const RAW_SECTIONS = [
         href: '/dashboard/partners', label: 'Subcontractors', icon: HardHat, module: 'module_partners',
         keywords: 'partners labour crew rate card retention',
         help: {
-          what: 'Installation crews and subcontractors: rate cards, project assignments, retention and payments.',
-          steps: ['Add a partner with their rate card.', 'Assign them to a project; the cost is worked out from the rate card.',
-            'Retention is released after DISCOM commissioning; record payments as you make them.'],
+          what: 'Subcontractors and crews: their rates, the jobs given to them, and what we owe.',
+          steps: ['Add one with their phone and the work they do, then their rates.',
+            'Give a job on a project. The amount is worked out from the rates of that day.',
+            'When the work is done, say how it went, then pay. The part held back is paid when you release it.'],
+          tip: 'A payment entered by mistake is removed with a reason.',
         },
       },
       {
@@ -351,8 +377,13 @@ const RAW_SECTIONS = [
         href: '/dashboard/assets', label: 'Assets & tools', icon: Wrench, module: 'module_assets',
         keywords: 'vehicle equipment safety gear',
         help: {
-          what: 'Company vehicles, tools, test equipment and safety gear: who has what, condition and service dates.',
-          steps: ['Add each asset with its category and location.', 'Assign it to a person or project and record returns.', 'Upload bills and warranty cards to keep everything in one place.'],
+          what: 'Vehicles, tools, test equipment and safety gear: who has each one, what it is worth, and which papers run out.',
+          steps: ['Add each one with its price, and for a vehicle the insurance, registration, fitness and pollution dates.',
+            'Hand out: pick the person and when it should come back. They get a note in the bell.',
+            'Take back: say how it is, and whether it needs a repair first.',
+            'Service done: note what was done, the cost and the next date. The cost can go to Accounts at the same time.',
+            'Lost, scrapped or sold? Mark it so under the … button. It stays in the reports.'],
+          tip: 'Print the QR code and stick it on the tool. A phone camera then opens its page.',
         },
       },
     ],
@@ -361,10 +392,14 @@ const RAW_SECTIONS = [
     id: 'money', label: 'Finance & insights', items: [
       {
         href: '/dashboard/credits', label: 'Accounts', icon: CreditCard, module: 'module_credits',
-        keywords: 'credits receivables payments expenses',
+        keywords: 'credits receivables payments expenses dues outstanding cash in hand bank balance gst receipt petty',
         help: {
-          what: 'Money owed to you, payments received and business expenses.',
-          steps: ['Add a customer credit when an invoice is not fully paid.', 'Record payments against it as they come in.', 'Log expenses so the profit reports are accurate.'],
+          what: 'Cash in hand, the bank balance, every rupee in and out, what customers still owe, and the GST to pay.',
+          steps: ['Money received: pick the customer’s bill, and it comes off what they owe. Interest, loans and advances go under “Something else”.',
+            'Money paid out: petrol, transport, marketing, a supplier, GST. Say how it was paid, so cash and bank stay right.',
+            'Count the cash or enter the bank balance now and then. It should match; if not, something wasn’t entered.',
+            'Customer dues lists every unpaid bill once, from sales, projects and maintenance contracts. Tap one to remind them or record a payment.'],
+          tip: 'Payments entered on a sale or a project are already here. Don’t type them twice.',
         },
       },
       {
@@ -372,24 +407,29 @@ const RAW_SECTIONS = [
         keywords: 'loan emi interest bank borrowing od cc working capital term vehicle',
         help: {
           what: 'The company’s loans: what is still owed, EMIs, interest paid this year and the interest still to come.',
-          steps: ['Add a loan with the amount, rate and tenure — the EMI is worked out for you.', 'Record each EMI (or a prepayment); it is split into interest and principal.',
+          steps: ['Add a loan with the amount, rate and tenure. The EMI is worked out for you.', 'Record each EMI (or a prepayment); it is split into interest and principal.',
             'The schedule shows every EMI left; you get a note 3 days before each one.'],
         },
       },
       {
-        href: '/dashboard/alerts', label: 'Profit alerts', icon: AlertTriangle, module: 'module_alerts',
+        href: '/dashboard/alerts', label: 'Alerts', icon: AlertTriangle, module: 'module_alerts',
         keywords: 'leakage risk margin',
         help: {
-          what: 'Projects that are losing money: low margins, material over-use, late payments or projects running too long.',
-          steps: ['Start with "High" risk projects.', 'Open a project to see exactly which alert fired and by how much.', 'Change the alert limits with the Thresholds button at the top of this page.'],
+          what: 'Projects that lose money or are late: thin profit, material that went missing, unpaid bills, too many days.',
+          steps: ['The ones to act on first are at the top.',
+            'Open a project to see what is wrong and what to do about it.',
+            'The limits behind the alerts are set with the button at the top.'],
         },
       },
       {
         href: '/dashboard/reports', label: 'Reports', icon: BarChart3, module: 'module_reports',
         keywords: 'export excel pdf analysis',
         help: {
-          what: 'Ready-made reports on sales, profit, stock, service, staff and more, downloadable as PDF or Excel.',
-          steps: ['Pick a report card.', 'Set the date range and location.', 'Download as PDF or Excel.'],
+          what: 'Every report on sales, money, projects, stock and people, for any period, as Excel or PDF.',
+          steps: ['Pick a report, then the period and the branch.',
+            'Some have parts: tap the tabs above the table.',
+            'Download gives the same figures as Excel or PDF.'],
+          tip: 'The figures are the same as on the pages they come from. If two don’t match, tell us.',
         },
       },
       {
@@ -400,15 +440,18 @@ const RAW_SECTIONS = [
           steps: ['Business tab: pick a period to see revenue, capacity, pipeline, branches, cash and service income.',
             'Investors tab: add an investor with a temporary password and tick what they may see.',
             'Record money in and payouts on their card; use “Preview” to see exactly what they see.'],
-          tip: 'Investors sign in on the normal sign-in page. They see totals only — never customer names or phone numbers.',
+          tip: 'Investors sign in on the normal sign-in page. They see totals only. Never customer names or phone numbers.',
         },
       },
       {
         href: '/dashboard/expansion', label: 'Expansion', icon: MapPin, module: 'module_expansion', badge: 'location_review_count',
         keywords: 'branch district market',
         help: {
-          what: 'Which district to open the next branch in, ranked by demand, competition and distance from your crews.',
-          steps: ['Read the ranked list from the top.', 'Open a district to see why it scored the way it did.'],
+          what: 'Which district has the best case for the next branch, from our own projects and sales.',
+          steps: ['The list shows every district we work in, the best case first.',
+            'Open one to see what speaks for a branch, and whether it would pay for itself.',
+            'Projects without a district are listed on top. Type it in and they count.'],
+          tip: 'Distances need the position of each branch, under Settings, Branches.',
         },
       },
     ],
@@ -418,7 +461,7 @@ const RAW_SECTIONS = [
       {
         href: '/dashboard/company-profile', label: 'Company profile', icon: Building2, module: 'module_company',
         help: {
-          what: 'Your company name, logo, address, GSTIN, bank details and invoice numbering — used on every PDF.',
+          what: 'Your company name, logo, address, GSTIN, bank details and invoice numbering, used on every PDF.',
           steps: ['Fill in every field once and save.', 'Upload a clear logo; it appears on quotations and invoices.'],
         },
       },
@@ -426,9 +469,10 @@ const RAW_SECTIONS = [
         href: '/dashboard/users', label: 'Users', icon: UserCog, module: 'module_users',
         keywords: 'staff accounts employees',
         help: {
-          what: 'Everyone who can sign in: add people, set their role (admin, manager, staff) and branch.',
-          steps: ['Add a user with name, email, a temporary password and role.', 'Assign locations to limit what they see.', 'Use "Log performance" to record monthly scores.'],
-          tip: 'Staff see a short menu with only their daily screens.',
+          what: 'Everyone who can sign in, their role and their branch.',
+          steps: ['New user: name, email, role and a first password. They choose their own after signing in.', 'Choose branches to limit what they see. None chosen means every branch.',
+            'When someone leaves, switch the login off. Everything they entered stays. A login is deleted only when it was made by mistake.', '“Mark for the month” gives 1 to 5 stars; it shows in the staff report.'],
+          tip: 'There is always at least one admin: the last one can’t be switched off or changed.',
         },
       },
       {
@@ -439,11 +483,12 @@ const RAW_SECTIONS = [
         },
       },
       {
-        href: '/dashboard/locations', label: 'Locations', icon: Map, module: 'module_locations',
+        href: '/dashboard/locations', label: 'Branches', icon: Map, module: 'module_locations',
         keywords: 'branch warehouse',
         help: {
-          what: 'Branches and warehouses. Users assigned to a location only see that location’s data.',
-          steps: ['Add each branch or store.', 'Assign users to it under Users.'],
+          what: 'Our branches and warehouses, and who works at which.',
+          steps: ['Add each branch with its district and its position on the map.',
+            'Tap a person to choose where they work. They then see that branch’s projects, stock and sales only.'],
         },
       },
       {
@@ -452,23 +497,23 @@ const RAW_SECTIONS = [
         help: {
           what: 'A few company-wide basics: how totals are rounded, overdue interest, the monthly sales target, and the Google Drive connection.',
           steps: ['Tap a value, change it and press the tick.', 'Connect Google Drive once so site photos are copied there automatically.'],
-          tip: 'Product prices, package slabs and service rates are in Price list.',
+          tip: 'Item prices, package prices and work rates are in Price list.',
         },
       },
       {
         href: '/dashboard/odoo', label: 'Odoo sync', icon: CloudDownload, module: 'module_odoo_sync',
         keywords: 'odoo import sync erp contacts products crm leads quotations api key',
         help: {
-          what: 'Copies contacts, products, CRM leads and quotations from Odoo into Sensoper — one way, nothing in Odoo changes. It runs every hour and whenever you press Sync.',
+          what: 'Copies contacts, products, CRM leads and quotations from Odoo into Sensoper. One way, nothing in Odoo changes. It runs every hour and whenever you press Sync.',
           steps: ['An admin pastes the Odoo address and an API key, then presses Connect and test.', 'Switch on what should come in and press Preview to see it first.', 'Press Sync everything now. Use Set up to map stages and salespeople, or add extra Odoo fields.', 'Add any other Odoo table (Studio or custom apps) to see and download it here.'],
-          tip: 'If you change a field in Sensoper, the next sync keeps your change. Archived Odoo records never come in; anything deleted or archived in Odoo later is removed here — or kept and marked when Sensoper work depends on it (stock, sales, notes).',
+          tip: 'If you change a field in Sensoper, the next sync keeps your change. Archived Odoo records never come in; anything deleted or archived in Odoo later is removed here, or kept and marked when Sensoper work depends on it (stock, sales, notes).',
         },
       },
       {
         href: '/dashboard/terms', label: 'Terms & conditions', icon: ScrollText, module: 'module_terms',
         help: {
           what: 'The terms printed on quotations, invoices and AMC documents, with version history.',
-          steps: ['Edit a template and save — a new version is kept.', 'Mark one template active per document type.'],
+          steps: ['Edit a template and save. A new version is kept.', 'Mark one template active per document type.'],
         },
       },
       {
@@ -498,15 +543,15 @@ const RAW_SECTIONS = [
         href: '/dashboard/ai-agents', label: 'AI agents', icon: Bot, module: 'module_agents',
         keywords: 'ai agent mcp api key claude chatgpt connector n8n automation bot',
         help: {
-          what: 'Let AI agents (Claude, ChatGPT, n8n or your own) read and work with Sensoper — each one as a chosen login, with only the access you give it.',
+          what: 'Let AI agents (Claude, ChatGPT, n8n or your own) read and work with Sensoper. Each one as a chosen login, with only the access you give it.',
           steps: ['Switch on “Let AI agents connect”.', 'Claude or ChatGPT: copy the connector address, add it as a custom connector in the app, then press Allow when Sensoper asks.',
             'Your own tools and n8n: Keys & scripts → Add an API key → copy the key once.', 'Approve what an agent asks for (deletes, logins, bank details, anything customers see) from the bell or the list at the top.',
             'Pause or revoke any agent with one click; Activity lists every call.'],
-          tip: 'An agent works as the login you choose, so that login’s permissions and branches apply. Start with Read only. The AI can’t approve its own requests — only you, in Sensoper.',
+          tip: 'An agent works as the login you choose, so that login’s permissions and branches apply. Start with Read only. The AI can’t approve its own requests. Only you, in Sensoper.',
         },
       },
       {
-        href: '/dashboard/security', label: 'My login & 2FA', icon: LockKeyhole, module: 'module_security',
+        href: '/dashboard/security', label: 'My login & security', icon: LockKeyhole, module: 'module_security',
         keywords: 'password two factor',
         help: {
           what: 'Change your password and turn on two-step sign-in for your own account.',
@@ -517,12 +562,23 @@ const RAW_SECTIONS = [
   },
 ];
 
+// Older records that make the figures wrong; admins only ("admin_only" is a key no role has).
+const DATA_CHECK = {
+  href: '/dashboard/data-check', label: 'Data check', icon: SearchCheck, module: 'admin_only',
+  keywords: 'data check mistakes wrong figures duplicate gst cost correct clean up fix balance',
+  help: {
+    what: 'Older records that make the figures wrong: receipts typed as a balance, costs with GST in them, the same purchase twice, payments with no “paid by”, and more.',
+    steps: ['Open a line to see what was found and why it matters.', 'Tap the button to put it right, or “It’s right” to leave it as it is.', 'Look again after a big import or at the end of a month.'],
+    tip: 'Nothing changes until you tap, and every correction is in the Activity log.',
+  },
+};
+
 // The CEO report: the business on one page, for owners and managers.
 const CEO_REPORT = {
   href: '/dashboard/ceo-report', label: 'CEO report', icon: PieChart, module: 'module_ceo_dashboard',
   keywords: 'ceo owner business health dashboard revenue profit cash collections pipeline branches kpi',
   help: {
-    what: 'The whole business on one page: sales, collections, cash, the pipeline, projects, purchases and stock — with the trend and how each branch is doing.',
+    what: 'The whole business on one page: sales, collections, cash, the pipeline, projects, purchases and stock, with the trend and how each branch is doing.',
     steps: ['Pick the period at the top (this month, last month, this financial year…) and, if you like, one branch.',
       'Read the five headline numbers first; each says how it compares with the period before.',
       'Tap any chart or number to open the page behind it.', 'Download the PDF to share it on WhatsApp or print it for a review.'],
@@ -536,8 +592,7 @@ const RENAME = {
   '/dashboard/pricing-config': 'Targets & rounding',
   '/dashboard/readings': 'Generation readings',
   '/dashboard/help-desk': 'Ask for help',
-  '/dashboard/support': 'Customer complaints',
-  '/dashboard/audits': 'Weekly site audits',
+  '/dashboard/support': 'Customer support',
 };
 
 // The menu: grouped by the job, in the order a day goes. `blurb` is shown under the section name when it's open.
@@ -557,7 +612,7 @@ const GROUPS = [
   { id: 'money', label: 'Money', icon: Wallet, blurb: 'Cash, credits, expenses and loans',
     hrefs: ['/dashboard/credits', '/dashboard/loans', '/dashboard/investors'] },
   { id: 'reports', label: 'Reports', icon: BarChart3, blurb: 'How the business is doing',
-    hrefs: ['/dashboard/ceo-report', '/dashboard/reports', '/dashboard/alerts', '/dashboard/expansion'] },
+    hrefs: ['/dashboard/ceo-report', '/dashboard/reports', '/dashboard/alerts', '/dashboard/expansion', '/dashboard/data-check'] },
   { id: 'team', label: 'Team', icon: Users, blurb: 'People, pay, partners and tools',
     hrefs: ['/dashboard/hr', '/dashboard/hr?tab=pay', '/dashboard/org-structure', '/dashboard/teams', '/dashboard/partners', '/dashboard/assets'] },
   { id: 'settings', label: 'Settings', icon: SlidersHorizontal, blurb: 'Company, people’s access and connections',
@@ -565,7 +620,7 @@ const GROUPS = [
       '/dashboard/terms', '/dashboard/form-tabs', '/dashboard/odoo', '/dashboard/ai-agents', '/dashboard/vault', '/dashboard/audit-logs', '/dashboard/security'] },
 ];
 
-const BY_HREF = Object.fromEntries([...RAW_SECTIONS.flatMap((sec) => sec.items), CEO_REPORT].map((i) => [i.href, { ...i, label: RENAME[i.href] || i.label }]));
+const BY_HREF = Object.fromEntries([...RAW_SECTIONS.flatMap((sec) => sec.items), CEO_REPORT, DATA_CHECK].map((i) => [i.href, { ...i, label: RENAME[i.href] || i.label }]));
 
 export const NAV_SECTIONS = (() => {
   const used = new Set();
@@ -585,7 +640,7 @@ export function defaultPins(role) {
 const EXTRA_ROUTES = [
   {
     match: /^\/dashboard\/health-score$/, label: 'Company health score', icon: Activity, section: 'Reports',
-    help: { what: 'The older one-page view with the Company Health Score gauge and its five parts.', steps: ['Pick the period and branch.', 'Save a monthly snapshot to track the score over time.'] },
+    help: { what: 'One score out of 100 for the company, made of six parts, and what is pulling it down.', steps: ['Read the lowest parts first; tap one to open the page behind it.', 'A part with no records is left out of the score, not counted as zero.', 'Save a monthly snapshot to follow the score over time.'] },
   },
   {
     match: /^\/dashboard\/projects\/[^/]+\/edit$/, label: 'Edit project', icon: FileText, section: 'Projects & sites',

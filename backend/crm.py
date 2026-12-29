@@ -25,18 +25,15 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 from pymongo import ReturnDocument
 
+import channels
 import notify
 from locations import location_allowed, location_scope_filter
+from project_numbers import FIELDS, project_price
 from website import KINDS, OPEN_STATUSES, SOURCES as WEB_SOURCES, STATUSES, lead_summary, mobile
 
 IST = timezone(timedelta(hours=5, minutes=30))
 
-CHANNELS = {
-    "phone": "Phone call", "walk_in": "Walk-in", "whatsapp": "WhatsApp", "referral": "Referral",
-    "existing": "Existing customer", "partner": "Dealer / partner", "indiamart": "IndiaMART", "justdial": "JustDial",
-    "google_ads": "Google ads", "meta_ads": "Facebook / Instagram ads", "exhibition": "Exhibition / event",
-    "field": "Field visit", "website": "Website", "other": "Other",
-}
+CHANNELS = channels.LABEL          # the one list: money spent on hoardings used to have no leads to show for it, because a lead couldn't say so
 HEAT = {"hot": "Hot", "warm": "Warm", "cold": "Cold"}
 ACTIVITY_TYPES = {"call": "Call", "whatsapp": "WhatsApp", "visit": "Visit", "meeting": "Meeting", "email": "Email", "note": "Note"}
 OUTCOMES = {
@@ -189,6 +186,45 @@ async def plan_follow_up(db, lead: Dict[str, Any]) -> None:
                       title=f"Follow up: {who}", message=lead.get("follow_up_note") or lead_summary(lead),
                       link=f"/dashboard/leads?lead={lid}", notify_at=follow_up_utc(day, lead.get("follow_up_at")),
                       tag=f"{day} {lead.get('follow_up_at') or ''}".strip())
+
+
+async def follow_project(db, project: Dict[str, Any], to: str, value: float = 0.0, by: str = "Sensoper") -> None:
+    """A lead that became a project moves with it: quotation sent when the project goes for approval, won when it is approved, open
+    again when that is taken back. The lead used to stay at "site visit" for good, still counted as business to come."""
+    pid, now = str(project["_id"]), _iso()
+    async for lead in db.website_leads.find({"project_id": pid}):
+        st, new = lead.get("status") or "new", None
+        if to in ("approved", "completed") and st != "won":
+            new = "won"
+        elif to == "submitted" and st in ("new", "contacted", "site_visit"):
+            new = "quoted"
+        elif to not in ("approved", "completed") and st == "won" and lead.get("won_project") == pid:
+            new = "quoted"
+        if not new:
+            continue
+        upd: Dict[str, Any] = {"status": new, "updated_at": now, "closed_at": now if new == "won" else None, "won_project": pid if new == "won" else None}
+        if new == "won":
+            upd.update({"follow_up_on": None, "follow_up_at": None, "follow_up_note": "", "lost_reason": "", **({"value": round(value, 2)} if value > 0 else {})})
+        await db.website_leads.update_one({"_id": lead["_id"]}, {"$set": upd, "$push": {"activity": {
+            "at": now, "by": by, "type": "status", "text": f"Moved to {STATUSES[new]}: project {project.get('reference_number') or ''}".strip()}}})
+        await plan_follow_up(db, {**lead, **upd})
+
+
+async def free_leads(db, get_permissions, user_id: str, name: str) -> int:
+    """Someone left: their open leads go back to "nobody", where the whole branch sees them, and the managers are told. They used to
+    stay with a login nobody opens."""
+    q = {"assigned_to": user_id, "status": {"$in": list(OPEN_STATUSES)}}
+    ids = [str(x["_id"]) async for x in db.website_leads.find(q, {"_id": 1})]
+    if not ids:
+        return 0
+    now = _iso()
+    await db.website_leads.update_many(q, {"$set": {"assigned_to": None, "assigned_to_name": None, "needs_attention": True, "updated_at": now},
+                                           "$push": {"activity": {"at": now, "by": "Sensoper", "type": "assigned", "text": f"{name} left, so nobody is handling it now"}}})
+    for i in ids:
+        await notify.clear(db, "lead_follow_up", "lead", i)
+    await notify.plan(db, kind="leads_without_owner", source_type="user", source_id=user_id, user_ids=await notify.users_who_can(db, get_permissions, "module_leads", "edit"), tag=now[:10],
+                      title=f"{len(ids)} open lead{'s' if len(ids) != 1 else ''} need{'' if len(ids) != 1 else 's'} someone new", message=f"{name} was handling them.", link="/dashboard/leads?owner=none")
+    return len(ids)
 
 
 # ───────────────────────── request bodies ─────────────────────────
@@ -350,7 +386,7 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
             return
         who = lead.get("name") or f"+91 {lead.get('phone')}"
         await notify.plan(db, kind="lead_assigned", source_type="lead", source_id=str(lead["_id"]), user_ids=[owner],
-                          title=f"New lead for you: {who}", message=f"From {by.get('name') or 'a colleague'} — {lead_summary(lead)}",
+                          title=f"New lead for you: {who}", message=f"From {by.get('name') or 'a colleague'}: {lead_summary(lead)}",
                           link=f"/dashboard/leads?lead={lead['_id']}", tag=f"assigned-{_iso()[:16]}")
 
     async def _next_number() -> str:
@@ -474,7 +510,9 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
                 ors.append({"pincode": {"$regex": re.escape(digits[:6])}})
             parts.append({"$or": ors})
         query = {} if not parts else parts[0] if len(parts) == 1 else {"$and": parts}
-        rows = await db.website_leads.find(query, {"ip": 0}).sort("updated_at", -1).limit(max(1, min(limit, 1000))).to_list(1000)
+        # the ones to act on come first whatever their age: an overdue lead nobody touched for weeks used to fall off the end of the list
+        n, acting = max(1, min(limit, 1000)), view not in ("won", "lost", "all")
+        rows = await db.website_leads.find(query, {"ip": 0}).sort("updated_at", -1).limit(5000 if acting else n).to_list(5000)
         items = [_out(r, today) for r in rows]
 
         rank = {"overdue": 0, "today": 1}
@@ -484,9 +522,9 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
             # what to do first: overdue, then today (by time), then fresh website enquiries, then the rest by next date / recency
             return (rank.get(st, 2), 0 if x["needs_attention"] else 1, x["follow_up_on"] or "9999", x["follow_up_at"] or "99:99",
                     -(datetime.fromisoformat(x["updated_at"]).timestamp() if x.get("updated_at") else 0))
-        if view not in ("won", "lost", "all"):
+        if acting:
             items.sort(key=key)
-        return {"items": items, "counts": await _counts(user, base), "today": today}
+        return {"items": items[:n], "more": max(len(items) - n, 0), "counts": await _counts(user, base), "today": today}
 
     @router.get("/crm/leads/{lead_id}")
     async def get_lead(lead_id: str, request: Request):
@@ -537,7 +575,7 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
             "location_id": location_id or None, "created_by": user["id"], "created_by_name": by,
             "created_at": now, "updated_at": now, "last_submitted_at": now, "contact_count": 0, "quote_count": 0,
             "activity": [{"at": now, "by": by, "by_id": user["id"], "type": "created",
-                          "text": f"Added — {CHANNELS[channel]}" + (f", referred by {_clean(body.referred_by, 80)}" if body.referred_by else "")}],
+                          "text": f"Added: {CHANNELS[channel]}" + (f", referred by {_clean(body.referred_by, 80)}" if body.referred_by else "")}],
         }
         if owner["id"] != user["id"]:
             doc["activity"].append({"at": now, "by": by, "by_id": user["id"], "type": "assigned", "text": f"Given to {owner['name']}"})
@@ -614,10 +652,10 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
             if body.status not in STATUSES:
                 raise HTTPException(status_code=400, detail="Pick one of the listed stages")
             if body.status == "lost" and not (body.lost_reason or lead.get("lost_reason")):
-                raise HTTPException(status_code=400, detail="Say why it's not going ahead — it helps the team learn")
+                raise HTTPException(status_code=400, detail="Say why it's not going ahead")
             upd["status"] = body.status
             status = body.status
-            note(f"Moved to {STATUSES[body.status]}" + (f" — {_clean(body.lost_reason, 200)}" if body.status == "lost" and body.lost_reason else ""), "status")
+            note(f"Moved to {STATUSES[body.status]}" + (f": {_clean(body.lost_reason, 200)}" if body.status == "lost" and body.lost_reason else ""), "status")
             if body.status in CLOSED:
                 upd["closed_at"] = now
                 upd["follow_up_on"] = None
@@ -650,7 +688,7 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
 
         if body.project_id is not None:
             if body.project_id:
-                p = await db.projects.find_one({"_id": _oid(body.project_id, "project"), "deleted_at": {"$exists": False}}, {"reference_number": 1})
+                p = await db.projects.find_one({"_id": _oid(body.project_id, "project"), "deleted_at": {"$exists": False}}, FIELDS)
                 if not p:
                     raise HTTPException(status_code=400, detail="That project doesn't exist")
                 upd.update({"project_id": body.project_id, "project_reference": p.get("reference_number")})
@@ -665,6 +703,8 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
         if log:
             update["$push"] = {"activity": {"$each": log}}
         await db.website_leads.update_one({"_id": lead["_id"]}, update)
+        if body.project_id:          # it may be with the customer already, or won
+            await follow_project(db, p, p.get("status") or "draft", project_price(p), by)
         fresh = await db.website_leads.find_one({"_id": lead["_id"]})
         if {"follow_up_on", "follow_up_at", "follow_up_note", "status", "assigned_to"} & set(changed):
             await _remind(fresh)
@@ -690,7 +730,7 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
         now = _iso()
         by = user.get("name") or user.get("email") or "Someone"
         label = ACTIVITY_TYPES[body.type]
-        line = label if not body.outcome else f"{label} — {OUTCOMES[body.outcome].lower()}"
+        line = label if not body.outcome else f"{label}, {OUTCOMES[body.outcome].lower()}"
         if body.type == "note":
             line = text
         elif text:
@@ -713,7 +753,7 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
                 n = _clean(body.follow_up_note, 200)
                 upd.update({"follow_up_on": d, "follow_up_at": t, "follow_up_note": n})
                 log.append({"at": now, "by": by, "by_id": user["id"], "type": "follow_up",
-                            "text": f"Next follow-up {nice_day(d)}{' at ' + t if t else ''}" + (f" — {n}" if n else "")})
+                            "text": f"Next follow-up {nice_day(d)}{' at ' + t if t else ''}" + (f": {n}" if n else "")})
             elif body.done and body.type != "note" and lead.get("follow_up_on") and lead["follow_up_on"] <= today_ist():
                 upd.update({"follow_up_on": None, "follow_up_at": None, "follow_up_note": ""})
         if "status" in upd:
@@ -738,7 +778,7 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
         user = await get_current_user(request)
         lead = await _lead_for(user, lead_id)
         if lead.get("quote_count") or await db.material_quotes.count_documents({"lead_id": lead_id}):
-            raise HTTPException(status_code=400, detail="This lead has quotations — mark it Lost instead, so they stay linked")
+            raise HTTPException(status_code=400, detail="This lead has quotations. Mark it as not going ahead instead, so they stay linked.")
         await db.website_leads.delete_one({"_id": lead["_id"]})
         await notify.clear(db, "lead_follow_up", "lead", lead_id)
         await create_audit_log(user["id"], user.get("name", ""), "delete", "lead", lead_id, {"name": lead.get("name"), "phone": lead.get("phone"),
@@ -767,7 +807,7 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
             if rows:
                 groups.append({"key": "leads", "label": "Leads", "items": [{
                     "id": str(r["_id"]), "title": r.get("name") or f"+91 {r.get('phone')}",
-                    "sub": " · ".join(filter(None, [r.get("number"), STATUSES.get(r.get("status"), ""), KINDS.get(r.get("kind"), ""), r.get("area")])),
+                    "sub": ", ".join(filter(None, [r.get("number"), STATUSES.get(r.get("status"), ""), KINDS.get(r.get("kind"), ""), r.get("area")])),
                     "href": f"/dashboard/leads?lead={r['_id']}"} for r in rows]})
 
         if await _can(user, "module_material_quotes"):
@@ -783,8 +823,8 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
             rows = await db.material_quotes.find({"$and": parts}, {"number": 1, "revision": 1, "customer": 1, "status": 1, "grand_total": 1}).sort("updated_at", -1).limit(n).to_list(n)
             if rows:
                 groups.append({"key": "quotes", "label": "Material quotations", "items": [{
-                    "id": str(r["_id"]), "title": f"{r.get('number')}{'-R' + str(r['revision']) if r.get('revision') else ''} · {(r.get('customer') or {}).get('name') or ''}",
-                    "sub": f"{inr(r.get('grand_total'))} · {QUOTE_LABELS.get(r.get('status'), r.get('status'))}", "href": f"/dashboard/quotations/{r['_id']}"} for r in rows]})
+                    "id": str(r["_id"]), "title": f"{r.get('number')}{'-R' + str(r['revision']) if r.get('revision') else ''} {(r.get('customer') or {}).get('name') or ''}",
+                    "sub": f"{inr(r.get('grand_total'))}, {QUOTE_LABELS.get(r.get('status'), r.get('status'))}", "href": f"/dashboard/quotations/{r['_id']}"} for r in rows]})
 
         if await _can(user, "module_projects"):
             ors = [{"reference_number": rx}, {"customer.name": rx}]
@@ -800,7 +840,7 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
             if rows:
                 groups.append({"key": "projects", "label": "Projects", "items": [{
                     "id": str(r["_id"]), "title": (r.get("customer") or {}).get("name") or r.get("reference_number") or "Project",
-                    "sub": " · ".join(filter(None, [r.get("reference_number"), str(r.get("status") or "").replace("_", " ")])),
+                    "sub": ", ".join(filter(None, [r.get("reference_number"), str(r.get("status") or "").replace("_", " ")])),
                     "href": f"/dashboard/projects/{r['_id']}"} for r in rows]})
 
         if await _can(user, "module_material_quotes") or await _can(user, "module_inventory"):
@@ -814,7 +854,7 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
                     bits = [r.get("sku_code"), f"{r.get('quantity', 0):g} in stock"]
                     if sell is not None:
                         bits.append(f"{inr(sell, paise=True)} + {float(r.get('gst_percentage') or 0):g}% GST")
-                    items.append({"id": str(r["_id"]), "title": r.get("name"), "sub": " · ".join(filter(None, bits)),
+                    items.append({"id": str(r["_id"]), "title": r.get("name"), "sub": ", ".join(filter(None, bits)),
                                   "href": f"/dashboard/inventory?q={r.get('sku_code') or r.get('name')}"})
                 groups.append({"key": "items", "label": "Stock & prices", "items": items})
         return {"q": text, "groups": groups}

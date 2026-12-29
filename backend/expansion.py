@@ -1,7 +1,7 @@
 """Expansion Module — Where should we open the next branch?
 
 Reads project + credit + inventory + return data, aggregates per district,
-scores each district on 8 admin-weightable sub-components, and returns a
+scores each district on 7 admin-weightable parts, and returns a
 0-100 composite plus a break-even simulator.
 
 Score >= min-samples-threshold or is greyed out. This is deliberate — a
@@ -10,8 +10,11 @@ district with 3 projects should never look like an opportunity.
 from __future__ import annotations
 import math
 from collections import defaultdict
-from datetime import datetime, timezone, timedelta
-from project_numbers import project_margin as _project_margin
+
+from business_numbers import win_rate
+from dates import add_months, ist_day, now_iso, today_ist
+from money import customer_key
+from project_numbers import _f, is_won, margin_pct, project_kw, project_price, project_profit, project_system_type, won_day
 
 
 DEFAULT_EXPANSION_CONFIG = {
@@ -24,7 +27,6 @@ DEFAULT_EXPANSION_CONFIG = {
         "service_burden": 10,
         "travel_cost_drag": 10,
         "payment_health": 10,
-        "market_headroom": 5,
     },
     "thresholds": {
         "minimum_projects_for_score": 10,
@@ -42,11 +44,6 @@ def _clip(x, lo=0, hi=100):
     except Exception: return lo
 
 
-def _pct(a, b):
-    if not b: return 0
-    return (a / b) * 100
-
-
 _STATE_ALIASES = {"tn": "Tamil Nadu", "t n": "Tamil Nadu", "tamilnadu": "Tamil Nadu", "tamil nadu": "Tamil Nadu", "kl": "Kerala", "ka": "Karnataka",
                   "ap": "Andhra Pradesh", "ts": "Telangana", "py": "Puducherry", "pondicherry": "Puducherry"}
 
@@ -62,249 +59,141 @@ def _place(v) -> str:
     return t.title() if t.islower() or t.isupper() else t
 
 
-def compute_district_scores(projects, credits, brand_returns, branches, config,
-                            period_start=None, period_end=None):
-    now = datetime.now(timezone.utc)
-    period_start = period_start or (now - timedelta(days=365)).isoformat()
-    period_end = period_end or now.isoformat()
+def _dist_km(a, b):
+    """Straight-line distance between two records with latitude and longitude; None when either has no position."""
+    try:
+        lat1, lon1, lat2, lon2 = (math.radians(float(v)) for v in (a["latitude"], a["longitude"], b["latitude"], b["longitude"]))
+    except (KeyError, TypeError, ValueError):
+        return None
+    h = math.sin((lat2 - lat1) / 2) ** 2 + math.cos(lat1) * math.cos(lat2) * math.sin((lon2 - lon1) / 2) ** 2
+    return 6371 * 2 * math.asin(math.sqrt(h))
 
-    weights = config.get("weights", {}) or {}
-    thresholds = config.get("thresholds", {}) or {}
-    min_projects = thresholds.get("minimum_projects_for_score", 10)
-    target_margin = thresholds.get("target_margin_pct", 20)
-    default_km_cost = thresholds.get("distance_per_km_cost", 50)
 
-    # ── Bucket projects by district ────────────────────────────────────
-    by_district = defaultdict(lambda: {
-        "projects": [], "enquiries": 0, "quotes": 0, "wins": 0, "completed": 0,
-        "revenue": 0, "margin_total": 0, "ticket_sizes": [], "months_active": set(),
-        # Iter 39 Change 2a: installed capacity aggregations
-        "kwp_installed": 0, "kwp_quoted": 0, "kwp_pipeline": 0, "hp_pump": 0,
-        "by_system_type": defaultdict(lambda: {"kwp": 0, "count": 0, "revenue": 0}),
-        "by_customer_type": defaultdict(int),
-    })
+def _nearest(district, projects, branches):
+    """Km to the nearest branch: 0 with one in the district, else from the site positions; None when no position is known."""
+    if any(_place(b.get("district")).lower() == district.lower() for b in branches if b.get("district")):
+        return 0.0
+    sites = [p.get("location") or {} for p in projects if (p.get("location") or {}).get("latitude")]
+    found = [d for site in sites[:20] for b in branches if (d := _dist_km(site, b)) is not None]
+    return min(found) if found else None
 
+
+def compute_district_scores(projects, dues, brand_returns, branches, config, leads=(), start=None, today=None):
+    """Districts scored 0–100 from their own work. `projects` count from `start` (a won order by the day it was won, others by the
+    day they were made); `dues` are money.dues() rows; `branches` the company's locations. A part with nothing to go on is left
+    out of a district's score, and a district with too few projects is marked as a weak sample. Sites without a district can't be
+    placed, so they are only counted."""
+    today = today or today_ist()
+    weights = {**DEFAULT_EXPANSION_CONFIG["weights"], **(config.get("weights") or {})}
+    limits = {**DEFAULT_EXPANSION_CONFIG["thresholds"], **(config.get("thresholds") or {})}
+    bands = {**DEFAULT_EXPANSION_CONFIG["bands"], **(config.get("bands") or {})}
+
+    def day_of(p):
+        return won_day(p) if is_won(p) else ist_day(p.get("created_at"))
+
+    groups, lost_places = defaultdict(list), 0
     for p in projects:
-        loc = p.get("location", {}) or {}
-        d = _place(loc.get("district")) or "Unknown"
-        st = _state(loc.get("state"))
-        entry = by_district[(d, st)]
-        entry["projects"].append(p)
-        status = p.get("status", "draft")
-        entry["enquiries"] += 1
-        if status != "draft": entry["quotes"] += 1
-        if status in ("approved", "completed"): entry["wins"] += 1
-        if status == "completed": entry["completed"] += 1
-        # Capacity extraction — prefer proposed_solution snapshot, then legacy system_size
-        ps = (p.get("custom_fields") or {}).get("proposed_solution") or {}
-        sys_type = ps.get("system_type") or (p.get("solar_system") or {}).get("system_type") or "on-grid"
-        sys_kw = float(ps.get("system_size_kw") or 0)
-        pump_hp = float(ps.get("pump_hp") or 0)
-        if status in ("approved", "completed"):
-            cost = p.get("cost_estimation", {}).get("total_cost", 0)
-            marg = _project_margin(p)
-            entry["revenue"] += cost
-            entry["margin_total"] += marg
-            entry["ticket_sizes"].append(cost)
-            if status == "completed":
-                if sys_type == "solar-pump":
-                    entry["hp_pump"] += pump_hp
-                else:
-                    entry["kwp_installed"] += sys_kw
-            elif status == "approved":
-                entry["kwp_pipeline"] += sys_kw
-            entry["by_system_type"][sys_type]["kwp"] += sys_kw
-            entry["by_system_type"][sys_type]["count"] += 1
-            entry["by_system_type"][sys_type]["revenue"] += cost
-        if status != "draft":
-            entry["kwp_quoted"] += sys_kw
-        # customer type
-        ct = (p.get("customer") or {}).get("customer_type") or "residential"
-        entry["by_customer_type"][ct] += 1
-        created = (p.get("created_at") or "")[:7]
-        if created: entry["months_active"].add(created)
+        if p.get("status") == "deleted" or (start and day_of(p) < start):
+            continue
+        loc = p.get("location") or {}
+        district = _place(loc.get("district"))
+        if not district:
+            lost_places += 1
+            continue
+        groups[(district, _state(loc.get("state")))].append(p)
 
-    # Global aggregates for normalisation
-    global_revenue = sum(bucket["revenue"] for bucket in by_district.values()) or 1
-    global_projects = sum(len(bucket["projects"]) for bucket in by_district.values()) or 1
-    margins_all = [ (b["margin_total"] / b["revenue"]) * 100 for b in by_district.values() if b["revenue"] > 0 ]
-    company_margin = sum(margins_all) / len(margins_all) if margins_all else target_margin
-
-    # Credits → payment health by district (via project id / customer_name — heuristic mapping)
-    credits_by_customer = defaultdict(list)
-    for c in credits:
-        credits_by_customer[c.get("customer_name", "")].append(c)
-
-    # Returns per project (map by project's district if possible)
-    returns_by_district = defaultdict(int)
+    due_by_project = {r["id"]: r for r in dues if r.get("type") == "project"}
+    due_by_customer = defaultdict(list)
+    for r in dues:
+        if r.get("type") != "project" and not r.get("running"):
+            due_by_customer[customer_key(r.get("customer"), r.get("phone"))].append(r)
+    back = defaultdict(int)
     for r in brand_returns:
-        pid = r.get("project_id")
-        if not pid: continue
-        # scan projects list for match — small ops so OK for now
-        for p in projects:
-            if str(p.get("_id", "")) == str(pid) or p.get("id") == str(pid):
-                d = _place((p.get("location", {}) or {}).get("district")) or "Unknown"
-                returns_by_district[d] += 1
-                break
+        back[str(r.get("project_id") or "")] += 1
+    enquiries = defaultdict(int)
+    for x in leads:
+        if x.get("district") and (not start or ist_day(x.get("created_at")) >= start):
+            enquiries[_place(x["district"]).lower()] += 1
 
-    # Branches → distance model
-    def _dist_km(a_lat, a_lon, b_lat, b_lon):
-        if None in (a_lat, a_lon, b_lat, b_lon): return None
-        R = 6371
-        lat1, lat2 = math.radians(a_lat), math.radians(b_lat)
-        dlat = lat2 - lat1
-        dlon = math.radians(b_lon - a_lon)
-        aa = math.sin(dlat/2)**2 + math.cos(lat1)*math.cos(lat2)*math.sin(dlon/2)**2
-        return R * 2 * math.asin(math.sqrt(aa))
+    everything = [p for ps in groups.values() for p in ps]
+    all_won = [p for p in everything if is_won(p)]
+    revenue_all, profit_all = sum(project_price(p) for p in all_won), [project_profit(p) for p in all_won]
+    company_margin = margin_pct(sum(x["profit"] for x in profit_all), sum(x["known"] for x in profit_all))
+    half, year = add_months(today, -6).isoformat(), add_months(today, -12).isoformat()
 
-    # ── Build district scorecards ─────────────────────────────────────
-    results = []
-    six_month_key = (now - timedelta(days=180)).strftime("%Y-%m")
-    twelve_month_key = (now - timedelta(days=365)).strftime("%Y-%m")
+    out = []
+    for (district, state), ps in groups.items():
+        won = [p for p in ps if is_won(p)]
+        done = [p for p in ps if p.get("status") == "completed"]
+        lost = sum(1 for p in ps if p.get("status") == "rejected")
+        revenue = sum(project_price(p) for p in won)
+        profits = [project_profit(p) for p in won]
+        margin = margin_pct(sum(x["profit"] for x in profits), sum(x["known"] for x in profits))
+        recent = sum(project_price(p) for p in won if won_day(p) >= half)
+        earlier = sum(project_price(p) for p in won if year <= won_day(p) < half)
+        growth = (recent - earlier) / earlier * 100 if earlier else None
+        returns = sum(back[str(p.get("_id") or p.get("id"))] for p in ps)
+        rows = [due_by_project[str(p.get("_id") or p.get("id"))] for p in won if str(p.get("_id") or p.get("id")) in due_by_project]
+        rows += [r for k in {customer_key((p.get("customer") or {}).get("name"), (p.get("customer") or {}).get("phone")) for p in ps} for r in due_by_customer.get(k, [])]
+        owed = sum(r["balance"] for r in rows if not r.get("running"))
+        late = sum(r["balance"] for r in rows if r.get("overdue_days", 0) > 0)
+        overdue = late / owed * 100 if owed else 0.0 if won else None
+        km = _nearest(district, ps, branches)
+        share = len(ps) / len(everything) * 100
+        parts = [("Share of our projects", "demand_density", _clip(share * 5)),                                # a fifth of all the work = 100
+                 ("Share of our sales", "revenue_contribution", _clip(revenue / revenue_all * 500) if revenue_all else None),
+                 ("Growth in six months", "growth_momentum", _clip(50 + growth * 2) if growth is not None else None),
+                 ("Margin against the company's", "margin_quality", _clip(margin / company_margin * 90) if margin is not None and company_margin and company_margin > 0 else None),
+                 ("Few goods sent back", "service_burden", _clip(100 - returns / len(ps) * 1000) if won else None),
+                 ("Distance from our nearest branch", "travel_cost_drag", _clip(km / 1.5) if km is not None else None),   # 150 km away = 100: the further, the more a branch there saves
+                 ("Customers pay on time", "payment_health", _clip(100 - overdue * 3) if overdue is not None else None)]
+        used = [(k, v) for _, k, v in parts if v is not None and weights.get(k, 0) > 0]
+        score = round(sum(v * weights[k] for k, v in used) / sum(weights[k] for k, _ in used), 1) if used else 0.0
+        band, verdict = next(((b, v) for b, v in (("strong", "Strong case for a branch."), ("watch", "Promising. Look at what is weak below."),
+                                                  ("serve", "Not yet. Serve it from the branch we have.")) if score >= bands[b]), ("no_case", "No case for a branch now."))
+        here = km == 0.0
+        if here:            # the question is where to open the next one
+            band, verdict = "here", "We already have a branch here."
+        kinds = defaultdict(lambda: {"kwp": 0.0, "count": 0, "revenue": 0.0})
+        for p in won:
+            k = kinds[project_system_type(p)]
+            k["kwp"] += project_kw(p)
+            k["count"] += 1
+            k["revenue"] += project_price(p)
+        customers = defaultdict(int)
+        for p in ps:
+            customers[(p.get("customer") or {}).get("customer_type") or "residential"] += 1
 
-    for (district, state), b in by_district.items():
-        n = len(b["projects"])
-        conf_low = n < min_projects
-        revenue = b["revenue"]
-        margin_pct = (b["margin_total"] / revenue * 100) if revenue else 0
-        avg_ticket = (sum(b["ticket_sizes"]) / len(b["ticket_sizes"])) if b["ticket_sizes"] else 0
-        conv_rate = _pct(b["wins"], b["quotes"]) if b["quotes"] else 0
-
-        # 6m vs 12m growth
-        rev_6m = 0; proj_6m = 0
-        rev_12m = 0; proj_12m = 0
-        for p in b["projects"]:
-            created = (p.get("created_at") or "")[:7]
-            if not created: continue
-            cost = p.get("cost_estimation", {}).get("total_cost", 0) if p.get("status") in ("approved", "completed") else 0
-            if created >= six_month_key: rev_6m += cost; proj_6m += 1
-            if created >= twelve_month_key: rev_12m += cost; proj_12m += 1
-        # Previous 6m = 12m minus 6m
-        rev_prev = max(rev_12m - rev_6m, 0)
-        growth_pct = _pct(rev_6m - rev_prev, rev_prev) if rev_prev else 0
-
-        # ── Sub-scores ────────────────────────────────────────────────
-        demand_score = _clip(_pct(n, global_projects) * 5)   # 20% share = 100
-        revenue_share_score = _clip(_pct(revenue, global_revenue) * 5)
-        growth_score = _clip(50 + growth_pct * 2)
-        margin_score = _clip((margin_pct / max(company_margin, 1)) * 100 * 0.9)  # slight discount
-        # Service burden (inverse)
-        rets = returns_by_district.get(district, 0)
-        service_burden = _pct(rets, max(n, 1))
-        service_score = _clip(100 - service_burden * 10)
-
-        # Travel-cost drag (inverse)
-        nearest_km = None
-        # pick a project's lat/lon as district anchor
-        anchor = next((p.get("location", {}) for p in b["projects"] if p.get("location", {}).get("latitude")), None)
-        if anchor and branches:
-            distances = []
-            for br in branches:
-                dkm = _dist_km(anchor.get("latitude"), anchor.get("longitude"),
-                                br.get("latitude"), br.get("longitude"))
-                if dkm is not None: distances.append(dkm)
-            if distances: nearest_km = min(distances)
-        # 300km+ from nearest = 0
-        travel_score = _clip(100 - (nearest_km or 0) / 3) if nearest_km is not None else 60
-
-        # Payment health (inverse of overdue share)
-        cust_credits = []
-        for p in b["projects"]:
-            cust_credits += credits_by_customer.get(p.get("customer", {}).get("name", ""), [])
-        cust_out = sum(c.get("balance", 0) for c in cust_credits if c.get("status") != "closed")
-        cust_overdue = sum(c.get("balance", 0) for c in cust_credits if c.get("status") == "overdue")
-        overdue_pct = _pct(cust_overdue, cust_out) if cust_out else 0
-        payment_score = _clip(100 - overdue_pct * 3)
-
-        # Market headroom (5%) — placeholder: static 60 unless config supplies pop-normalised data
-        headroom_score = 60
-
-        w = weights
-        composite = round(
-            demand_score       * (w.get("demand_density", 20)       / 100) +
-            revenue_share_score* (w.get("revenue_contribution", 15) / 100) +
-            growth_score       * (w.get("growth_momentum", 15)      / 100) +
-            margin_score       * (w.get("margin_quality", 15)       / 100) +
-            service_score      * (w.get("service_burden", 10)       / 100) +
-            travel_score       * (w.get("travel_cost_drag", 10)     / 100) +
-            payment_score      * (w.get("payment_health", 10)       / 100) +
-            headroom_score     * (w.get("market_headroom", 5)       / 100), 1
-        )
-
-        # Band
-        bands = config.get("bands", {}) or {}
-        if composite >= bands.get("strong", 80): band, verdict = "strong", "Strong case — volume, margin & trend support a branch."
-        elif composite >= bands.get("watch", 60): band, verdict = "watch", "Watch — promising but one factor is weak."
-        elif composite >= bands.get("serve", 40): band, verdict = "serve", "Serve from existing branch — not yet."
-        else: band, verdict = "no_case", "No case, or insufficient data."
-
-        results.append({
-            "district": district,
-            "state": state,
-            "score": composite,
-            "band": band,
-            "verdict": verdict,
-            "confidence_low": conf_low,
-            "sample_size": n,
+        def kw(rows_, pump=False):
+            return round(sum(project_kw(p) for p in rows_ if (project_system_type(p) == "solar-pump") == pump), 2)
+        installed, quoted = kw(done), kw([p for p in ps if p.get("status") != "draft"])
+        out.append({
+            "district": district, "state": state, "score": score, "band": band, "verdict": verdict,
+            "has_branch": here, "confidence_low": len(ps) < limits["minimum_projects_for_score"], "sample_size": len(ps),
             "metrics": {
-                "projects": n,
-                "enquiries": b["enquiries"], "quotes": b["quotes"], "wins": b["wins"],
-                "completed": b["completed"],
-                "revenue": round(revenue), "margin_pct": round(margin_pct, 1),
-                "avg_ticket": round(avg_ticket),
-                "conversion_rate_pct": round(conv_rate, 1),
-                "growth_6m_pct": round(growth_pct, 1),
-                "nearest_branch_km": round(nearest_km, 1) if nearest_km is not None else None,
-                "overdue_pct": round(overdue_pct, 1),
-                "returns": rets,
-                # Iter 39 Change 2a
-                "kwp_installed": round(b["kwp_installed"], 2),
-                "kwp_quoted": round(b["kwp_quoted"], 2),
-                "kwp_pipeline": round(b["kwp_pipeline"], 2),
-                "hp_pump": round(b["hp_pump"], 2),
-                "capacity_conversion_pct": round((b["kwp_installed"] / b["kwp_quoted"] * 100), 1) if b["kwp_quoted"] else 0,
-                "avg_system_kw": round(b["kwp_installed"] / max(b["completed"], 1), 2) if b["completed"] else 0,
+                "projects": len(ps), "enquiries": len(ps) + enquiries[district.lower()], "leads": enquiries[district.lower()], "quotes": sum(1 for p in ps if p.get("status") != "draft"), "wins": len(won), "completed": len(done),
+                "revenue": round(revenue), "margin_pct": margin, "avg_ticket": round(revenue / len(won)) if won else 0, "conversion_rate_pct": win_rate(len(won), lost),
+                "growth_6m_pct": round(growth, 1) if growth is not None else None, "nearest_branch_km": round(km, 1) if km is not None else None, "overdue_pct": round(overdue, 1) if overdue is not None else None,
+                "returns": returns, "kwp_installed": installed, "kwp_quoted": quoted, "kwp_pipeline": kw([p for p in ps if p.get("status") == "approved"]),
+                "hp_pump": round(sum(_f(((p.get("custom_fields") or {}).get("proposed_solution") or {}).get("pump_hp")) for p in done if project_system_type(p) == "solar-pump"), 2),
+                "capacity_conversion_pct": round(installed / quoted * 100, 1) if quoted else 0, "avg_system_kw": round(installed / len(done), 2) if done else 0,
             },
-            "by_system_type": {k: {"kwp": round(v["kwp"], 2), "count": v["count"], "revenue": round(v["revenue"])}
-                               for k, v in b["by_system_type"].items()},
-            "by_customer_type": dict(b["by_customer_type"]),
-            "components": [
-                {"name": "Demand Density",     "score": round(demand_score, 1),      "weight": w.get("demand_density", 20)},
-                {"name": "Revenue Share",       "score": round(revenue_share_score, 1),"weight": w.get("revenue_contribution", 15)},
-                {"name": "Growth Momentum",     "score": round(growth_score, 1),     "weight": w.get("growth_momentum", 15)},
-                {"name": "Margin Quality",      "score": round(margin_score, 1),      "weight": w.get("margin_quality", 15)},
-                {"name": "Service Burden",      "score": round(service_score, 1),     "weight": w.get("service_burden", 10)},
-                {"name": "Travel Cost Drag",    "score": round(travel_score, 1),      "weight": w.get("travel_cost_drag", 10)},
-                {"name": "Payment Health",      "score": round(payment_score, 1),     "weight": w.get("payment_health", 10)},
-                {"name": "Market Headroom",     "score": round(headroom_score, 1),    "weight": w.get("market_headroom", 5)},
-            ],
+            "by_system_type": {k: {"kwp": round(v["kwp"], 2), "count": v["count"], "revenue": round(v["revenue"])} for k, v in kinds.items()},
+            "by_customer_type": dict(customers),
+            "components": [{"name": n, "score": round(v, 1) if v is not None else None, "weight": weights.get(k, 0)} for n, k, v in parts],
         })
-
-    results.sort(key=lambda x: x["score"], reverse=True)
-    # Iter 39 2a/2b: company-wide capacity aggregations
-    total_kwp_installed = sum(r["metrics"]["kwp_installed"] for r in results)
-    total_hp_pump = sum(r["metrics"]["hp_pump"] for r in results)
-    system_type_mix = defaultdict(lambda: {"kwp": 0, "count": 0, "revenue": 0})
-    for r in results:
-        for st, v in r["by_system_type"].items():
-            system_type_mix[st]["kwp"] += v["kwp"]
-            system_type_mix[st]["count"] += v["count"]
-            system_type_mix[st]["revenue"] += v["revenue"]
+    out.sort(key=lambda x: (not x["has_branch"], not x["confidence_low"], x["score"]), reverse=True)          # places we could go to first
+    mix = defaultdict(lambda: {"kwp": 0.0, "count": 0, "revenue": 0.0})
+    for r in out:
+        for k, v in r["by_system_type"].items():
+            for f in ("kwp", "count", "revenue"):
+                mix[k][f] += v[f]
     return {
-        "generated_at": now.isoformat(),
-        "period_start": period_start,
-        "period_end": period_end,
-        "min_projects_for_score": min_projects,
-        "company_avg_margin_pct": round(company_margin, 1),
-        "districts": results,
-        "totals": {
-            "revenue_all_districts": round(global_revenue),
-            "projects_all_districts": global_projects,
-            "kwp_installed_all": round(total_kwp_installed, 2),
-            "hp_pump_all": round(total_hp_pump, 2),
-        },
-        "system_type_mix": {k: {"kwp": round(v["kwp"], 2), "count": v["count"], "revenue": round(v["revenue"])}
-                            for k, v in system_type_mix.items()},
+        "generated_at": now_iso(), "period_start": start, "period_end": today.isoformat(),
+        "min_projects_for_score": limits["minimum_projects_for_score"], "company_avg_margin_pct": company_margin, "districts": out, "without_district": lost_places,
+        "totals": {"revenue_all_districts": round(revenue_all), "projects_all_districts": len(everything), "kwp_installed_all": round(sum(r["metrics"]["kwp_installed"] for r in out), 2),
+                   "hp_pump_all": round(sum(r["metrics"]["hp_pump"] for r in out), 2)},
+        "system_type_mix": {k: {"kwp": round(v["kwp"], 2), "count": v["count"], "revenue": round(v["revenue"])} for k, v in mix.items()},
     }
 
 

@@ -116,7 +116,7 @@ export default function ConnectAgentPage() {
         <Section n={1} title="It works as">
           <WorksAs users={pool} value={f.run_as_user_id} onChange={(v) => setF({ ...f, run_as_user_id: v })} />
           <p className="text-xs text-slate-600" data-testid="connect-runner">
-            {ROLE[runner.role] || runner.role} · {branchText(runner.role, runner.branches)}. It sees and changes only what {runner.name} may.</p>
+            {ROLE[runner.role] || runner.role}, {branchText(runner.role, runner.branches)}. It sees and changes only what {runner.name} may.</p>
         </Section>
         <Section n={2} title="What it may do">
           <AccessPicker value={f.access} onChange={(v) => setF({ ...f, access: v })} testid="connect-access" />
@@ -131,7 +131,7 @@ export default function ConnectAgentPage() {
             <ExtraSwitches f={f} setF={setF} />
           </div>
         </details>
-        <p className="text-xs text-slate-500">Deletes, bulk changes, logins, bank details and anything that reaches customers wait until you (or the login it works as) approve them in Sensoper — the AI can’t approve them itself. Every call is listed in Settings → AI agents → Activity, where you can pause or revoke it.</p>
+        <p className="text-xs text-slate-500">Deletes, bulk changes, logins, bank details and anything that reaches customers wait until you (or the login it works as) approve them in Sensoper. The AI can’t approve them itself. Every call is listed in Settings → AI agents → Activity, where you can pause or revoke it.</p>
       </div>
       <div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
         <Button variant="outline" onClick={() => decide(false)} disabled={!!busy} className="h-11" data-testid="connect-deny">{busy === 'deny' ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Don’t allow'}</Button>

@@ -23,6 +23,10 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
 import notify
+import workdays
+from guard import not_twice
+from locations import location_allowed
+from workdays import AGREED
 
 STAGES = ("applied", "screening", "interview", "offer", "hired", "rejected", "withdrawn")
 OPEN_STAGES = ("applied", "screening", "interview", "offer")
@@ -55,10 +59,6 @@ def last_working_day(notice_start: date, notice_days: int, waived_days: int = 0)
     """Notice starts on the day it is given and runs `notice_days` calendar days; waived days come off the end. Pure."""
     days = max(int(notice_days) - max(int(waived_days or 0), 0), 0)
     return notice_start + timedelta(days=max(days - 1, 0))
-
-
-def overlaps(a0: date, a1: date, b0: date, b1: date) -> bool:
-    return a0 <= b1 and b0 <= a1
 
 
 def would_loop(reports: Dict[str, Optional[str]], person: str, boss: Optional[str]) -> bool:
@@ -155,9 +155,16 @@ class HireIn(BaseModel):
     temp_password: Optional[str] = None
 
 
+class LeaveIn(BaseModel):
+    start_date: str
+    end_date: str
+    reason: str = "leave"
+    notes: Optional[str] = Field(default=None, max_length=1000)
+
+
 class CoverIn(BaseModel):
     absent_user_id: str
-    cover_user_id: str
+    cover_user_id: Optional[str] = None          # leave without anyone covering is leave too
     start_date: str
     end_date: str
     reason: str = "leave"
@@ -287,14 +294,21 @@ def create_router(db, get_current_user, require_role, create_audit_log, hash_pas
     router.close_due_exits = close_due_exits
 
     async def _complete_exit(e: Dict[str, Any], by: Dict[str, Any]) -> None:
-        now = notify.now_utc().isoformat()
-        await db.hr_exits.update_one({"_id": e["_id"]}, {"$set": {"status": "completed", "completed_at": now, "completed_by": by["name"]}})
+        now, today = notify.now_utc().isoformat(), notify.today_ist().isoformat()
+        last = min(str(e.get("last_working_day") or today), today)          # relieved early: today is the last day (pay ran on to the end of the notice)
+        r = await db.hr_exits.update_one({"_id": e["_id"], "status": "serving_notice"}, {"$set": {"status": "completed", "completed_at": now, "completed_by": by["name"], "last_working_day": last,
+                                                                                             **({"planned_last_day": e["last_working_day"]} if last != e.get("last_working_day") else {})}})
+        if not r.modified_count:
+            return
         if ObjectId.is_valid(e.get("user_id") or ""):
-            await db.users.update_one({"_id": ObjectId(e["user_id"])}, {"$set": {"active": False, "left_on": e.get("last_working_day"), "disabled_at": now,
+            await db.users.update_one({"_id": ObjectId(e["user_id"])}, {"$set": {"active": False, "left_on": last, "disabled_at": now,
                                                                                 "employment_status": "left"}})
+            from crm import free_leads
+            who = await db.users.find_one({"_id": ObjectId(e["user_id"])}, {"name": 1}) or {}
+            await free_leads(db, get_permissions, e["user_id"], who.get("name") or "Someone")
         await notify.clear(db, "hr_exit", "hr_exit", str(e["_id"]))
         await create_audit_log(by["id"], by["name"], "hr_exit_completed", "user", e.get("user_id"), None,
-                               {"type": e.get("type"), "last_working_day": e.get("last_working_day")})
+                               {"type": e.get("type"), "last_working_day": last})
 
     # ═══════════════ overview ═══════════════
     @router.get("/hr/overview")
@@ -318,7 +332,7 @@ def create_router(db, get_current_user, require_role, create_audit_log, hash_pas
                              for c in cands for i in (c.get("interviews") or []) if not i.get("result") and today.isoformat() <= str(i.get("at"))[:10] <= week],
                             key=lambda r: r["at"])
         t = today.isoformat()
-        covers = [c async for c in db.hr_covers.find({"status": {"$ne": "cancelled"}, "start_date": {"$lte": t}, "end_date": {"$gte": t}})]
+        covers = [c async for c in db.hr_covers.find({"status": AGREED, "start_date": {"$lte": t}, "end_date": {"$gte": t}})]
         joined_month = sum(1 for u in active if str(u.get("joining_date") or "")[:7] == t[:7])
         return {
             "headcount": len(active), "by_department": dict(sorted(by_dept.items(), key=lambda kv: -kv[1])), "joined_this_month": joined_month,
@@ -358,12 +372,12 @@ def create_router(db, get_current_user, require_role, create_audit_log, hash_pas
     @router.put("/hr/people/{user_id}")
     async def update_person(user_id: str, body: PersonIn, request: Request):
         user = await _hr(request, "edit")
-        target = await _user(user_id)
+        target, sent = await _user(user_id), body.model_fields_set
         upd: Dict[str, Any] = {}
         for k in ("designation", "department", "employee_code"):
-            v = getattr(body, k)
-            upd[k] = (v or "").strip()[:60] or None
-        if body.joining_date is not None:
+            if k in sent:          # a change of one thing used to empty the others
+                upd[k] = (getattr(body, k) or "").strip()[:60] or None
+        if "joining_date" in sent:
             upd["joining_date"] = _date(body.joining_date, "Joining date").isoformat() if body.joining_date else None
         if body.reports_to:
             await _user(body.reports_to, "Manager")
@@ -372,11 +386,15 @@ def create_router(db, get_current_user, require_role, create_audit_log, hash_pas
             reports = {str(u["_id"]): u.get("reports_to") async for u in db.users.find({}, {"reports_to": 1})}
             if would_loop(reports, user_id, body.reports_to):
                 raise HTTPException(status_code=400, detail="That would make a circle in the org chart")
-        upd["reports_to"] = body.reports_to or None
+        if "reports_to" in sent:
+            upd["reports_to"] = body.reports_to or None
         if body.default_shift_id:
             if not await db.hr_shifts.find_one({"_id": _oid(body.default_shift_id)}, {"_id": 1}):
                 raise HTTPException(status_code=400, detail="Shift not found")
-        upd["default_shift_id"] = body.default_shift_id or None
+        if "default_shift_id" in sent:
+            upd["default_shift_id"] = body.default_shift_id or None
+        if not upd:
+            return {"ok": True}
         if upd.get("employee_code") and await db.users.find_one({"employee_code": upd["employee_code"], "_id": {"$ne": target["_id"]}}, {"_id": 1}):
             raise HTTPException(status_code=400, detail="Another person already has this employee code")
         await db.users.update_one({"_id": target["_id"]}, {"$set": upd})
@@ -506,7 +524,7 @@ def create_router(db, get_current_user, require_role, create_audit_log, hash_pas
         if who:
             when = datetime.combine(at.date(), at.time(), tzinfo=notify.IST) - timedelta(hours=2)
             await notify.plan(db, kind="hr_interview", source_type="hr_candidate", source_id=cand_id, user_ids=[str(who["_id"])], tag=iv["id"],
-                              title=f"Interview: {c['name']} at {at.strftime('%d %b, %I:%M %p')}", message=f"{body.mode.replace('_', ' ')} · {c.get('phone') or ''}",
+                              title=f"Interview: {c['name']} at {at.strftime('%d %b, %I:%M %p')}", message=f"{body.mode.replace('_', ' ')}, {c.get('phone') or ''}",
                               link="/dashboard/hr?tab=hiring", notify_at=max(when, notify.now_utc()).astimezone(notify.now_utc().tzinfo).isoformat())
         await create_audit_log(user["id"], user["name"], "hr_interview_planned", "hr_candidate", cand_id, None, {"at": iv["at"]})
         return iv
@@ -532,10 +550,19 @@ def create_router(db, get_current_user, require_role, create_audit_log, hash_pas
         if c.get("stage") == "hired":
             raise HTTPException(status_code=400, detail="Already hired")
         joining = _date(body.joining_date, "Joining date", required=True)
-        login_id = None
+        claimed = await db.hr_candidates.update_one({"_id": c["_id"], "hiring_at": {"$not": {"$gt": (notify.now_utc() - timedelta(minutes=1)).isoformat()}}}, {"$set": {"hiring_at": notify.now_utc().isoformat()}})
+        if not claimed.modified_count:          # two taps filled the opening twice
+            raise HTTPException(status_code=409, detail="This is being saved already")
+        try:
+            return await _hire(c, body, user, joining)
+        finally:
+            await db.hr_candidates.update_one({"_id": c["_id"]}, {"$unset": {"hiring_at": ""}})
+
+    async def _hire(c: Dict[str, Any], body: HireIn, user: Dict[str, Any], joining: date) -> Dict[str, Any]:
+        cand_id, login_id = str(c["_id"]), None
         if body.create_login:
             if user["role"] != "admin":
-                raise HTTPException(status_code=403, detail="Only an admin can create the login — mark hired now and ask an admin")
+                raise HTTPException(status_code=403, detail="Only an admin can create the login. Mark hired now and ask an admin")
             email = (body.email or c.get("email") or "").strip().lower()
             if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", email):
                 raise HTTPException(status_code=400, detail="Enter a valid email for the login")
@@ -573,35 +600,36 @@ def create_router(db, get_current_user, require_role, create_audit_log, hash_pas
         if e < s:
             raise HTTPException(status_code=400, detail="End date is before the start date")
         if (e - s).days > 90:
-            raise HTTPException(status_code=400, detail="A cover can run for at most 90 days — add another for longer")
+            raise HTTPException(status_code=400, detail="A cover can run for at most 90 days. Add another for longer")
         if body.absent_user_id == body.cover_user_id:
             raise HTTPException(status_code=400, detail="Choose someone else to cover")
-        absent, cover = await _user(body.absent_user_id, "Person away"), await _user(body.cover_user_id, "Cover person")
+        absent = await _user(body.absent_user_id, "Person away")
+        cover = await _user(body.cover_user_id, "Cover person") if body.cover_user_id else {}
         if cover.get("active") is False:
             raise HTTPException(status_code=400, detail=f"{cover.get('name')}'s login is switched off")
-        base = {"status": {"$ne": "cancelled"}, "start_date": {"$lte": e.isoformat()}, "end_date": {"$gte": s.isoformat()}}
+        base = {"status": {"$nin": ["cancelled", "refused"]}, "start_date": {"$lte": e.isoformat()}, "end_date": {"$gte": s.isoformat()}}
         if ignore_id:
             base["_id"] = {"$ne": ignore_id}
         if await db.hr_covers.find_one({**base, "absent_user_id": body.absent_user_id}, {"_id": 1}):
-            raise HTTPException(status_code=400, detail=f"{absent.get('name')} already has a cover on some of these days")
-        clash = await db.hr_covers.find_one({**base, "absent_user_id": body.cover_user_id})
+            raise HTTPException(status_code=400, detail=f"{absent.get('name')} is already away on some of these days")
+        clash = await db.hr_covers.find_one({**base, "status": AGREED, "absent_user_id": body.cover_user_id}) if body.cover_user_id else None
         if clash:
             raise HTTPException(status_code=400, detail=f"{cover.get('name')} is away {clash['start_date']} – {clash['end_date']} and can't cover")
         if body.shift_id and not await db.hr_shifts.find_one({"_id": _oid(body.shift_id)}, {"_id": 1}):
             raise HTTPException(status_code=400, detail="Shift not found")
-        return {"absent_user_id": body.absent_user_id, "absent_name": absent.get("name"), "cover_user_id": body.cover_user_id, "cover_name": cover.get("name"),
+        return {"absent_user_id": body.absent_user_id, "absent_name": absent.get("name"), "cover_user_id": body.cover_user_id or None, "cover_name": cover.get("name"),
                 "start_date": s.isoformat(), "end_date": e.isoformat(), "reason": body.reason, "shift_id": body.shift_id or None,
                 "handover_notes": (body.handover_notes or "").strip()[:1000] or None}
 
     async def _plan_cover_notes(c: Dict[str, Any]) -> None:
         cid = str(c["_id"])
         await notify.clear(db, "hr_cover", "hr_cover", cid)
-        if c.get("status") == "cancelled":
+        if c.get("status") in ("cancelled", "asked", "refused") or not c.get("cover_user_id"):
             return
         s = notify.to_date(c["start_date"])
         span = f"{s.strftime('%d %b')}" + ("" if c["start_date"] == c["end_date"] else f" – {notify.to_date(c['end_date']).strftime('%d %b')}")
         await notify.plan(db, kind="hr_cover", source_type="hr_cover", source_id=cid, user_ids=[c["cover_user_id"]], tag="set",
-                          title=f"You are covering for {c['absent_name']} · {span}", message=(c.get("handover_notes") or "See the handover notes in HR")[:200],
+                          title=f"You are covering for {c['absent_name']}, {span}", message=(c.get("handover_notes") or "See the handover notes in HR")[:200],
                           link="/dashboard/hr?tab=cover")
         if s > notify.today_ist():
             await notify.plan(db, kind="hr_cover", source_type="hr_cover", source_id=cid, user_ids=[c["cover_user_id"]], tag="start",
@@ -609,7 +637,7 @@ def create_router(db, get_current_user, require_role, create_audit_log, hash_pas
                               link="/dashboard/hr?tab=cover", notify_at=notify.morning_of(s, 8))
 
     @router.get("/hr/covers")
-    async def covers(request: Request, start: Optional[str] = None, end: Optional[str] = None, include_cancelled: bool = False):
+    async def covers(request: Request, start: Optional[str] = None, end: Optional[str] = None, include_cancelled: bool = False, mine: bool = False):
         user = await get_current_user(request)
         sees_all = user["role"] == "admin" or await check_module_permission(user, "module_hr", "view")
         today = notify.today_ist()
@@ -617,15 +645,19 @@ def create_router(db, get_current_user, require_role, create_audit_log, hash_pas
         s1 = (end or (today + timedelta(days=90)).isoformat())[:10]
         q: Dict[str, Any] = {"start_date": {"$lte": s1}, "end_date": {"$gte": s0}}
         if not include_cancelled:
-            q["status"] = {"$ne": "cancelled"}
-        if not sees_all:   # everyone sees the covers they are part of
-            q["$or"] = [{"absent_user_id": user["id"]}, {"cover_user_id": user["id"]}]
+            q["status"] = {"$ne": "cancelled"} if sees_all or mine else AGREED
+        if mine:
+            q["absent_user_id"] = user["id"]
+        elif not sees_all:   # everyone sees the covers they are part of, and their own requests
+            q.pop("status", None)
+            q["$or"] = [{"absent_user_id": user["id"], "status": {"$ne": "cancelled"}}, {"cover_user_id": user["id"], "status": AGREED}]
         shifts = {str(s["_id"]): s.get("name") async for s in db.hr_shifts.find({})}
         rows = []
         async for c in db.hr_covers.find(q).sort("start_date", 1):
             r = _ser(c)
             r["shift_name"] = shifts.get(c.get("shift_id"))
-            r["today"] = c["start_date"] <= today.isoformat() <= c["end_date"]
+            r["today"] = c["start_date"] <= today.isoformat() <= c["end_date"] and c.get("status") not in ("asked", "refused")
+            r["days"] = (notify.to_date(c["end_date"]) - notify.to_date(c["start_date"])).days + 1
             rows.append(r)
         return rows
 
@@ -635,9 +667,9 @@ def create_router(db, get_current_user, require_role, create_audit_log, hash_pas
         await _hr(request)
         s, e = _date(start, "Start date", True), _date(end, "End date", True)
         absent = await _user(user_id)
-        away = {c["absent_user_id"] async for c in db.hr_covers.find({"status": {"$ne": "cancelled"}, "start_date": {"$lte": e.isoformat()}, "end_date": {"$gte": s.isoformat()}})}
+        away = {c["absent_user_id"] async for c in db.hr_covers.find({"status": AGREED, "start_date": {"$lte": e.isoformat()}, "end_date": {"$gte": s.isoformat()}})}
         load: Dict[str, int] = defaultdict(int)
-        async for c in db.hr_covers.find({"status": {"$ne": "cancelled"}, "start_date": {"$gte": (notify.today_ist() - timedelta(days=60)).isoformat()}}):
+        async for c in db.hr_covers.find({"status": AGREED, "start_date": {"$gte": (notify.today_ist() - timedelta(days=60)).isoformat()}}):
             load[c["cover_user_id"]] += 1
         locs = set(absent.get("location_ids") or []) | ({absent.get("default_location_id")} if absent.get("default_location_id") else set())
         rows = []
@@ -669,7 +701,7 @@ def create_router(db, get_current_user, require_role, create_audit_log, hash_pas
     async def edit_cover(cover_id: str, body: CoverIn, request: Request):
         user = await _hr(request, "edit")
         cur = await db.hr_covers.find_one({"_id": _oid(cover_id)})
-        if not cur or cur.get("status") == "cancelled":
+        if not cur or cur.get("status") in ("cancelled", "refused"):
             raise HTTPException(status_code=404, detail="Cover not found")
         doc = await _cover_doc(body, ignore_id=cur["_id"])
         await db.hr_covers.update_one({"_id": cur["_id"]}, {"$set": {**doc, "updated_at": notify.now_utc().isoformat()}})
@@ -686,6 +718,76 @@ def create_router(db, get_current_user, require_role, create_audit_log, hash_pas
             raise HTTPException(status_code=404, detail="Cover not found")
         await notify.clear(db, "hr_cover", "hr_cover", cover_id)
         await create_audit_log(user["id"], user["name"], "hr_cover_cancelled", "hr_cover", cover_id)
+        return {"ok": True}
+
+    # ═══════════════ asking for leave ═══════════════
+    def _span(c: Dict[str, Any]) -> str:
+        a, b = notify.to_date(c["start_date"]), notify.to_date(c["end_date"])
+        return a.strftime("%d %b") if a == b else f"{a.strftime('%d %b')} to {b.strftime('%d %b')}"
+
+    @router.post("/hr/leave")
+    async def ask_leave(body: LeaveIn, request: Request):
+        """Anyone asks for their own leave; whoever runs HR (or their manager) says yes or no in Approvals. Until then it isn't leave."""
+        user = await get_current_user(request)
+        doc = await _cover_doc(CoverIn(absent_user_id=user["id"], start_date=body.start_date, end_date=body.end_date, reason=body.reason, handover_notes=body.notes))
+        if doc["end_date"] < (notify.today_ist() - timedelta(days=7)).isoformat():
+            raise HTTPException(status_code=400, detail="That was more than a week ago. Ask your manager to enter it.")
+        own = user["role"] == "admin"          # nobody is above an admin to ask
+        doc.update({"status": "planned" if own else "asked", "location_id": user.get("default_location_id"), "created_by": user["name"], "created_by_id": user["id"], "created_at": notify.now_utc().isoformat()})
+        async with not_twice(db, f"leave:{user['id']}:{doc['start_date']}", "This leave"):
+            doc["_id"] = (await db.hr_covers.insert_one(doc)).inserted_id
+        if not own:
+            me = await db.users.find_one({"_id": ObjectId(user["id"])}, {"reports_to": 1}) or {}
+            who = set(await notify.users_who_can(db, get_permissions, "module_hr", "edit")) | {me.get("reports_to")}
+            await notify.plan(db, kind="hr_leave", source_type="hr_cover", source_id=str(doc["_id"]), user_ids=[u for u in who if u and u != user["id"]], tag="asked",
+                              title=f"{user['name']} asks for leave, {_span(doc)}", message=(doc.get("handover_notes") or "Say yes or no in Approvals")[:200], link="/dashboard/approvals")
+        await create_audit_log(user["id"], user["name"], "hr_leave_asked", "hr_cover", str(doc["_id"]), None, {"from": doc["start_date"], "to": doc["end_date"], "reason": doc["reason"]})
+        return _ser(doc)
+
+    async def _decide(leave_id: str, request: Request, yes: bool, why: Optional[str] = None) -> Dict[str, Any]:
+        user = await require_role("admin", "manager")(request)
+        c = await db.hr_covers.find_one({"_id": _oid(leave_id)})
+        if not c or not location_allowed(user, c.get("location_id")):
+            raise HTTPException(status_code=404, detail="Leave request not found")
+        if c["absent_user_id"] == user["id"] and user["role"] != "admin":
+            raise HTTPException(status_code=403, detail="Someone else decides about your own leave")
+        r = await db.hr_covers.update_one({"_id": c["_id"], "status": "asked"}, {"$set": {"status": "planned" if yes else "refused", "decided_by": user["name"], "decided_by_id": user["id"], "decided_at": notify.now_utc().isoformat(), "refused_why": why}})
+        if not r.modified_count:
+            raise HTTPException(status_code=409, detail="This was decided already")
+        await notify.clear(db, "hr_leave", "hr_cover", leave_id)
+        await notify.plan(db, kind="hr_leave", source_type="hr_cover", source_id=leave_id, user_ids=[c["absent_user_id"]], tag="answer", title=f"Your leave, {_span(c)}, is {'agreed' if yes else 'not agreed'}",
+                          message=why or f"By {user['name']}", link="/dashboard/attendance")
+        await create_audit_log(user["id"], user["name"], "hr_leave_agreed" if yes else "hr_leave_refused", "hr_cover", leave_id, None, {"person": c.get("absent_name"), "from": c["start_date"], "to": c["end_date"], "why": why})
+        return {"message": f"{c.get('absent_name')}'s leave is {'agreed' if yes else 'refused'}"}
+
+    async def approve_leave(leave_id: str, request: Request) -> Dict[str, Any]:
+        return await _decide(leave_id, request, True)
+
+    async def reject_leave(leave_id: str, request: Request) -> Dict[str, Any]:
+        try:
+            body = await request.json()
+        except ValueError:
+            body = {}
+        why = str((body or {}).get("reason") or (body or {}).get("rejection_reason") or "").strip()[:300]
+        if not why:
+            raise HTTPException(status_code=400, detail="Say why")
+        return await _decide(leave_id, request, False, why)
+
+    router.approve_leave, router.reject_leave = approve_leave, reject_leave
+
+    @router.post("/hr/leave/{leave_id}/take-back")
+    async def take_back(leave_id: str, request: Request):
+        """Your own request, or agreed leave that hasn't started."""
+        user = await get_current_user(request)
+        c = await db.hr_covers.find_one({"_id": _oid(leave_id), "absent_user_id": user["id"]})
+        if not c or c.get("status") not in ("asked", "planned"):
+            raise HTTPException(status_code=404, detail="Leave not found")
+        if c["status"] == "planned" and c["start_date"] <= notify.today_ist().isoformat():
+            raise HTTPException(status_code=400, detail="It has started already. Ask your manager to change it.")
+        await db.hr_covers.update_one({"_id": c["_id"]}, {"$set": {"status": "cancelled", "cancelled_by": user["name"], "cancelled_at": notify.now_utc().isoformat()}})
+        for kind in ("hr_leave", "hr_cover"):
+            await notify.clear(db, kind, "hr_cover", leave_id)
+        await create_audit_log(user["id"], user["name"], "hr_leave_taken_back", "hr_cover", leave_id)
         return {"ok": True}
 
     # ═══════════════ exits & notice period ═══════════════
@@ -738,7 +840,7 @@ def create_router(db, get_current_user, require_role, create_audit_log, hash_pas
             raise HTTPException(status_code=400, detail="Unknown exit type")
         target = await _user(body.user_id)
         if body.user_id == user["id"]:
-            raise HTTPException(status_code=400, detail="You can't record your own exit — ask another admin")
+            raise HTTPException(status_code=400, detail="You can't record your own exit. Ask another admin")
         if target.get("role") == "admin" and user["role"] != "admin":
             raise HTTPException(status_code=403, detail="Only an admin can record an admin's exit")
         if target.get("active") is False:
@@ -876,14 +978,18 @@ def create_router(db, get_current_user, require_role, create_audit_log, hash_pas
         ids = [str(u["_id"]) for u in people]
         entries = {(r["user_id"], r["date"]): r.get("shift_id") async for r in db.hr_roster.find({"date": {"$in": days}, "user_id": {"$in": ids}})}
         att = {(r["user_id"], r["date"]): r async for r in db.attendance.find({"date": {"$in": days}, "user_id": {"$in": ids}})}
-        covers = [c async for c in db.hr_covers.find({"status": {"$ne": "cancelled"}, "start_date": {"$lte": days[-1]}, "end_date": {"$gte": days[0]}})]
+        covers = [c async for c in db.hr_covers.find({"status": AGREED, "start_date": {"$lte": days[-1]}, "end_date": {"$gte": days[0]}})]
         today = notify.today_ist().isoformat()
+        work = await workdays.load(db, notify.to_date(days[0]), notify.to_date(days[-1]), ids)
         rows = []
         for u in people:
             uid = str(u["_id"])
             cells = []
             for d in days:
                 sid = _shift_for(entries, u, d)
+                free = work.off(uid, notify.to_date(d))
+                if free and (uid, d) not in entries:          # someone's usual shift doesn't run on Sundays and holidays (they stood as missing)
+                    sid = "off" if sid else sid
                 sh = shift_rows.get(sid) if sid and sid != "off" else None
                 a = att.get((uid, d))
                 ci = ((a or {}).get("check_in") or {}).get("at")
@@ -891,7 +997,7 @@ def create_router(db, get_current_user, require_role, create_audit_log, hash_pas
                 covering = next((c for c in covers if c["cover_user_id"] == uid and c["start_date"] <= d <= c["end_date"]), None)
                 cells.append({"date": d, "shift_id": sid, "set": (uid, d) in entries, "off": sid == "off", "shift_name": (sh or {}).get("name"),
                               "check_in": ci, "late_minutes": minutes_late(ci, (sh or {}).get("start"), s["grace_minutes"]) if sh and ci else None,
-                              "missing": bool(sh) and not ci and d < today and not away,
+                              "missing": bool(sh) and not ci and d < today and not away and free != "holiday", "holiday": work.holiday.get(d),
                               "away": {"reason": away.get("reason"), "cover": away.get("cover_name")} if away else None,
                               "covering_for": covering.get("absent_name") if covering else None})
             rows.append({"id": uid, "name": u.get("name"), "department": u.get("department"), "designation": u.get("designation"),
@@ -950,18 +1056,18 @@ def create_router(db, get_current_user, require_role, create_audit_log, hash_pas
     async def calendar_items(start: date, end: date, user: Dict[str, Any], sees_hr: bool, sees_exits: bool) -> List[Dict[str, Any]]:
         s0, s1 = start.isoformat(), end.isoformat()
         out: List[Dict[str, Any]] = []
-        cq: Dict[str, Any] = {"status": {"$ne": "cancelled"}, "start_date": {"$lte": s1}, "end_date": {"$gte": s0}}
+        cq: Dict[str, Any] = {"status": AGREED, "start_date": {"$lte": s1}, "end_date": {"$gte": s0}}
         if not sees_hr:
             cq["$or"] = [{"absent_user_id": user["id"]}, {"cover_user_id": user["id"]}]
         async for c in db.hr_covers.find(cq):
-            out.append({"date": max(c["start_date"], s0), "end": c["end_date"], "title": f"{c['absent_name']} away · {c['cover_name']} covers",
-                        "detail": c.get("reason"), "source": "hr", "link": "/dashboard/hr?tab=cover", "id": f"cv-{c['_id']}"})
+            out.append({"date": max(c["start_date"], s0), "end": c["end_date"], "title": f"{c['absent_name']} is away" + (f", {c['cover_name']} covers" if c.get("cover_name") else ""),
+                        "detail": str(c.get("reason") or "").replace("_", " "), "source": "hr", "link": "/dashboard/hr?tab=cover", "id": f"cv-{c['_id']}"})
         if sees_hr:
             async for c in db.hr_candidates.find({"interviews.at": {"$gte": s0, "$lte": s1 + "T23:59"}}):
                 for i in c.get("interviews") or []:
                     if s0 <= str(i.get("at"))[:10] <= s1:
                         out.append({"date": str(i["at"])[:10], "time": str(i["at"])[11:16], "title": f"Interview: {c['name']}",
-                                    "detail": f"{(i.get('mode') or '').replace('_', ' ')} · {i.get('interviewer_name') or ''}", "source": "hr",
+                                    "detail": f"{(i.get('mode') or '').replace('_', ' ')}, {i.get('interviewer_name') or ''}", "source": "hr",
                                     "link": "/dashboard/hr?tab=hiring", "id": f"iv-{i['id']}"})
             async for c in db.hr_candidates.find({"stage": "hired", "joining_date": {"$gte": s0, "$lte": s1}}):
                 out.append({"date": c["joining_date"], "title": f"Joining: {c['name']}", "detail": c.get("hired_designation"), "source": "hr",

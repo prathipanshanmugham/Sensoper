@@ -15,8 +15,8 @@ def test_compute_line_taxable_and_gst():
     out = _compute_line(dict(line))
     assert out["line_total"] == 35400.0
     assert out["gst_amount"] == 5400.0
-    # No cost snapshot yet → margin equals taxable
-    assert out["margin_amount"] == 30000.0
+    # No cost on record → no profit claimed (it used to read as a 100% margin)
+    assert out["margin_amount"] == 0 and out["margin_pct"] == 0 and out["cost_known"] is False
 
 
 def test_compute_line_with_discount():
@@ -45,7 +45,7 @@ def test_inter_state_gst_goes_to_igst():
 
 
 # ── CAC computation guards ──────────────────────────────────────────
-from server import _round_v  # noqa: E402
+from core import _round_v  # noqa: E402
 
 
 def test_round_v_none_safety():

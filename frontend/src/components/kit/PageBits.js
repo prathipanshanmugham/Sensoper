@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Loader2, Paperclip, Star, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { uploadAPI } from '../../utils/api';
+import { cn } from '../../lib/utils';
 
 export const inr = (v) => `₹${Math.round(Number(v) || 0).toLocaleString('en-IN')}`;
 export const inrShort = (v) => {
@@ -17,7 +18,7 @@ export const todayISO = () => { const d = new Date(); return `${d.getFullYear()}
 export const addDaysISO = (iso, n) => { const d = new Date(`${iso}T00:00:00`); d.setDate(d.getDate() + n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 /** A sentence for an error notice: the server's own reason when it gave one, otherwise a plain fallback. */
 export const errText = (e, fallback = 'That didn’t work. Try again.') => {
-  if (e && !e.response && (e.request || e.message === 'Network Error')) return 'Can’t reach Sensoper — check the internet connection and try again.';
+  if (e && !e.response && (e.request || e.message === 'Network Error')) return 'Can’t reach Sensoper. Check the internet connection and try again.';
   const d = e?.response?.data?.detail;
   if (Array.isArray(d)) {   // FastAPI validation: [{loc: [..., 'phone'], msg: 'Field required'}]
     const parts = d.slice(0, 2).map((x) => { const f = Array.isArray(x?.loc) ? x.loc[x.loc.length - 1] : ''; return x?.msg ? `${f && typeof f === 'string' ? `${f.replace(/_/g, ' ')}: ` : ''}${x.msg}` : ''; }).filter(Boolean);
@@ -25,7 +26,7 @@ export const errText = (e, fallback = 'That didn’t work. Try again.') => {
   }
   if (typeof d === 'string' && d.trim()) return d;
   const base = fallback === 'Failed' ? 'That didn’t work' : fallback;
-  if (e?.response?.status >= 500) return `${base.replace(/[.!]$/, '')} — the server hit a problem. Try again in a moment.`;
+  if (e?.response?.status >= 500) return `${base.replace(/[.!]$/, '')} because the server hit a problem. Try again in a moment.`;
   return fallback === 'Failed' ? 'That didn’t work. Try again.' : fallback;
 };
 
@@ -175,10 +176,12 @@ export function FileAttach({ value, onChange, label = 'Attach file', testid = 'f
 
 /** Native date / select / text field with a label — the same height everywhere (44px for thumbs). */
 export const inputCls = 'h-11 w-full rounded-md border border-slate-300 bg-white px-3 text-sm outline-none transition-colors focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/25';
+/** The same box with another size or width: `box('h-10 w-24')`. Later classes win, which plain string joining doesn't give. */
+export const box = (...extra) => cn(inputCls, ...extra);
 export function Field({ label, hint, children, className = '' }) {
   return (
     <label className={`block space-y-1 ${className}`}>
-      <span className="text-xs font-medium text-slate-700">{label}</span>
+      <span className="block text-xs font-medium text-slate-700">{label}</span>
       {children}
       {hint && <span className="block text-[11px] text-slate-500">{hint}</span>}
     </label>

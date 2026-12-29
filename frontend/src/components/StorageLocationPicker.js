@@ -32,7 +32,7 @@ export function StorageLocationPicker({ value = {}, onChange, locationId }) {
 
   return (
     <div className="space-y-2 rounded-md border border-slate-200 p-3 bg-slate-50/50" data-testid="storage-location-picker">
-      <Label className="text-xs flex items-center gap-1"><MapPin className="h-3.5 w-3.5 text-emerald-600" />Where is this stock going? <span className="text-slate-400">Zone required · deeper levels optional</span></Label>
+      <Label className="text-xs flex items-center gap-1"><MapPin className="h-3.5 w-3.5 text-emerald-600" />Where is this stock going? <span className="text-slate-400">Zone required, deeper levels optional</span></Label>
       <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
         {LEVELS.map(([key, label, required], idx) => {
           const parentKey = idx > 0 ? LEVELS[idx - 1][0] : null;

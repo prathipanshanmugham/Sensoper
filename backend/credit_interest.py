@@ -1,26 +1,17 @@
 """Iter 54 — implied carrying cost of overdue customer credit (reporting only, never invoiced)."""
 from __future__ import annotations
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Any, Dict, Optional
+
+from dates import days_between, today_ist
 
 DEFAULT_MONTHLY_PCT = 1.5
 
 
-def _parse_date(value: Optional[str]) -> Optional[datetime]:
-    if not value:
-        return None
-    try:
-        dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
-
-
 def days_overdue(credit: Dict[str, Any], now: Optional[datetime] = None) -> int:
-    due = _parse_date(credit.get("due_date"))
-    if not due:
-        return 0
-    return max(((now or datetime.now(timezone.utc)) - due).days, 0)
+    """Whole days since the due date in India (`due_on` is the agreed date, or the bill date + the days customers get)."""
+    due = credit.get("due_on") or credit.get("due_date")
+    return max(days_between(due, now.isoformat() if now else today_ist().isoformat()), 0) if due else 0
 
 
 def effective_rate(credit: Dict[str, Any], default_pct: float, customer_rates: Dict[str, float]) -> Dict[str, Any]:
@@ -42,7 +33,7 @@ def interest_cost(balance: float, monthly_pct: float, overdue_days: int) -> floa
 
 def annotate_credit(credit: Dict[str, Any], default_pct: float, customer_rates: Dict[str, float], now: Optional[datetime] = None) -> Dict[str, Any]:
     rate = effective_rate(credit, default_pct, customer_rates)
-    od = days_overdue(credit, now) if credit.get("status") != "closed" else 0
+    od = days_overdue(credit, now) if credit.get("status") not in ("closed", "cancelled", "written_off", "moved") else 0
     balance = float(credit.get("balance") or 0)
     return {
         "days_overdue": od,

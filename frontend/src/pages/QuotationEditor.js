@@ -8,7 +8,7 @@ import {
 } from 'lucide-react';
 import { Button } from '../components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '../components/ui/dropdown-menu';
-import { Chip, Field, inputCls, errText, inr, fmtDate, Loading } from '../components/kit/PageBits';
+import { Chip, Field, inputCls, errText, inr, fmtDate, Loading, box } from '../components/kit/PageBits';
 import { confirmAction } from '../components/kit/confirm';
 import { quotesAPI, crmAPI, companyAPI } from '../utils/api';
 import { useAuth } from '../contexts/AuthContext';
@@ -74,7 +74,7 @@ function ItemPicker({ onPick, sees, inputRef }) {
     <div ref={boxRef} className="relative">
       <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
       <input ref={inputRef} value={q} onChange={(e) => { setQ(e.target.value); setOpen(true); }} onFocus={() => setOpen(true)} onKeyDown={onKeyDown}
-        placeholder="Add an item — type a name, SKU or HSN" className={`${inputCls} pl-9 pr-16`} role="combobox" aria-expanded={open} aria-controls="item-picker-list"
+        placeholder="Add an item. Type a name, SKU or HSN" className={box('pl-9 pr-16')} role="combobox" aria-expanded={open} aria-controls="item-picker-list"
         aria-autocomplete="list" data-testid="item-picker" />
       <kbd className="pointer-events-none absolute right-3 top-1/2 hidden -translate-y-1/2 rounded border border-slate-200 bg-slate-50 px-1.5 text-[10px] text-slate-500 sm:block">A</kbd>
       {open && (
@@ -87,11 +87,11 @@ function ItemPicker({ onPick, sees, inputRef }) {
                 className={`flex w-full items-start justify-between gap-3 px-3 py-2 text-left ${i === hi ? 'bg-emerald-50' : ''}`} data-testid={`pick-${it.id}`}>
                 <span className="min-w-0">
                   <span className="block truncate text-sm font-medium text-slate-900">{it.name}</span>
-                  <span className="block truncate text-[11px] text-slate-500">{[it.brand, it.sku_code, it.hsn_code && `HSN ${it.hsn_code}`].filter(Boolean).join(' · ')}</span>
+                  <span className="block truncate text-[11px] text-slate-500">{[it.brand, it.sku_code, it.hsn_code && `HSN ${it.hsn_code}`].filter(Boolean).join(', ')}</span>
                 </span>
                 <span className="shrink-0 text-right">
                   <span className="block text-sm tabular-nums text-slate-900">{it.selling_price != null ? money(it.selling_price) : <span className="text-amber-700">No price set</span>}</span>
-                  <span className={`block text-[11px] ${Number(it.stock) > 0 ? 'text-slate-500' : 'text-rose-600'}`}>{Number(it.stock) > 0 ? `${it.stock} in stock` : 'Out of stock'}{it.gst_percentage != null ? ` · ${it.gst_percentage}% GST` : ''}{sees && it.cost_price != null ? ` · cost ${money(it.cost_price)}` : ''}</span>
+                  <span className={`block text-[11px] ${Number(it.stock) > 0 ? 'text-slate-500' : 'text-rose-600'}`}>{Number(it.stock) > 0 ? `${it.stock} in stock` : 'Out of stock'}{it.gst_percentage != null ? `, ${it.gst_percentage}% GST` : ''}{sees && it.cost_price != null ? `, cost ${money(it.cost_price)}` : ''}</span>
                 </span>
               </button>
             </li>
@@ -140,7 +140,7 @@ function CustomerName({ value, onChange, onPick, disabled }) {
             <li key={c.id} role="option" aria-selected={i === hi}>
               <button type="button" onMouseEnter={() => setHi(i)} onClick={() => pick(c)} className={`w-full px-3 py-2 text-left ${i === hi ? 'bg-emerald-50' : ''}`} data-testid={`q-customer-pick-${i}`}>
                 <span className="flex items-center gap-1.5 text-sm font-medium text-slate-900">{c.name}{c.from_odoo && <Chip tone="violet">Odoo</Chip>}</span>
-                <span className="block truncate text-[11px] text-slate-500">{[c.company !== c.name && c.company, c.phone, c.gstin, c.address].filter(Boolean).join(' · ')}</span>
+                <span className="block truncate text-[11px] text-slate-500">{[c.company !== c.name && c.company, c.phone, c.gstin, c.address].filter(Boolean).join(', ')}</span>
               </button>
             </li>
           ))}
@@ -247,7 +247,7 @@ export default function QuotationEditor() {
       toast.message(`${it.name}: quantity +1`);
       return;
     }
-    if (it.selling_price == null) toast.warning(`${it.name} has no selling price in the Price list — type the rate.`);
+    if (it.selling_price == null) toast.warning(`${it.name} has no selling price in the Price list. Type the rate.`);
     focusQty.current = key;
     setLines((ls) => [...ls, { key, inventory_item_id: it.id, name: it.name, sku_code: it.sku_code, hsn_code: it.hsn_code, description: '', quantity: 1, unit: it.unit || 'Nos',
       unit_price: it.selling_price ?? 0, discount_pct: 0, gst_percentage: it.gst_percentage ?? 18, stock: it.stock, cost_price: it.cost_price }]);
@@ -291,7 +291,7 @@ export default function QuotationEditor() {
   const setStatus = async (status, reason = '', known = null) => {
     const q = known || await ensureSaved();
     if (!q) return;
-    try { const r = await quotesAPI.setStatus(q.id, status, reason, status === 'accepted' ? { bill: false } : {}); fill(r.data); if (q.lead_id) leadsChanged(); toast.success({ sent: 'Marked sent', accepted: 'Confirmed — bill it when they pay', rejected: 'Marked not accepted', draft: 'Back to draft' }[status]); }
+    try { const r = await quotesAPI.setStatus(q.id, status, reason, status === 'accepted' ? { bill: false } : {}); fill(r.data); if (q.lead_id) leadsChanged(); toast.success({ sent: 'Marked sent', accepted: 'Confirmed. Bill it when they pay', rejected: 'Marked not accepted', draft: 'Back to draft' }[status]); }
     catch (e) { toast.error(errText(e)); }
   };
   // "Customer said yes": a store sale is billed there and then (Direct sale); anything else is only marked confirmed
@@ -306,14 +306,14 @@ export default function QuotationEditor() {
     fill(r.data);
     if (billing.lead_id) leadsChanged();
     if (r.data.sale) {
-      toast.success(`Billed — invoice ${r.data.sale.invoice_number} for ${inr(r.data.sale.grand_total)} is in Direct sales`,
+      toast.success(`Billed: invoice ${r.data.sale.invoice_number} for ${inr(r.data.sale.grand_total)} is in Direct sales`,
         { action: { label: 'Open Direct sales', onClick: () => navigate('/dashboard/sales') } });
-    } else toast.success('Confirmed — bill it when they pay');
+    } else toast.success('Confirmed. Bill it when they pay');
   };
   const whatsapp = async () => {
     const q = await ensureSaved();
     if (!q) return;
-    const msg = `Hi ${firstName(q.customer?.name)}, here is our quotation ${q.display_number} for ${inr(q.grand_total)} (incl. GST), valid till ${fmtDate(q.valid_until)}. — ${profile?.company_name || 'Sensoper'}`;
+    const msg = `Hi ${firstName(q.customer?.name)}, here is our quotation ${q.display_number} for ${inr(q.grand_total)} (incl. GST), valid till ${fmtDate(q.valid_until)}.: ${profile?.company_name || 'Sensoper'}`;
     const made = await pdf({ save: false });
     if (!made) return;
     const file = new File([made.blob], made.filename, { type: 'application/pdf' });
@@ -322,10 +322,10 @@ export default function QuotationEditor() {
       else {
         const a = document.createElement('a'); a.href = URL.createObjectURL(made.blob); a.download = made.filename; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
         if (q.customer?.phone) window.open(waLink(q.customer.phone, msg), '_blank', 'noopener');
-        toast.message('The PDF is downloaded — attach it in the WhatsApp chat.');
+        toast.message('The PDF is downloaded. Attach it in the WhatsApp chat.');
       }
       if (q.status === 'draft' && !q.read_only) await setStatus('sent', '', q);
-    } catch (e) { if (e?.name !== 'AbortError') toast.error('Couldn’t share it — download the PDF instead'); }
+    } catch (e) { if (e?.name !== 'AbortError') toast.error('Couldn’t share it. Download the PDF instead'); }
   };
   const copy = async () => {
     const q = await ensureSaved();
@@ -357,7 +357,10 @@ export default function QuotationEditor() {
   const st = quote?.status || 'draft';
   const stockShort = fromOdoo ? [] : lines.filter((l) => l.inventory_item_id && l.stock != null && num(l.quantity) > num(l.stock));
   const below = sees && !fromOdoo ? lines.filter((l) => l.cost_price && num(l.unit_price) * (1 - num(l.discount_pct) / 100) < num(l.cost_price)) : [];
-  const marginAmt = sees ? r2(t.taxable - lines.reduce((n, l) => n + num(l.cost_price) * num(l.quantity), 0)) : null;
+  // profit on the lines whose cost is known, each with its share of the discount on the whole bill
+  const net = (l) => num(l.quantity) * num(l.unit_price) * (1 - num(l.discount_pct) / 100), whole = lines.reduce((n, l) => n + net(l), 0);
+  const known = lines.filter((l) => num(l.cost_price) > 0), soldKnown = whole > 0 ? known.reduce((n, l) => n + net(l), 0) * (t.taxable / whole) : 0;
+  const marginAmt = sees && known.length ? r2(soldKnown - known.reduce((n, l) => n + num(l.cost_price) * num(l.quantity), 0)) : null;
 
   return (
     <div className="mx-auto max-w-7xl space-y-4 p-4 pb-28 sm:p-6 sm:pb-28" data-testid="quotation-editor">
@@ -371,7 +374,7 @@ export default function QuotationEditor() {
             {fromOdoo && <Chip tone="violet"><CloudDownload className="h-3 w-3" />Odoo</Chip>}
             {dirty && !isNew && !locked && <Chip tone="amber">Not saved</Chip>}
           </h1>
-          {!isNew && <p className="text-xs text-slate-500">{fmtDate(quote.quote_date || quote.created_at)} · by {quote.created_by_name}{quote.copied_from ? ` · copy of ${quote.copied_from}` : ''}</p>}
+          {!isNew && <p className="text-xs text-slate-500">{fmtDate(quote.quote_date || quote.created_at)}, by {quote.created_by_name}{quote.copied_from ? `, copy of ${quote.copied_from}` : ''}</p>}
         </div>
         {!isNew && (<>
           <Button variant="outline" className="h-10 gap-1.5" onClick={() => pdf()} disabled={!!busy} data-testid="q-pdf">{busy === 'pdf' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}PDF</Button>
@@ -388,7 +391,7 @@ export default function QuotationEditor() {
             <DropdownMenuTrigger asChild><Button variant="outline" className="h-10" data-testid="q-more">More</Button></DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-56">
               {!locked && st !== 'sent' && <DropdownMenuItem onClick={() => setStatus('sent')}><Send className="mr-2 h-4 w-4" />Mark sent</DropdownMenuItem>}
-              {!locked && st !== 'accepted' && <DropdownMenuItem onClick={confirmQuote} data-testid="q-accepted"><Check className="mr-2 h-4 w-4" />Customer said yes{storeSale && can('module_direct_sales', 'create') ? ' — bill it' : ''}</DropdownMenuItem>}
+              {!locked && st !== 'accepted' && <DropdownMenuItem onClick={confirmQuote} data-testid="q-accepted"><Check className="mr-2 h-4 w-4" />Customer said yes{storeSale && can('module_direct_sales', 'create') ? '. Bill it' : ''}</DropdownMenuItem>}
               {!locked && st !== 'rejected' && <DropdownMenuItem onClick={() => setStatus('rejected')}><X className="mr-2 h-4 w-4" />Not accepted</DropdownMenuItem>}
               {!locked && can('module_direct_sales', 'create') && !['sent', 'accepted'].includes(st) && <DropdownMenuItem onClick={makeSale}><Receipt className="mr-2 h-4 w-4" />Make the sale</DropdownMenuItem>}
               {!locked && <DropdownMenuSeparator />}
@@ -402,13 +405,13 @@ export default function QuotationEditor() {
       {fromOdoo && (
         <div className="flex flex-wrap items-center gap-2 rounded-lg border border-violet-200 bg-violet-50 px-4 py-3 text-sm text-violet-900" data-testid="q-odoo">
           <CloudDownload className="h-4 w-4" />
-          <span className="min-w-0 flex-1">A copy of Odoo quotation <b>{quote.number}</b>. Change it in Odoo — the next sync brings the change here. To quote it from Sensoper, use More → Copy to a new quotation.</span>
+          <span className="min-w-0 flex-1">A copy of Odoo quotation <b>{quote.number}</b>. Change it in Odoo. The next sync brings the change here. To quote it from Sensoper, use More → Copy to a new quotation.</span>
           {odooLink(defaults?.odoo?.url, quote.odoo?.model, quote.odoo?.id) && <a href={odooLink(defaults.odoo.url, quote.odoo.model, quote.odoo.id)} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 font-semibold underline underline-offset-2">Open in Odoo<ExternalLink className="h-3.5 w-3.5" /></a>}
         </div>
       )}
       {sold && (
         <div className="flex flex-wrap items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900" data-testid="q-sold">
-          <Receipt className="h-4 w-4" />Sold — invoice <b>{quote.invoice_number}</b> for {inr(quote.sale_total || quote.grand_total)}. This quotation can’t change now; copy it to quote again.
+          <Receipt className="h-4 w-4" />Sold, invoice <b>{quote.invoice_number}</b> for {inr(quote.sale_total || quote.grand_total)}. This quotation can’t change now; copy it to quote again.
           <Link to="/dashboard/sales" className="ml-auto font-semibold underline underline-offset-2">Open Direct sales</Link>
         </div>
       )}
@@ -420,7 +423,7 @@ export default function QuotationEditor() {
           <section className="rounded-xl border border-slate-200 bg-white p-4" data-testid="q-customer">
             <div className="mb-3 flex items-center justify-between gap-2">
               <p className="text-sm font-semibold text-slate-900">Customer</p>
-              {lead && <Link to={`/dashboard/leads?lead=${lead.id}`} className="flex items-center gap-1 text-xs font-medium text-emerald-700 hover:underline"><Contact className="h-3.5 w-3.5" />Lead {lead.number}{lead.name ? ` — ${lead.name}` : ''}</Link>}
+              {lead && <Link to={`/dashboard/leads?lead=${lead.id}`} className="flex items-center gap-1 text-xs font-medium text-emerald-700 hover:underline"><Contact className="h-3.5 w-3.5" />Lead {lead.number}{lead.name ? `: ${lead.name}` : ''}</Link>}
             </div>
             <fieldset disabled={locked} className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
               <Field label="Name"><CustomerName value={customer.name} onChange={setC('name')} disabled={locked}
@@ -428,8 +431,8 @@ export default function QuotationEditor() {
                   gstin: c.gstin || x.gstin, state: INDIA_STATES.includes(c.state) ? c.state : x.state, address: c.address || x.address })))} /></Field>
               <Field label="Mobile"><input className={inputCls} inputMode="tel" value={customer.phone} onChange={setC('phone')} placeholder="For WhatsApp" data-testid="q-customer-phone" /></Field>
               <Field label="Company (optional)"><input className={inputCls} value={customer.company} onChange={setC('company')} /></Field>
-              <Field label="GSTIN (for a business)"><input className={`${inputCls} uppercase`} value={customer.gstin} onChange={setC('gstin')} placeholder="33ABCDE1234F1Z5" /></Field>
-              <Field label="State" hint={inter ? 'Outside our state — IGST' : 'Same state — CGST + SGST'}>
+              <Field label="GSTIN (for a business)"><input className={box('uppercase')} value={customer.gstin} onChange={setC('gstin')} placeholder="33ABCDE1234F1Z5" /></Field>
+              <Field label="State" hint={inter ? 'Outside our state. IGST' : 'Same state. CGST + SGST'}>
                 <select className={inputCls} value={customer.state} onChange={setC('state')} data-testid="q-customer-state">{INDIA_STATES.map((s) => <option key={s} value={s}>{s}</option>)}</select>
               </Field>
               <Field label="Email (optional)"><input className={inputCls} type="email" value={customer.email} onChange={setC('email')} /></Field>
@@ -535,8 +538,8 @@ export default function QuotationEditor() {
           {!(fromOdoo && !subject && !notes && !internal && !termsText) && <section className="grid gap-3 rounded-xl border border-slate-200 bg-white p-4 sm:grid-cols-2">
             <fieldset disabled={locked} className="contents">
               <Field label="Subject (optional)" className="sm:col-span-2"><input className={inputCls} value={subject} onChange={changed((e) => setSubject(e.target.value))} placeholder="e.g. Material for 5 kW on-grid system" /></Field>
-              <Field label="Notes for the customer (printed)"><textarea className={`${inputCls} h-auto min-h-[88px] py-2`} value={notes} onChange={changed((e) => setNotes(e.target.value))} placeholder="e.g. Delivery to site included within 30 km" /></Field>
-              <Field label="Terms (one per line, printed)"><textarea className={`${inputCls} h-auto min-h-[88px] py-2 text-xs`} value={termsText} onChange={changed((e) => setTermsText(e.target.value))} /></Field>
+              <Field label="Notes for the customer (printed)"><textarea className={box('h-auto min-h-[88px] py-2')} value={notes} onChange={changed((e) => setNotes(e.target.value))} placeholder="e.g. Delivery to site included within 30 km" /></Field>
+              <Field label="Terms (one per line, printed)"><textarea className={box('h-auto min-h-[88px] py-2 text-xs')} value={termsText} onChange={changed((e) => setTermsText(e.target.value))} /></Field>
               <Field label="Internal note (only our team sees it)" className="sm:col-span-2"><input className={inputCls} value={internal} onChange={changed((e) => setInternal(e.target.value))} placeholder="e.g. Price matched with the dealer’s offer" /></Field>
             </fieldset>
           </section>}
@@ -562,11 +565,11 @@ export default function QuotationEditor() {
             </dl>
             {sees && !fromOdoo && lines.length > 0 && (
               <p className={`mt-3 rounded-md px-3 py-2 text-xs ${marginAmt < 0 ? 'bg-rose-50 text-rose-800' : 'bg-slate-50 text-slate-600'}`} data-testid="q-margin">
-                Margin {money(marginAmt)}{t.taxable > 0 ? ` (${Math.round((marginAmt / t.taxable) * 1000) / 10}%)` : ''} — only people who can see the Price list see this.
+                {marginAmt == null ? 'The cost of these items isn’t known, so the profit can’t be worked out.' : <>Profit {money(marginAmt)}{soldKnown > 0 ? `, ${Math.round((marginAmt / soldKnown) * 1000) / 10}%` : ''}{known.length < lines.length ? `, without ${lines.length - known.length} item${lines.length - known.length === 1 ? '' : 's'} whose cost isn’t known` : ''}.</>} Only people who can open the Price list see this.
                 {below.length > 0 && <span className="block font-medium text-rose-700">{below.length} item{below.length === 1 ? ' is' : 's are'} below cost.</span>}
               </p>
             )}
-            {stockShort.length > 0 && <p className="mt-2 rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-900">{stockShort.length} item{stockShort.length === 1 ? '' : 's'} short of stock — order before promising a date.</p>}
+            {stockShort.length > 0 && <p className="mt-2 rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-900">{stockShort.length} item{stockShort.length === 1 ? '' : 's'} short of stock. Order before promising a date.</p>}
           </section>
           <section className="rounded-xl border border-slate-200 bg-white p-4">
             <Field label="Valid till"><input type="date" className={inputCls} value={validUntil} onChange={changed((e) => setValidUntil(e.target.value))} disabled={locked} data-testid="q-valid-until" /></Field>
@@ -574,7 +577,7 @@ export default function QuotationEditor() {
               <label className="mt-3 flex cursor-pointer items-start gap-2.5 text-sm" data-testid="q-store-sale">
                 <input type="checkbox" className="mt-0.5 h-4 w-4 shrink-0 accent-emerald-600" checked={storeSale} disabled={locked} onChange={changed((e) => setStoreSale(e.target.checked))} />
                 <span><b className="font-medium text-slate-900">Store sale</b>
-                  <span className="block text-xs text-slate-500">{storeSale ? 'When the customer confirms, Sensoper makes the bill in Direct sales and takes the items out of stock.' : 'Confirming only marks it confirmed — bill it later (projects, B2B supply).'}</span></span>
+                  <span className="block text-xs text-slate-500">{storeSale ? 'When the customer confirms, Sensoper makes the bill in Direct sales and takes the items out of stock.' : 'Confirming only marks it confirmed. Bill it later (projects, B2B supply).'}</span></span>
               </label>
             )}
           </section>
@@ -595,7 +598,7 @@ export default function QuotationEditor() {
       {!locked && (
         <div className="fixed inset-x-0 bottom-16 z-20 border-t border-slate-200 bg-white/95 px-4 py-3 backdrop-blur lg:bottom-0 lg:left-64">
           <div className="mx-auto flex max-w-7xl items-center gap-3">
-            <p className="min-w-0 flex-1 truncate text-sm text-slate-600"><b className="font-['Outfit'] text-base text-slate-900">{inr(t.grand)}</b> · {lines.length} item{lines.length === 1 ? '' : 's'}{inter ? ' · IGST' : ''}</p>
+            <p className="min-w-0 flex-1 truncate text-sm text-slate-600"><b className="font-['Outfit'] text-base text-slate-900">{inr(t.grand)}</b>, {lines.length} item{lines.length === 1 ? '' : 's'}{inter ? ', IGST' : ''}</p>
             <Button onClick={() => save()} disabled={busy === 'save' || (!dirty && !isNew)} className="h-11 gap-1.5 bg-emerald-600 px-5 text-white hover:bg-emerald-700" data-testid="q-save">
               {busy === 'save' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}{isNew ? 'Save quotation' : dirty ? 'Save changes' : 'Saved'}
               <kbd className="ml-1 hidden rounded bg-emerald-700/60 px-1.5 text-[10px] sm:inline">{MOD}+S</kbd>

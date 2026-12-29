@@ -9,7 +9,7 @@ import { Chip, inr, todayISO } from '../kit/PageBits';
 export const KIND = { incentive: 'Incentive', commission: 'Sales commission', bonus: 'Bonus', reimbursement: 'Reimbursement', arrears: 'Arrears',
   other_earning: 'Other earning', deduction: 'Other deduction' };
 export const EXTRA_STATUS = { pending: ['Waiting for approval', 'amber'], approved: ['Approved', 'blue'], in_payroll: ['In payroll', 'violet'], paid: ['Paid', 'green'], rejected: ['Rejected', 'red'] };
-export const RUN_STATUS = { draft: ['Draft — not approved', 'amber'], approved: ['Approved — not paid', 'blue'], paid: ['Paid', 'green'] };
+export const RUN_STATUS = { draft: ['Draft', 'amber'], approved: ['Approved, not paid yet', 'blue'], paid: ['Paid', 'green'] };
 export const POLICY_KIND = { group_health: 'Group health', personal_accident: 'Personal accident', term_life: 'Term life', other: 'Other' };
 export const COVER = { self: 'Self', self_spouse: 'Self + spouse', family: 'Self, spouse & children', family_parents: 'Family + parents' };
 export const CLAIM_STATUS = { filed: ['Filed', 'amber'], approved: ['Approved', 'blue'], settled: ['Settled', 'green'], rejected: ['Rejected', 'red'] };
@@ -72,7 +72,7 @@ export function PersonPick({ people, value, onChange, placeholder = 'Choose a pe
       <SelectTrigger className={`${className} bg-white`} data-testid={testid} aria-label={placeholder}><SelectValue placeholder={placeholder} /></SelectTrigger>
       <SelectContent className="max-h-72">
         {allowNone ? <SelectItem value={NONE}>{placeholder}</SelectItem> : !value && <SelectItem value={NONE} disabled>{placeholder}</SelectItem>}
-        {people.map((p) => <SelectItem key={p.id} value={p.id}>{p.name}{p.department ? ` · ${p.department}` : ''}</SelectItem>)}
+        {people.map((p) => <SelectItem key={p.id} value={p.id}>{p.name}{p.department ? `, ${p.department}` : ''}</SelectItem>)}
       </SelectContent>
     </Select>
   );

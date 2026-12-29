@@ -293,7 +293,7 @@ class TestAssetsEditArchive:
         aid = self._create(admin)
         r = admin.delete(f"{BASE_URL}/assets/{aid}", timeout=30)
         assert r.status_code == 200, f"{r.status_code} {r.text[:300]}"
-        assert r.json().get("status") in ("archived", "deleted") or "removed" in r.json().get("message", "").lower(), r.json()
+        assert r.json()["message"] == "Taken off the list"
         g = admin.get(f"{BASE_URL}/assets/{aid}", timeout=30)
         if g.status_code == 200:
             a = g.json()

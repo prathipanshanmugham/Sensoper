@@ -29,7 +29,11 @@ import motor.motor_asyncio as _m  # noqa: E402
 _m.AsyncIOMotorClient = mongomock_motor.AsyncMongoMockClient
 import agent_rules as R  # noqa: E402
 import agents  # noqa: E402
+import guard  # noqa: E402
 import server  # noqa: E402
+import bson  # noqa: E402
+import core  # noqa: E402
+import fastapi  # noqa: E402
 
 PW = "Passw0rd!x"
 BASE = "https://quote.example.in"
@@ -118,7 +122,7 @@ def test_oauth_and_mcp_helpers():
     assert agents.with_query(CB, {"code": "c", "state": "a b&c=d/é", "x": None}) == CB + "?code=c&state=a+b%26c%3Dd%2F%C3%A9"
     assert parse_qs(urlparse(agents.with_query(CB, {"state": "a b&c=d/é"})).query)["state"] == ["a b&c=d/é"]   # state comes back untouched
     assert agents.with_query(CB, {"state": ""}).endswith("?state=")
-    assert agents.client_ip_of("6.6.6.6, 1.2.3.4", "127.0.0.1") == "1.2.3.4" and agents.client_ip_of("", "9.9.9.9") == "9.9.9.9"
+    assert guard.client_ip_of("6.6.6.6, 1.2.3.4", "127.0.0.1") == "1.2.3.4" and guard.client_ip_of("", "9.9.9.9") == "9.9.9.9"
     o = agents.origin_ok
     assert o("", BASE) and o(BASE, BASE) and o("https://claude.ai", BASE) and o("http://localhost:6274", BASE)
     assert not o("https://evil.example", BASE) and not o("https://claude.ai.evil.example", BASE) and not o("null", BASE)
@@ -214,17 +218,17 @@ async def connect(app, a, access="write", name="Claude", state="st8", **approve)
     return {**tok.json(), "client_id": cid}
 
 
-async def _leaky(request: "server.Request"):
+async def _leaky(request: "fastapi.Request"):
     """A test-only endpoint that returns a raw user record, secrets and all (as a careless endpoint might)."""
-    await server.get_current_user(request)
+    await core.get_current_user(request)
     u = await server.db.users.find_one({"email": EMAILS[1]})
     return {k: (str(v) if k == "_id" else v) for k, v in u.items()}
 
 
-async def _leaky_csv(request: "server.Request"):
+async def _leaky_csv(request: "fastapi.Request"):
     """A test-only CSV download with a secret column and a secret written in a cell."""
     from fastapi.responses import PlainTextResponse
-    await server.get_current_user(request)
+    await core.get_current_user(request)
     return PlainTextResponse("name,api_key,notes\nDrive,AIzaSyLEAKED123,password: hunter2\n", media_type="text/csv")
 
 
@@ -235,7 +239,7 @@ def world(app, loop):
         app.add_api_route("/api/sec-test/leaky.csv", _leaky_csv, methods=["GET"])
 
     async def go():
-        server._agents_router.reset_limits()
+        core.features.agents.reset_limits()
         a = await login(app, ADMIN["email"], ADMIN["password"])
         assert (await a.put("/api/agents/settings", json={"enabled": True, "allow_connectors": True, "public_url": ""})).status_code == 200
         db = server.db
@@ -263,7 +267,7 @@ def world(app, loop):
             await db[col].delete_many({})
         await db.notifications.delete_many({"kind": "ai_approval"})
         await db.hr_exits.delete_many({"user_id": {"$in": list(ids_holder.values())}})
-        server._agents_router.reset_limits()
+        core.features.agents.reset_limits()
 
     ids_holder: dict = {}
     w = run(loop, go())
@@ -274,7 +278,7 @@ def world(app, loop):
 
 @pytest.fixture(autouse=True)
 def fresh_limits():
-    server._agents_router.reset_limits()
+    core.features.agents.reset_limits()
     agents.CONFIRM_WAIT_SECONDS = 0          # confirm_action answers "still waiting" at once in tests
     yield
 
@@ -718,7 +722,7 @@ def test_review_2_only_a_person_can_approve_and_tokens_cant_self_confirm(app, lo
         aid = held["approval_id"]
         done, err = await tool(c, "confirm_action", approval_id=aid)                 # the model itself, same turn
         assert not err and done["state"] == "waiting" and not done["ok"]
-        assert await db.vendors.find_one({"_id": server.ObjectId(vid), "active": {"$ne": False}})
+        assert await db.vendors.find_one({"_id": bson.ObjectId(vid), "active": {"$ne": False}})
         # the agent can't approve: not through call_api, not with its key, and it can't see the approvals
         got, err = await tool(c, "call_api", method="POST", path=f"/api/agent-approvals/{aid}/approve", body={"consent_token": "x"})
         assert err and got["status"] == 403
@@ -743,7 +747,7 @@ def test_review_2_only_a_person_can_approve_and_tokens_cant_self_confirm(app, lo
         assert not await db.notifications.find_one({"kind": "ai_approval", "source_id": aid, "status": "pending"})
         await approve(a, aid, status=409)                                           # decided once
         done, err = await tool(c, "confirm_action", approval_id=aid)
-        assert done["ok"] and not await db.vendors.find_one({"_id": server.ObjectId(vid), "active": {"$ne": False}})
+        assert done["ok"] and not await db.vendors.find_one({"_id": bson.ObjectId(vid), "active": {"$ne": False}})
         assert await db.audit_logs.find_one({"action_type": "approve_ai_action", "entity_id": aid})
         # the login the agent works as may approve its own agent's request
         mgr_id = world["ids"][EMAILS[0]]
@@ -782,7 +786,7 @@ def test_review_3_exits_public_pages_and_offers_are_held(app, loop, world):
                               body={"user_id": uid, "type": "termination", "reason": "injected text", "notice_days": 0,
                                     "notice_start": agents.today_ist(), "last_working_day": agents.today_ist()})
         assert not err and got["needs_approval"] and "login stops working" in got["what_will_happen"]
-        u = await db.users.find_one({"_id": server.ObjectId(uid)})
+        u = await db.users.find_one({"_id": bson.ObjectId(uid)})
         assert not u.get("access_until") and not await db.hr_exits.find_one({"user_id": uid})
         for m, p in (("POST", "/api/website/testimonials"), ("PUT", "/api/website/stores/x"), ("POST", "/api/website/shop/products"),
                      ("PUT", "/api/website/shop/products/x"), ("DELETE", "/api/website/testimonials/x"), ("POST", "/api/customer-offers"),

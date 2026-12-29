@@ -65,7 +65,7 @@ export function PumpFlow({ data, set, onChange }) {
         {isDC && <PumpField label="Controller max voltage" k="controller_max_voltage" unit="V" value={data.controller_max_voltage} onChange={set} />}
         {isDC && <PumpField label="String voltage" k="string_voltage_v" unit="V" value={data.string_voltage_v} onChange={set} />}
       </div>
-      {stringTooHigh && <p className="text-[11px] text-rose-700 flex items-start gap-1" data-testid="pump-string-voltage-warning"><AlertTriangle className="h-3 w-3 mt-0.5" />String voltage {data.string_voltage_v} V is above the controller's {data.controller_max_voltage} V limit — reduce modules in series.</p>}
+      {stringTooHigh && <p className="text-[11px] text-rose-700 flex items-start gap-1" data-testid="pump-string-voltage-warning"><AlertTriangle className="h-3 w-3 mt-0.5" />String voltage {data.string_voltage_v} V is above the controller's {data.controller_max_voltage} V limit. Reduce modules in series.</p>}
       {missing.length > 0 && <p className="text-[11px] text-slate-500" data-testid="pump-missing-hint">Still needed: {missing.join(', ')}</p>}
       <Button type="button" onClick={run} disabled={loading || missing.length > 0} className="w-full h-11 gap-2 bg-sky-600 hover:bg-sky-700 text-white" data-testid="pump-calculate-btn">
         {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Calculator className="h-4 w-4" />}Calculate pump sizing
@@ -79,7 +79,7 @@ export function PumpFlow({ data, set, onChange }) {
             <div><p className="text-[11px] text-slate-500 flex items-center justify-center gap-1"><IndianRupee className="h-3 w-3" />Cost</p><p className="text-sm font-bold text-slate-800">{inr(data.total_cost)}</p></div>
             <div><p className="text-[11px] text-emerald-600">Net cost</p><p className="text-sm font-bold text-emerald-700">{inr(data.net_cost)}</p></div>
           </div>
-          <p className="text-[11px] text-slate-500 text-center">Subsidy (PM-KUSUM): {inr(data.subsidy)} · Payback: {data._derived?.payback_years ? `${data._derived.payback_years} yrs` : '—'}</p>
+          <p className="text-[11px] text-slate-500 text-center">Subsidy (PM-KUSUM): {inr(data.subsidy)}, Payback: {data._derived?.payback_years ? `${data._derived.payback_years} yrs` : '—'}</p>
           {(data._pump_warnings || []).map((w, i) => <p key={i} className="text-[11px] text-amber-700 flex items-start gap-1" data-testid={`pump-warning-${i}`}><AlertTriangle className="h-3 w-3 mt-0.5 flex-shrink-0" />{w}</p>)}
         </div>
       )}

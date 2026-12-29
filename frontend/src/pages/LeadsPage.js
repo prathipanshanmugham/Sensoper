@@ -5,7 +5,7 @@ import { useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import { Contact, Plus, Search, Phone, MessageCircle, List, Columns3, Flame, CalendarClock, Inbox, AlertCircle, Trophy, Sparkles } from 'lucide-react';
 import { Button } from '../components/ui/button';
-import { PageHeader, Tile, Empty, Loading, Chip, inputCls, errText, inrShort } from '../components/kit/PageBits';
+import { PageHeader, Tile, Empty, Loading, Chip, inputCls, errText, inrShort, box } from '../components/kit/PageBits';
 
 const selectCls = `${inputCls.replace('w-full ', '')} w-auto max-w-full`;
 import { crmAPI } from '../utils/api';
@@ -39,7 +39,7 @@ function QuickContact({ l, compact }) {
       <a href={telLink(l.phone)} className={`flex items-center justify-center gap-1.5 rounded-md bg-emerald-600 text-white hover:bg-emerald-700 ${compact ? 'h-8 w-8' : 'h-9 flex-1 px-3 text-sm'}`} aria-label={`Call ${l.name || l.phone}`} title={`Call +91 ${l.phone}`}>
         <Phone className="h-4 w-4" />{!compact && 'Call'}
       </a>
-      <a href={waLink(l.phone, `Hi ${firstName(l.name)}, this is Sensoper — `)} target="_blank" rel="noopener noreferrer" className={`flex items-center justify-center gap-1.5 rounded-md bg-[#12803D] text-white hover:bg-[#0F6E34] ${compact ? 'h-8 w-8' : 'h-9 flex-1 px-3 text-sm'}`} aria-label={`WhatsApp ${l.name || l.phone}`} title="WhatsApp">
+      <a href={waLink(l.phone, `Hi ${firstName(l.name)}, this is Sensoper. `)} target="_blank" rel="noopener noreferrer" className={`flex items-center justify-center gap-1.5 rounded-md bg-[#12803D] text-white hover:bg-[#0F6E34] ${compact ? 'h-8 w-8' : 'h-9 flex-1 px-3 text-sm'}`} aria-label={`WhatsApp ${l.name || l.phone}`} title="WhatsApp">
         <MessageCircle className="h-4 w-4" />{!compact && 'WhatsApp'}
       </a>
     </span>
@@ -58,12 +58,12 @@ function LeadRow({ l, selected, onOpen, rowRef }) {
           <span className="truncate">{l.name || `+91 ${l.phone}`}</span>
           <span className="shrink-0 text-[11px] font-normal text-slate-400">{l.number}</span>
         </p>
-        <p className="truncate text-xs text-slate-500">{[l.kind_label, l.area || l.city, l.source_label].filter(Boolean).join(' · ')}{l.value ? ` · ${inrShort(l.value)}` : ''}</p>
+        <p className="truncate text-xs text-slate-500">{[l.kind_label, l.area || l.city, l.source_label].filter(Boolean).join(', ')}{l.value ? `, ${inrShort(l.value)}` : ''}</p>
       </div>
       <div className="flex items-center gap-2 sm:block"><Chip tone={STAGE_TONE[l.status]}>{l.status_label}</Chip><span className="sm:hidden"><FollowUp l={l} /></span></div>
       <div className="hidden min-w-0 sm:block"><FollowUp l={l} /></div>
       <div className="hidden min-w-0 sm:block">
-        {l.last_activity ? (<><p className="truncate text-xs text-slate-700">{l.last_activity.text}</p><p className="truncate text-[11px] text-slate-400">{ago(l.last_activity.at)}{l.assigned_to_name ? ` · ${l.assigned_to_name}` : ' · nobody yet'}</p></>) : null}
+        {l.last_activity ? (<><p className="truncate text-xs text-slate-700">{l.last_activity.text}</p><p className="truncate text-[11px] text-slate-400">{ago(l.last_activity.at)}{l.assigned_to_name ? `, ${l.assigned_to_name}` : ', nobody yet'}</p></>) : null}
       </div>
       <div className="hidden sm:block"><QuickContact l={l} compact /></div>
       <div className="sm:hidden"><QuickContact l={l} /></div>
@@ -97,7 +97,7 @@ function Board({ leads, stages, onOpen, onMove }) {
                   <button key={l.id} type="button" draggable onDragStart={(e) => e.dataTransfer.setData('text/lead', l.id)} onClick={() => onOpen(l.id)}
                     className="rounded-lg border border-slate-200 bg-white p-2.5 text-left shadow-[0_1px_2px_rgba(15,23,42,0.05)] hover:border-slate-300" data-testid={`board-card-${l.id}`}>
                     <p className="flex items-center gap-1 truncate text-sm font-medium text-slate-900">{l.heat === 'hot' && <Flame className="h-3.5 w-3.5 shrink-0 text-rose-600" />}{l.name || `+91 ${l.phone}`}</p>
-                    <p className="truncate text-xs text-slate-500">{[l.kind_label, l.area || l.city].filter(Boolean).join(' · ')}</p>
+                    <p className="truncate text-xs text-slate-500">{[l.kind_label, l.area || l.city].filter(Boolean).join(', ')}</p>
                     <div className="mt-1.5 flex items-center justify-between gap-2">
                       <FollowUp l={l} />
                       {l.value ? <span className="shrink-0 text-xs font-medium tabular-nums text-slate-700">{inrShort(l.value)}</span> : null}
@@ -180,14 +180,14 @@ export default function LeadsPage() {
 
   const tiles = [
     { key: 'today', label: 'To call today', value: (c.due_today || 0) + (c.overdue || 0), sub: c.overdue ? `${c.overdue} overdue` : 'All on time', icon: CalendarClock, tone: c.overdue ? 'bad' : (c.due_today ? 'warn' : undefined) },
-    { key: 'new', label: 'New — not called yet', value: c.new || 0, sub: 'Call within the hour', icon: Sparkles, tone: c.new ? 'warn' : undefined },
+    { key: 'new', label: 'New. Not called yet', value: c.new || 0, sub: 'Call within the hour', icon: Sparkles, tone: c.new ? 'warn' : undefined },
     { key: 'no_follow_up', label: 'No follow-up date', value: c.no_follow_up || 0, sub: 'Easy to forget', icon: AlertCircle },
     { key: 'won', label: 'Won this month', value: c.won_month || 0, sub: c.won_month_value ? inrShort(c.won_month_value) : '—', icon: Trophy, tone: c.won_month ? 'good' : undefined },
   ];
 
   return (
     <div className="mx-auto max-w-7xl space-y-4 p-4 sm:p-6" data-testid="leads-page">
-      <PageHeader icon={Contact} title="Leads" sub="Who to call next — every enquiry, its follow-up and what they said.">
+      <PageHeader icon={Contact} title="Leads" sub="Who to call next. Every enquiry, its follow-up and what they said.">
         <div className="flex rounded-lg bg-slate-100 p-1" role="tablist" aria-label="Layout">
           {[['list', 'List', List], ['board', 'Board', Columns3]].map(([k, label, Icon]) => (
             <button key={k} type="button" role="tab" aria-selected={layout === k} onClick={() => setLayoutSaved(k)} title={`${label} (B)`}
@@ -214,7 +214,7 @@ export default function LeadsPage() {
           <span className="sr-only">Search leads</span>
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
           <input ref={searchRef} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Name, number, area…" data-shortcut="search"
-            className={`${inputCls} pl-9 pr-10`} data-testid="leads-search" />
+            className={box('pl-9 pr-10')} data-testid="leads-search" />
           <kbd className="pointer-events-none absolute right-3 top-1/2 hidden -translate-y-1/2 rounded border border-slate-200 bg-slate-50 px-1.5 text-[10px] text-slate-500 sm:block">/</kbd>
         </label>
         {layout === 'list' && (
@@ -238,7 +238,7 @@ export default function LeadsPage() {
         <Board leads={items} stages={meta?.stages || []} onOpen={setOpen} onMove={move} />
       ) : items.length === 0 ? (
         <Empty icon={Inbox} title={q ? `No lead matches “${q}”` : view === 'today' ? 'Nobody to call today' : 'No leads here'}
-          text={view === 'today' ? 'Follow-ups you set show up here on their day.' : 'Add the next enquiry as soon as it comes in — the number is enough.'}>
+          text={view === 'today' ? 'Follow-ups you set show up here on their day.' : 'Add the next enquiry as soon as it comes in. The number is enough.'}>
           {can('module_leads', 'create') && <Button onClick={() => setNewOpen(true)} className="h-10 gap-1.5 bg-emerald-600 text-white hover:bg-emerald-700"><Plus className="h-4 w-4" />New lead</Button>}
         </Empty>
       ) : (
@@ -249,7 +249,7 @@ export default function LeadsPage() {
           {items.map((l, i) => (
             <LeadRow key={l.id} l={l} selected={i === sel && !openId ? true : l.id === openId} onOpen={() => { setSel(i); setOpen(l.id); }} rowRef={(el) => { rowRefs.current[i] = el; }} />
           ))}
-          {items.length >= 300 && <p className="border-t border-slate-100 px-4 py-2 text-center text-xs text-slate-500">Showing the first 300 — search or filter to narrow it down.</p>}
+          {items.length >= 300 && <p className="border-t border-slate-100 px-4 py-2 text-center text-xs text-slate-500">Showing the first 300. Search or filter to narrow it down.</p>}
         </div>
       )}
       <p className="hidden text-center text-[11px] text-slate-400 lg:block">J / K to move, Enter to open, B for the board, N for a new lead, ? for every shortcut</p>

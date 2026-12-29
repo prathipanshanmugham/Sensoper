@@ -27,6 +27,10 @@ from bson import ObjectId
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel
 
+import notify
+from companies import company_of
+from money import pay_day
+from project_numbers import annual_units as units_a_year, project_kw, project_price, project_subsidy, subsidy_paid_to_us
 from support import open_ticket
 from vault import decrypt_secret, encrypt_secret
 
@@ -101,20 +105,23 @@ class OfferIn(BaseModel):
 
 
 def build_dashboard_numbers(project: Dict[str, Any], payments: List[Dict[str, Any]], actual_units: Optional[float],
-                            today: Optional[date] = None) -> Dict[str, Any]:
+                            today: Optional[date] = None, months_read: Optional[int] = None) -> Dict[str, Any]:
     """Savings, breakeven, energy and CO₂ for one project — pure, so it's easy to test."""
     today = today or _now().astimezone(IST).date()
     ps = (project.get("custom_fields") or {}).get("proposed_solution") or {}
     q, d = ps.get("_quick") or {}, ps.get("_derived") or {}
-    kw = _num(ps.get("system_size_kw")) or _num((project.get("solar_system") or {}).get("system_size_kw"))
-    annual_units = _num(q.get("annual_generation_units")) or _num(d.get("annual_generation_units")) or round(kw * 4.4 * 365)
+    kw = project_kw(project)
+    annual_units = units_a_year(project)
     annual_saving = _num(q.get("annual_saving")) or _num(d.get("annual_savings"))
     monthly_saving = _num(q.get("monthly_saving")) or _num(d.get("monthly_savings")) or annual_saving / 12
     payback = _num(q.get("payback_years")) or _num(d.get("payback_years")) or None
 
-    ce = project.get("cost_estimation") or {}
-    price = _num(ce.get("total_cost")) or _num(ps.get("net_cost")) or _num(ps.get("total_cost"))
-    subsidy = _num(ce.get("subsidy")) or _num(ps.get("subsidy"))
+    # what the customer pays us: the full price. The household subsidy goes to their own bank later, so it isn't taken off the
+    # balance (it used to be, and customers saw ₹78,000 too little); only a pump scheme's share, paid to us, is.
+    whole, subsidy = project_price(project), project_subsidy(project)
+    to_us = subsidy_paid_to_us(project)
+    price = max(whole - subsidy, 0) if to_us else whole
+    payments = sorted((p for p in payments if not p.get("voided") and (p.get("payer") or "customer") != "subsidy"), key=lambda x: (pay_day(x), str(x.get("created_at") or "")), reverse=True)
     paid = sum(_num(p.get("amount")) for p in payments)
 
     # a completed project without the dates filled in has still been running since it was completed
@@ -123,17 +130,18 @@ def build_dashboard_numbers(project: Dict[str, Any], payments: List[Dict[str, An
     running = bool(start and start <= today)
     years = max((today - start).days, 0) / 365.25 if running else 0.0
     est_units = annual_units * years
-    units = actual_units if (actual_units and actual_units > 0) else est_units
+    # the months that were read, and the estimate for the others (one reading of 350 units used to be all a plant "had made" in 3 years)
+    read = bool(actual_units and actual_units > 0)
+    units = actual_units + max(0.0, est_units - annual_units / 12 * (months_read or 0)) if read and months_read else actual_units if read else est_units
     savings_so_far = annual_saving * years if running else 0
     lifetime_factor = sum((1 - DEGRADATION) ** i for i in range(LIFE_YEARS))
     co2_so_far = units * GRID_EF_KG_PER_KWH
     breakeven_date = _add_years(start, payback) if (start and payback) else None
     return {
         "system_size_kw": kw,
-        "money": {"price": round(price), "subsidy": round(subsidy), "paid": round(paid), "balance": round(max(price - paid, 0)),
-                  "paid_pct": round(min(paid / price * 100, 100)) if price > 0 else None,
-                  "payments": [{"date": str(p.get("created_at") or "")[:10], "amount": round(_num(p.get("amount"))),
-                                "method": p.get("payment_method", "")} for p in sorted(payments, key=lambda x: str(x.get("created_at") or ""), reverse=True)]},
+        "money": {"price": round(price), "subsidy": round(subsidy), "subsidy_to": "company" if to_us else "customer", "net_cost": round(max(whole - subsidy, 0)), "paid": round(paid),
+                  "balance": round(max(price - paid, 0)), "paid_pct": round(min(paid / price * 100, 100)) if price > 0 else None,
+                  "payments": [{"date": pay_day(p), "amount": round(_num(p.get("amount"))), "method": p.get("payment_method", "")} for p in payments]},
         "savings": {
             "monthly": round(monthly_saving), "annual": round(annual_saving), "so_far": round(savings_so_far),
             "lifetime": round(annual_saving * lifetime_factor), "payback_years": round(payback, 1) if payback else None,
@@ -154,7 +162,7 @@ def build_dashboard_numbers(project: Dict[str, Any], payments: List[Dict[str, An
 
 
 async def company_info(db) -> Dict[str, Any]:
-    cp = await db.company_profiles.find_one({"is_active": True}) or {}
+    cp = await company_of(db)
     return {"name": cp.get("company_name") or "Sensoper Controls & Renewables", "tagline": cp.get("tagline"),
             "logo_url": cp.get("logo_url"), "phone": cp.get("sales_contact_phone") or cp.get("phone"),
             "email": cp.get("email"), "website": cp.get("website"), "address": cp.get("address"),
@@ -167,16 +175,18 @@ async def project_dashboard(db, p: Dict[str, Any]) -> Dict[str, Any]:
     today = _now().astimezone(IST).date()
     cust = p.get("customer") or {}
     phone = _digits(cust.get("phone"))
-    payments = await db.payments.find({"project_id": pid}).to_list(200)
+    payments = await db.payments.find({"project_id": pid}).to_list(None)
 
     # Measured generation from Readings (matched by project ref or the customer's phone)
-    actual, last_reading = 0.0, None
-    async for r in db.readings.find({"$or": [{"site_ref": p.get("reference_number") or "__none__"},
-                                              {"customer_phone": {"$regex": f"{phone}$"}} if phone else {"_id": None}]}):
+    by_month: Dict[str, float] = {}
+    q_ref = [{"project_id": pid}, {"project_id": None, "site_ref": p.get("reference_number") or "__none__"}]
+    if phone and await db.projects.count_documents({"customer.phone": {"$regex": f"{phone}$"}, "deleted_at": {"$exists": False}}) <= 1:
+        q_ref.append({"project_id": None, "customer_phone": {"$regex": f"{phone}$"}})          # by phone only when they have one plant
+    async for r in db.readings.find({"$or": q_ref}):
         for g in r.get("generation_logs") or []:
-            actual += _num(g.get("kwh"))
-            last_reading = max(last_reading or "", str(g.get("date") or ""))
-    nums = build_dashboard_numbers(p, payments, actual or None, today)
+            by_month[str(g.get("date") or "")[:7]] = _num(g.get("kwh"))
+    actual, last_reading = sum(by_month.values()), max(by_month, default=None)
+    nums = build_dashboard_numbers(p, payments, actual or None, today, len(by_month))
     nums["energy"]["last_reading"] = last_reading or None
 
     ps = (p.get("custom_fields") or {}).get("proposed_solution") or {}
@@ -206,7 +216,7 @@ async def project_dashboard(db, p: Dict[str, Any]) -> Dict[str, Any]:
          "date": str(p.get("approved_at") or "")[:10] or None},
         {"key": "install", "label": "Installation", "done": completed or bool(commissioned and commissioned <= today) or progress >= 100,
          "active": bool(diaries) and not completed, "date": diaries[0]["date"] if diaries else (p.get("installation_date") or None),
-         "detail": (f"{round(progress)}% done" + (f" · {diaries[-1]['stages_done'][-1]}" if diaries and diaries[-1].get("stages_done") else "")) if diaries else None},
+         "detail": (f"{round(progress)}% done" + (f", {diaries[-1]['stages_done'][-1]}" if diaries and diaries[-1].get("stages_done") else "")) if diaries else None},
         {"key": "commissioned", "label": "Switched on", "done": bool(commissioned and commissioned <= today), "date": p.get("commissioning_date")},
         {"key": "netmeter", "label": "Net meter", "done": "Net-meter applied" in stages_done, "date": None},
         {"key": "handover", "label": "Handed over", "done": completed, "date": None},
@@ -222,7 +232,8 @@ async def project_dashboard(db, p: Dict[str, Any]) -> Dict[str, Any]:
             j["done"], j["active"] = True, False
 
     amc = None
-    c = await db.amc_contracts.find_one({"project_id": pid, "status": {"$in": ["active", "renewed"]}}, sort=[("start_date", -1)])
+    from amc_terms import covered
+    c = await db.amc_contracts.find_one({**covered(), "project_id": pid}, sort=[("start_date", 1)])          # the one running now, else the next
     if c:
         visits = await db.amc_service_visits.find({"contract_id": str(c["_id"])}).to_list(100)
         upcoming = sorted([v for v in visits if v.get("status") == "scheduled" and (v.get("scheduled_date") or "") >= today.isoformat()], key=lambda v: v.get("scheduled_date") or "")
@@ -244,10 +255,9 @@ async def project_dashboard(db, p: Dict[str, Any]) -> Dict[str, Any]:
 
     tickets = []
     async for t in db.support_tickets.find({"project_id": pid}).sort("created_at", -1).limit(30):
-        last = (t.get("timeline") or [{}])[-1]
         tickets.append({"id": str(t["_id"]), "number": t.get("ticket_number"), "category": TICKET_CATEGORIES.get(t.get("category"), "Request"),
                         "status": t.get("status"), "created_at": t.get("created_at"), "description": (t.get("description") or "")[:200],
-                        "last_update": last.get("note") if last.get("action") != "created" else None, "updated_at": t.get("updated_at")})
+                        "last_update": (t.get("resolution_notes") or "")[:300] or None if t.get("status") in ("resolved", "closed") else None, "updated_at": t.get("updated_at")})
 
     return {
         "company": await company_info(db),
@@ -276,14 +286,17 @@ async def raise_ticket_for(db, p: Dict[str, Any], body: "TicketIn", via: str = "
     recent = await db.support_tickets.count_documents({"project_id": pid, "reported_via": via,
                                                        "created_at": {"$gte": (_now() - timedelta(hours=1)).isoformat()}})
     if recent >= 5:
-        raise HTTPException(status_code=429, detail="You've raised several requests in the last hour — we're on it. Please call us if it's urgent.")
+        raise HTTPException(status_code=429, detail="You've raised several requests in the last hour. We're on it. Please call us if it's urgent.")
     cust = p.get("customer") or {}
     row = await open_ticket(db, {
         "customer_name": cust.get("name") or "Customer", "contact_phone": body.contact_phone or cust.get("phone") or "",
         "contact_email": cust.get("email") or "", "project_id": pid, "category": cat,
         "priority": "high" if cat in ("no_power", "inverter_fault", "physical_damage") else "medium",
         "description": text[:2000], "reported_via": via,
-    }, actor_name=cust.get("name") or "Customer", note="Raised by the customer from their dashboard")
+    }, actor_name=cust.get("name") or "Customer", note="Sent by the customer from their own page")
+    from core import get_permissions
+    await notify.plan(db, kind="support_ticket", source_type="ticket", source_id=row["id"], user_ids=await notify.users_who_can(db, get_permissions, "module_support", "edit"),
+                      title=f"{row['customer_name']} asked for help", message=f"{row['ticket_number']}: {text[:160]}", link=f"/dashboard/support?ticket={row['id']}")
     return {"id": row["id"], "number": row.get("ticket_number"), "status": row.get("status")}
 
 
@@ -340,7 +353,7 @@ def create_router(db, get_current_user, require_role, create_audit_log, jwt_secr
         user = await get_current_user(request)
         p = await _project_for_staff(project_id, user)
         if len(_digits((p.get("customer") or {}).get("phone"))) < 10:
-            raise HTTPException(status_code=400, detail="Add the customer's 10-digit mobile number to the project first — they use it to open the dashboard.")
+            raise HTTPException(status_code=400, detail="Add the customer's 10-digit mobile number to the project first. They use it to open the dashboard.")
         token = secrets.token_urlsafe(18)
         now = _now().isoformat()
         await db.customer_portal_links.update_many({"project_id": project_id, "active": True}, {"$set": {"active": False, "revoked_at": now}})

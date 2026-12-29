@@ -19,6 +19,7 @@ import { Progress } from '../components/ui/progress';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription } from '../components/ui/dialog';
 import ProposedSolutionSection from '../components/ProposedSolutionSection';
 import { AdhocLineForm, AdhocTag } from '../components/AdhocLine';
+import ItemPicker from '../components/stock/ItemPicker';
 import { 
   User, MapPin, Zap, ArrowRight, ArrowLeft, Loader2, CheckCircle2,
   Sparkles, Plus, Trash2, Package, FolderOpen, X, Percent, FolderPlus, ExternalLink, CheckCircle, Link2,
@@ -30,26 +31,8 @@ import { Badge } from '../components/ui/badge';
 const SYSTEM_SLUGS = ['customer', 'location', 'site_electrical', 'materials', 'site_docs'];
 const SLUG_ICON_MAP = { customer: User, location: MapPin, site_electrical: Zap, materials: Package, site_docs: FolderOpen };
 
-const SYSTEM_TYPE_OPTIONS = [
-  { value: 'on-grid', label: 'On-Grid (Grid-Tied)' },
-  { value: 'off-grid', label: 'Off-Grid (Standalone)' },
-  { value: 'hybrid', label: 'Hybrid' },
-  { value: 'solar-pump', label: 'Solar Pump (Agri / Borewell)' }
-];
-const COMPLEXITY_OPTIONS = [
-  { value: 'simple', label: 'Simple' },
-  { value: 'moderate', label: 'Moderate' },
-  { value: 'complex', label: 'Complex' }
-];
-const SERVICE_TYPE_OPTIONS = [
-  { value: 'Single Phase', label: 'Single Phase' },
-  { value: 'Three Phase', label: 'Three Phase' },
-  { value: 'HT Service', label: 'HT Service (High Tension)' }
-];
 
-// Iter 41 Change 1 — canonical service-category options (LT/HT/Ag) used on the
-// PDF's Electrical Details section. Kept separate from SERVICE_TYPE_OPTIONS
-// (phase) so both can coexist without breaking older projects.
+// The service category (LT/HT/agricultural) printed on the quotation; the phase is a separate question.
 const SERVICE_CATEGORY_OPTIONS = [
   { value: 'LT Domestic', label: 'LT Domestic' },
   { value: 'LT Commercial', label: 'LT Commercial' },
@@ -73,6 +56,10 @@ const toMetres = (val, unit) => {
 };
 
 
+/** A quantity as typed: decimals count (cable by the metre can be 12.5). */
+const qtyOf = (v) => { const n = parseFloat(v); return n > 0 ? Math.round(n * 1000) / 1000 : 1; };
+const orElse = (v, d) => { const n = parseFloat(v); return Number.isFinite(n) ? Math.round(n) : d; };       // 0 is an answer (a flat roof), blank isn't
+
 /** Saved projects can hold null in text fields; inputs need '' (except the keys listed). */
 const blankNulls = (o, keep = []) => Object.fromEntries(Object.entries(o || {}).map(([k, v]) => [k, v === null && !keep.includes(k) ? '' : v]));
 
@@ -82,7 +69,7 @@ export default function SiteVisitForm() {
   const [searchParams] = useSearchParams();
   const leadId = !editId ? searchParams.get('lead') : null;      // New project opened from a website lead
   const leadLinked = useRef(false);
-  const { isAdmin, isManager } = useAuth();
+  const { can } = useAuth();
   const isEditMode = !!editId;
 
   const [currentStep, setCurrentStep] = useState(1);
@@ -90,7 +77,6 @@ export default function SiteVisitForm() {
   const [loadingProject, setLoadingProject] = useState(!!editId);
   const [locating, setLocating] = useState(false);
   const [gpsAccuracy, setGpsAccuracy] = useState(null);
-  const [aiLoading, setAiLoading] = useState(false);
   const [error, setError] = useState('');
   const [inventoryItems, setInventoryItems] = useState([]);
   const [categories, setCategories] = useState([]);
@@ -103,7 +89,6 @@ export default function SiteVisitForm() {
   const [termsList, setTermsList] = useState([]);
   const [refCandidates, setRefCandidates] = useState([]);
   const [refSearch, setRefSearch] = useState('');
-  const [draftId, setDraftId] = useState(null);
   const autoSaveTimer = useRef(null);
   const lastSaved = useRef('');
 
@@ -118,15 +103,15 @@ export default function SiteVisitForm() {
   const [showReview, setShowReview] = useState(false);
   const [showResumeBanner, setShowResumeBanner] = useState(false);
 
-  const canSetMargin = isAdmin || isManager;
+  const canSetMargin = can('can_set_margin');
 
   const [formData, setFormData] = useState({
-    customer: { name: '', phone: '', address: '', email: '' },
+    customer: { name: '', phone: '', address: '', email: '', gstin: '' },
     location: { latitude: null, longitude: null, address: '' },
     electrical: { sanction_load_kw: '', connected_load_kw: '', monthly_consumption_units: '', eb_tariff: '', service_type: '', connection_phase: '', _prefilled: {} },
     solar_system: { system_type: 'on-grid', inverter_model: '', panel_wattage: 540, battery_required: false, battery_capacity_ah: '' },
     mounting: { roof_type: '', tilt_angle: 15, structure_type: '' },
-    additional: { cable_length_meters: 15, cable_length_unit: 'm', inverter_to_panel_distance: 3, inverter_to_panel_unit: 'm', installation_complexity: 'simple', shadow_analysis_notes: '' },
+    additional: { cable_length_meters: '', cable_length_unit: 'm', inverter_to_panel_distance: '', inverter_to_panel_unit: 'm', installation_complexity: 'simple', shadow_analysis_notes: '' },
     selected_items: [],
     manual_costs: [],
     drive_folder_name: '',
@@ -162,7 +147,7 @@ export default function SiteVisitForm() {
         customer: { ...p.customer, name: p.customer.name || l.name || '', phone: p.customer.phone || l.phone || '', email: p.customer.email || l.email || '',
           address: p.customer.address || [l.address, l.area, l.city, l.pincode].filter(Boolean).join(', ') },
         electrical: { ...p.electrical, monthly_consumption_units: p.electrical.monthly_consumption_units || units },
-        notes: p.notes || `From lead ${l.number}: ${l.summary}${l.message ? ` — ${l.message}` : ''}`,
+        notes: p.notes || `From lead ${l.number}: ${l.summary}${l.message ? `: ${l.message}` : ''}`,
       }));
       toast.success(`Filled in from lead ${l.number}`);
     }).catch(() => {});
@@ -178,7 +163,7 @@ export default function SiteVisitForm() {
       const res = await projectsAPI.getOne(editId);
       const p = res.data;
       setFormData({
-        customer: { name: '', phone: '', address: '', email: '', ...blankNulls(p.customer) },
+        customer: { name: '', phone: '', address: '', email: '', gstin: '', ...blankNulls(p.customer) },
         location: p.location ? { address: '', ...blankNulls(p.location, ['latitude', 'longitude', 'discom_id']) } : { latitude: null, longitude: null, address: '' },
         electrical: {
           sanction_load_kw: p.electrical?.sanction_load_kw || '',
@@ -192,10 +177,11 @@ export default function SiteVisitForm() {
         solar_system: p.solar_system ? blankNulls(p.solar_system) : { system_type: 'on-grid', inverter_model: '', panel_wattage: 540, battery_required: false, battery_capacity_ah: '' },
         mounting: p.mounting ? blankNulls(p.mounting) : { roof_type: '', tilt_angle: 15, structure_type: '' },
         additional: {
-          cable_length_meters: p.additional?.cable_length_meters || 15,
-          cable_length_unit: p.additional?.cable_length_unit || 'm',
-          inverter_to_panel_distance: p.additional?.inverter_to_panel_distance || 3,
-          inverter_to_panel_unit: p.additional?.inverter_to_panel_unit || 'm',
+          // stored in metres whatever unit was typed: showing 15.24 with "ft" beside it shrank the length on every save
+          cable_length_meters: p.additional?.cable_length_meters || '',
+          cable_length_unit: 'm',
+          inverter_to_panel_distance: p.additional?.inverter_to_panel_distance || '',
+          inverter_to_panel_unit: 'm',
           installation_complexity: p.additional?.installation_complexity || 'simple',
           shadow_analysis_notes: p.additional?.shadow_analysis_notes || ''
         },
@@ -276,17 +262,9 @@ export default function SiteVisitForm() {
     const st = ps.system_type;
     const kw = parseFloat(ps.system_size_kw) || 0;
     if (!st || kw <= 0) { setSuggestedKit(null); return; }
-    const candidates = availableKits.filter(k => k.system_type === st);
-    if (candidates.length === 0) { setSuggestedKit(null); return; }
-    // Prefer range match
-    const within = candidates.filter(k =>
-      k.capacity_min_kw != null && k.capacity_max_kw != null &&
-      kw >= k.capacity_min_kw && kw <= k.capacity_max_kw
-    );
-    const pool = within.length ? within : candidates;
-    const best = pool.reduce((a, b) =>
-      Math.abs((a.capacity_kw||0) - kw) <= Math.abs((b.capacity_kw||0) - kw) ? a : b
-    );
+    // a kit is offered when it is meant for this size: its own range, or within a quarter of it (the nearest one used to be offered, however far off)
+    const fits = availableKits.filter(k => k.system_type === st && (k.capacity_min_kw != null && k.capacity_max_kw != null ? kw >= k.capacity_min_kw && kw <= k.capacity_max_kw : k.capacity_kw > 0 && Math.abs(k.capacity_kw - kw) <= k.capacity_kw * 0.25));
+    const best = [...fits].sort((a, b) => Math.abs((a.capacity_kw || 0) - kw) - Math.abs((b.capacity_kw || 0) - kw))[0] || null;
     setSuggestedKit(best);
   }, [availableKits, formData.custom_fields, editId, kitDismissed]);
 
@@ -330,14 +308,14 @@ export default function SiteVisitForm() {
       return {
         inventory_item_id: inv.id, name: inv.name, category: inv.category,
         unit_price: inv.unit_price, gst_percentage: inv.gst_percentage ?? null,
-        quantity: parseInt(line.quantity) || 1, margin_percentage: inv.margin_pct ?? null
+        quantity: qtyOf(line.quantity), margin_percentage: inv.margin_pct ?? null
       };
     }
     // Free-text line — no inventory ref
     return {
       inventory_item_id: null, name: line.name, category: line.category || 'kit_line',
       unit_price: 0, gst_percentage: null,
-      quantity: parseInt(line.quantity) || 1, margin_percentage: null
+      quantity: qtyOf(line.quantity), margin_percentage: null
     };
   });
 
@@ -354,14 +332,14 @@ export default function SiteVisitForm() {
     // Product kit with a slab package rate and no inventory-priced lines → one priced package line + zero-priced component lines
     if (kit.slab_price && !incoming.some(x => x.inventory_item_id)) {
       const sp = kit.slab_price;
-      incoming = [{ inventory_item_id: null, name: `${kit.name} — package (${sp.from_value}–${sp.to_value ?? '∞'} ${sp.unit} slab)`, category: kit.category || 'kit_package', unit_price: sp.total, gst_percentage: sp.gst_pct, quantity: 1, margin_percentage: 0 },
+      incoming = [{ inventory_item_id: null, name: `${kit.name}, package (${sp.from_value}–${sp.to_value ?? '∞'} ${sp.unit} slab)`, category: kit.category || 'kit_package', unit_price: sp.total, gst_percentage: sp.gst_pct, quantity: 1, margin_percentage: 0 },
         ...incoming.map(x => ({ ...x, name: `${x.name} (included)` }))];
     }
     setFormData(prev => {
       const items = [...(prev.selected_items || [])];
       incoming.forEach(n => {
         const idx = items.findIndex(x => (n.inventory_item_id && x.inventory_item_id === n.inventory_item_id) || (!n.inventory_item_id && !x.inventory_item_id && x.name === n.name));
-        if (idx >= 0) items[idx] = { ...items[idx], quantity: (parseInt(items[idx].quantity) || 0) + n.quantity };
+        if (idx >= 0) items[idx] = { ...items[idx], quantity: qtyOf(items[idx].quantity) + n.quantity };
         else items.push(n);
       });
       return { ...prev, selected_items: items };
@@ -369,124 +347,95 @@ export default function SiteVisitForm() {
     toast.success(`Added ${incoming.length} line(s) from ${kit.name}`);
   };
 
-  // Draft resume banner — check localStorage on mount
+  // What is sent to the server, for the automatic draft and for the final save alike. Blank stays blank: made-up values
+  // (phone 0000000000, "Address TBD") used to be saved here and stayed on real customers.
+  const payloadOf = useCallback((f) => {
+    const ps = f.custom_fields?.proposed_solution || {}, el = f.electrical, sm = f.site_measurements;
+    return {
+      customer: { ...f.customer, name: f.customer.name.trim(), phone: f.customer.phone || '', address: f.customer.address || '', email: f.customer.email || null, gstin: f.customer.gstin || null },
+      location: {
+        latitude: f.location.latitude ? parseFloat(f.location.latitude) : null, longitude: f.location.longitude ? parseFloat(f.location.longitude) : null, address: f.location.address,
+        // PIN / district / DISCOM come from the Proposed Solution step — keep them (they used to be dropped on save)
+        pincode: f.location.pincode || null, district: f.location.district || null, state: f.location.state || null, discom_id: f.location.discom_id || null,
+      },
+      electrical: {        // the calculator's figures fill what wasn't typed here
+        sanction_load_kw: parseFloat(el.sanction_load_kw) || parseFloat(ps.sanctioned_load_kw) || parseFloat(ps.system_size_kw) || 0,
+        connected_load_kw: parseFloat(el.connected_load_kw) || 0, monthly_consumption_units: parseFloat(el.monthly_consumption_units) || parseFloat(ps.monthly_eb_units) || 0,
+        eb_tariff: parseFloat(el.eb_tariff) || parseFloat(ps.tariff_per_unit) || 0, service_type: el.service_type || ps.connection_type || null, connection_phase: el.connection_phase || null, _prefilled: el._prefilled || {},
+      },
+      solar_system: {
+        ...f.solar_system, system_type: f.solar_system.system_type || 'on-grid', inverter_model: f.solar_system.inverter_model || null, panel_wattage: parseInt(f.solar_system.panel_wattage) || 540,
+        battery_capacity_ah: f.solar_system.battery_required ? parseInt(f.solar_system.battery_capacity_ah) || 0 : null,
+      },
+      mounting: { ...f.mounting, roof_type: f.mounting.roof_type || '', structure_type: f.mounting.structure_type || '', tilt_angle: orElse(f.mounting.tilt_angle, 15) },
+      additional: {
+        ...f.additional, installation_complexity: f.additional.installation_complexity || 'simple', shadow_analysis_notes: f.additional.shadow_analysis_notes || '',
+        cable_length_meters: toMetres(f.additional.cable_length_meters, f.additional.cable_length_unit), cable_length_unit: f.additional.cable_length_unit || 'm',
+        inverter_to_panel_distance: toMetres(f.additional.inverter_to_panel_distance, f.additional.inverter_to_panel_unit), inverter_to_panel_unit: f.additional.inverter_to_panel_unit || 'm',
+      },
+      selected_items: f.selected_items.map(si => ({
+        inventory_item_id: si.inventory_item_id || null, name: si.name, category: si.category, unit_price: parseFloat(si.unit_price) || 0, gst_percentage: pct(si.gst_percentage), quantity: qtyOf(si.quantity), margin_percentage: pct(si.margin_percentage),
+        line_id: si.line_id, is_adhoc: !!si.is_adhoc, description: si.description ?? null, specification: si.specification ?? null, hsn_code: si.hsn_code ?? null, supplier_hint: si.supplier_hint ?? null, promoted: !!si.promoted, promoted_inventory_item_id: si.promoted_inventory_item_id ?? null,
+      })),
+      manual_costs: f.manual_costs.filter(c => c.description && parseFloat(c.amount) > 0).map(c => ({ description: c.description, amount: parseFloat(c.amount) || 0, gst_pct: pct(c.gst_pct), margin_pct: pct(c.margin_pct) })),
+      drive_folder_name: f.drive_folder_name || null, drive_folder_link: f.drive_folder_link || null, drive_folder_id: (f.drive_folder_link || '').match(/folders\/([a-zA-Z0-9_-]+)/)?.[1] || null,
+      site_photos: photoIds(f.site_photos), project_date: f.project_date || null,
+      site_measurements: {
+        ...sm, roof: { ...sm.roof, length: parseFloat(sm.roof.length) || '', width: parseFloat(sm.roof.width) || '', area: parseFloat(sm.roof.area) || '', height: parseFloat(sm.roof.height) || '' },
+        obstructions: (sm.obstructions || []).filter(o => o.name),
+      },
+      custom_fields: f.custom_fields || {}, solar_report: f.solar_report || null, calculation_snapshot: f.calculation_snapshot || null, terms_id: f.terms_id || null, reference_project_id: f.reference_project_id || null,
+      installation_date: f.installation_date || null, commissioning_date: f.commissioning_date || null, notes: f.notes || '',
+    };
+  }, []);
+
+  // The unfinished form is kept on this device (to come back to) and on the server as a draft. The device copy remembers which
+  // server draft it belongs to: without that, coming back to it made a second project for the same customer.
+  const draft = useRef({ id: null, chain: Promise.resolve(), done: false });
+  const keepLocal = useCallback((f) => { try { localStorage.setItem('site_visit_draft', JSON.stringify({ ...f, _savedAt: Date.now(), _draftId: draft.current.id })); } catch { /* storage is full or off */ } }, []);
   useEffect(() => {
     if (editId) return;
     try {
-      const saved = localStorage.getItem('site_visit_draft');
-      if (saved) {
-        const draft = JSON.parse(saved);
-        if (draft && draft.customer?.name && Date.now() - (draft._savedAt || 0) < 7 * 24 * 3600 * 1000) {
-          setShowResumeBanner(true);
-        }
-      }
+      const saved = JSON.parse(localStorage.getItem('site_visit_draft') || 'null');
+      if (saved?.customer?.name && Date.now() - (saved._savedAt || 0) < 7 * 24 * 3600 * 1000) setShowResumeBanner(true);
     } catch (e) { console.warn('SiteVisitForm: could not restore draft', e); }
   }, [editId]);
 
-  const resumeDraft = () => {
+  const resumeDraft = async () => {
+    setShowResumeBanner(false);
     try {
-      const saved = localStorage.getItem('site_visit_draft');
-      if (saved) {
-        const draft = JSON.parse(saved);
-        const { _savedAt, ...rest } = draft;
-        setFormData(prev => ({ ...prev, ...rest }));
-        setShowResumeBanner(false);
+      const { _savedAt, _draftId, ...rest } = JSON.parse(localStorage.getItem('site_visit_draft') || '{}');
+      if (_draftId) {        // still there, and still a draft? then keep saving into it
+        try { const r = await projectsAPI.getOne(_draftId); if (r.data?.status === 'draft') draft.current.id = _draftId; } catch { /* it was deleted: this becomes a new one */ }
       }
-    } catch { setShowResumeBanner(false); }
+      setFormData(prev => ({ ...prev, ...rest }));
+    } catch (e) { console.warn('SiteVisitForm: could not restore draft', e); }
   };
   const discardDraft = () => {
     try { localStorage.removeItem('site_visit_draft'); } catch (e) { console.warn('SiteVisitForm: could not clear draft', e); }
     setShowResumeBanner(false);
   };
-  // Persist current form to localStorage every 3s while editing
-  useEffect(() => {
-    if (editId) return;
-    if (!formData.customer.name.trim()) return;
-    const t = setTimeout(() => {
-      try { localStorage.setItem('site_visit_draft', JSON.stringify({ ...formData, _savedAt: Date.now() })); } catch { /* ignore */ }
-    }, 3000);
-    return () => clearTimeout(t);
-  }, [formData, editId]);
 
-  // Auto-save as draft when form has customer name
-  useEffect(() => {
-    if (editId) return; // Don't auto-save when editing existing project
-    const hasData = formData.customer.name.trim().length >= 2;
-    if (!hasData) return;
-    
-    const dataStr = JSON.stringify(formData);
-    if (dataStr === lastSaved.current) return;
-    
-    if (autoSaveTimer.current) clearTimeout(autoSaveTimer.current);
-    autoSaveTimer.current = setTimeout(async () => {
+  // Saves run one after another, so a slow first save can't be overtaken by a second one that creates the project again
+  const saveDraft = useCallback((f) => {
+    draft.current.chain = draft.current.chain.then(async () => {
+      const key = JSON.stringify(f);
+      if (draft.current.done || key === lastSaved.current) return;
       try {
-        // Convert empty strings to appropriate defaults for auto-save
-        const payload = {
-          customer: {
-            name: formData.customer.name,
-            phone: formData.customer.phone || '0000000000',
-            address: formData.customer.address || 'Draft - Address TBD',
-            email: formData.customer.email || null
-          },
-          location: formData.location,
-          electrical: {
-            sanction_load_kw: parseFloat(formData.electrical.sanction_load_kw) || 0,
-            connected_load_kw: parseFloat(formData.electrical.connected_load_kw) || 0,
-            monthly_consumption_units: parseFloat(formData.electrical.monthly_consumption_units) || 0,
-            eb_tariff: parseFloat(formData.electrical.eb_tariff) || 0,
-            service_type: formData.electrical.service_type || null,
-            connection_phase: formData.electrical.connection_phase || null,
-            _prefilled: formData.electrical._prefilled || {}
-          },
-          solar_system: {
-            system_type: formData.solar_system.system_type || 'on-grid',
-            inverter_model: formData.solar_system.inverter_model || null,
-            panel_wattage: parseInt(formData.solar_system.panel_wattage) || 540,
-            battery_required: formData.solar_system.battery_required || false,
-            battery_capacity_ah: formData.solar_system.battery_capacity_ah ? parseInt(formData.solar_system.battery_capacity_ah) : null
-          },
-          mounting: {
-            roof_type: formData.mounting.roof_type || 'TBD',
-            tilt_angle: parseInt(formData.mounting.tilt_angle) || 15,
-            structure_type: formData.mounting.structure_type || 'TBD'
-          },
-          additional: {
-            cable_length_meters: toMetres(formData.additional.cable_length_meters, formData.additional.cable_length_unit),
-            cable_length_unit: formData.additional.cable_length_unit || 'm',
-            inverter_to_panel_distance: toMetres(formData.additional.inverter_to_panel_distance, formData.additional.inverter_to_panel_unit),
-            inverter_to_panel_unit: formData.additional.inverter_to_panel_unit || 'm',
-            installation_complexity: formData.additional.installation_complexity || 'simple',
-            shadow_analysis_notes: formData.additional.shadow_analysis_notes || ''
-          },
-          selected_items: formData.selected_items,
-          manual_costs: formData.manual_costs,
-          drive_folder_name: formData.drive_folder_name,
-          drive_folder_link: formData.drive_folder_link || null,
-          site_photos: photoIds(formData.site_photos),
-          project_date: formData.project_date || null,
-          site_measurements: formData.site_measurements,
-          custom_fields: formData.custom_fields,
-          calculation_snapshot: formData.calculation_snapshot || null,
-          terms_id: formData.terms_id || null,
-          reference_project_id: formData.reference_project_id || null,
-          installation_date: formData.installation_date || null,
-          commissioning_date: formData.commissioning_date || null,
-          notes: formData.notes || ''
-        };
-        if (draftId) {
-          await projectsAPI.update(draftId, payload);
-        } else {
-          const res = await projectsAPI.create(payload);
-          if (res.data?.id) { setDraftId(res.data.id); linkLead(res.data.id); }
-        }
-        lastSaved.current = dataStr;
-      } catch (err) {
-        console.error('Auto-save failed:', err);
-      }
-    }, 5000);
-    
-    return () => { if (autoSaveTimer.current) clearTimeout(autoSaveTimer.current); };
-  }, [formData, editId, draftId, linkLead]);
+        if (draft.current.id) await projectsAPI.update(draft.current.id, payloadOf(f));
+        else { const r = await projectsAPI.create(payloadOf(f)); if (r.data?.id) { draft.current.id = r.data.id; linkLead(r.data.id); } }
+        lastSaved.current = key;
+        keepLocal(f);
+      } catch (err) { console.error('Auto-save failed:', err); }
+    });
+    return draft.current.chain;
+  }, [payloadOf, linkLead, keepLocal]);
+  useEffect(() => {
+    if (editId || formData.customer.name.trim().length < 2 || draft.current.done) return undefined;
+    const here = setTimeout(() => keepLocal(formData), 1500);
+    autoSaveTimer.current = setTimeout(() => saveDraft(formData), 5000);
+    return () => { clearTimeout(here); clearTimeout(autoSaveTimer.current); };
+  }, [formData, editId, saveDraft, keepLocal]);
 
   const validateDriveLink = (link) => {
     if (!link) { setDriveLinkValid(null); return false; }
@@ -574,7 +523,9 @@ export default function SiteVisitForm() {
 
   const addSelectedItem = (itemId) => {
     const invItem = inventoryItems.find(i => i.id === itemId);
-    if (!invItem || formData.selected_items.find(si => si.inventory_item_id === itemId)) return;
+    if (!invItem) return;
+    const at = formData.selected_items.findIndex(si => si.inventory_item_id === itemId);
+    if (at >= 0) { updateSelectedItem(at, 'quantity', qtyOf(formData.selected_items[at].quantity) + 1); toast(`${invItem.name}: one more added`); return; }
     setFormData(prev => ({
       ...prev,
       selected_items: [...prev.selected_items, {
@@ -592,7 +543,7 @@ export default function SiteVisitForm() {
     });
   };
   const removeSelectedItem = (index) => setFormData(prev => ({ ...prev, selected_items: prev.selected_items.filter((_, i) => i !== index) }));
-  const addManualCost = (description = '') => setFormData(prev => ({ ...prev, manual_costs: [...prev.manual_costs, { description, amount: 0, gst_pct: '', margin_pct: '' }] }));
+  const addManualCost = (description = '') => setFormData(prev => ({ ...prev, manual_costs: [...prev.manual_costs, { description, amount: '', gst_pct: '', margin_pct: '' }] }));
   const updateManualCost = (index, field, value) => {
     setFormData(prev => {
       const costs = [...prev.manual_costs];
@@ -615,7 +566,6 @@ export default function SiteVisitForm() {
     finally { setCreatingCategory(false); }
   };
 
-  const getItemsByCategory = (cat) => inventoryItems.filter(i => i.category === cat && i.quantity > 0);
   const getCategoryLabel = (slug) => categories.find(c => c.slug === slug)?.name || slug;
 
   // Grand total = base system (calculator, + composite GST) + add-ons/manual (own GST & margin) − subsidy.
@@ -626,13 +576,13 @@ export default function SiteVisitForm() {
     const systemCost = parseFloat(ps.total_cost) || 0;
     const systemGst = parseFloat(quick.total_gst) || 0;
     const issues = [...(quick.pricing_issues || [])];
-    if (systemCost > 0 && quick.total_gst === undefined) issues.push('Base system: per-line GST not available — re-run the Solar Calculator.');
+    if (systemCost > 0 && quick.total_gst === undefined) issues.push('Base system: per-line GST not available. Re-run the Solar Calculator.');
     const subsidy = systemCost > 0 ? Math.min(parseFloat(ps.subsidy) || 0, systemCost + systemGst) : 0;
-    const itemsTotal = formData.selected_items.reduce((sum, i) => sum + i.unit_price * i.quantity, 0);
+    const itemsTotal = formData.selected_items.reduce((sum, i) => sum + i.unit_price * qtyOf(i.quantity), 0);
     const manualTotal = formData.manual_costs.reduce((sum, c) => sum + (parseFloat(c.amount) || 0), 0);
     // GST on what the customer pays for the line (cost + margin) — same rule as the server and the invoice
-    const addonsGst = formData.selected_items.reduce((sum, i) => sum + i.unit_price * i.quantity * (1 + (pct(i.margin_percentage) || 0) / 100) * ((pct(i.gst_percentage) || 0) / 100), 0);
-    const marginTotal = formData.selected_items.reduce((sum, i) => sum + i.unit_price * i.quantity * ((pct(i.margin_percentage) || 0) / 100), 0);
+    const addonsGst = formData.selected_items.reduce((sum, i) => sum + i.unit_price * qtyOf(i.quantity) * (1 + (pct(i.margin_percentage) || 0) / 100) * ((pct(i.gst_percentage) || 0) / 100), 0);
+    const marginTotal = formData.selected_items.reduce((sum, i) => sum + i.unit_price * qtyOf(i.quantity) * ((pct(i.margin_percentage) || 0) / 100), 0);
     formData.selected_items.forEach(i => {
       if (pct(i.gst_percentage) === null) issues.push(`Add-on '${i.name}': GST% missing.`);
       if (pct(i.margin_percentage) === null) issues.push(`Add-on '${i.name}': margin% missing.`);
@@ -650,9 +600,9 @@ export default function SiteVisitForm() {
     });
     const gstTotal = systemGst + addonsGst + manualGst;
     const grossTotal = systemCost + systemGst + itemsTotal + manualTotal + marginTotal + manualMargin + addonsGst + manualGst;
-    const exact = grossTotal - subsidy;
-    const total = roundCash(exact, pricingCfg);
-    return { systemCost, systemGst, subsidy, itemsTotal, manualTotal, addonsGst, gstTotal, marginTotal: marginTotal + manualMargin, grossTotal, exact, roundingAdj: total - exact, total, issues };
+    // the price is rounded once and is what the customer pays; a subsidy comes back to them later (project_pricing.py does the same)
+    const total = roundCash(grossTotal, pricingCfg);
+    return { systemCost, systemGst, subsidy: Math.min(subsidy, total), itemsTotal, manualTotal, addonsGst, gstTotal, marginTotal: marginTotal + manualMargin, grossTotal, roundingAdj: total - grossTotal, total, net: total - Math.min(subsidy, total), issues };
   };
 
   const getTotalSteps = () => allTabs.length || 5;
@@ -685,7 +635,7 @@ export default function SiteVisitForm() {
         const hasSystem = ps.system_type === 'solar-pump' || parseFloat(ps.system_size_kw) > 0;
         const hasLines = formData.selected_items.length > 0 || formData.manual_costs.some(c => (parseFloat(c.amount) || 0) > 0);
         if (!hasSystem && !hasLines) {
-          setError('Nothing to quote yet — type a system size (step 2), or add at least one item or charge under Extras'); return false;
+          setError('Nothing to quote yet. Type a system size (step 2), or add at least one item or charge under Extras'); return false;
         }
         return validateExtraFields();
       }
@@ -704,104 +654,25 @@ export default function SiteVisitForm() {
   const nextStep = () => { if (validateStep()) setCurrentStep(prev => Math.min(prev + 1, getTotalSteps())); };
   const prevStep = () => { setCurrentStep(prev => Math.max(prev - 1, 1)); setError(''); };
 
+  /** Saves for good and opens the project; false when it wasn't saved, so the copy on this device is kept. */
   const handleSubmit = async () => {
-    if (!validateStep()) return;
-    setLoading(true);
-    setError('');
+    if (!validateStep()) return false;
+    setLoading(true); setError('');
+    clearTimeout(autoSaveTimer.current);
+    await draft.current.chain;        // an automatic save that is on its way finishes first
+    draft.current.done = true;
     try {
-      // Pull electrical defaults from the Proposed Solution calculator if not set elsewhere
-      const ps = (formData.custom_fields && formData.custom_fields.proposed_solution) || {};
-      const psMonthlyUnits = parseFloat(ps.monthly_eb_units) || 0;
-      const psSanctionLoad = parseFloat(ps.sanctioned_load_kw) || parseFloat(ps.system_size_kw) || 0;
-      const psTariff = parseFloat(ps.tariff_per_unit) || 0;
-
-      const payload = {
-        customer: formData.customer,
-        location: {
-          latitude: formData.location.latitude ? parseFloat(formData.location.latitude) : null,
-          longitude: formData.location.longitude ? parseFloat(formData.location.longitude) : null,
-          address: formData.location.address,
-          // PIN / district / DISCOM come from the Proposed Solution step — keep them (they used to be dropped on save)
-          pincode: formData.location.pincode || null,
-          district: formData.location.district || null,
-          state: formData.location.state || null,
-          discom_id: formData.location.discom_id || null
-        },
-        electrical: {
-          sanction_load_kw: parseFloat(formData.electrical.sanction_load_kw) || psSanctionLoad || 0,
-          connected_load_kw: parseFloat(formData.electrical.connected_load_kw) || 0,
-          monthly_consumption_units: parseFloat(formData.electrical.monthly_consumption_units) || psMonthlyUnits || 0,
-          eb_tariff: parseFloat(formData.electrical.eb_tariff) || psTariff || 0,
-          service_type: formData.electrical.service_type || ps.connection_type || null,
-          connection_phase: formData.electrical.connection_phase || null,
-          _prefilled: formData.electrical._prefilled || {}
-        },
-        solar_system: {
-          ...formData.solar_system, panel_wattage: parseInt(formData.solar_system.panel_wattage) || 540,
-          battery_capacity_ah: formData.solar_system.battery_required ? parseInt(formData.solar_system.battery_capacity_ah) || 0 : null
-        },
-        mounting: { ...formData.mounting, tilt_angle: parseInt(formData.mounting.tilt_angle) || 15 },
-        additional: {
-          ...formData.additional,
-          cable_length_meters: toMetres(formData.additional.cable_length_meters, formData.additional.cable_length_unit),
-          cable_length_unit: formData.additional.cable_length_unit || 'm',
-          inverter_to_panel_distance: toMetres(formData.additional.inverter_to_panel_distance, formData.additional.inverter_to_panel_unit),
-          inverter_to_panel_unit: formData.additional.inverter_to_panel_unit || 'm'
-        },
-        selected_items: formData.selected_items.map(si => ({
-          inventory_item_id: si.inventory_item_id || null, name: si.name, category: si.category,
-          unit_price: si.unit_price, gst_percentage: pct(si.gst_percentage), quantity: parseInt(si.quantity) || 1,
-          margin_percentage: pct(si.margin_percentage),
-          line_id: si.line_id, is_adhoc: !!si.is_adhoc, description: si.description ?? null, specification: si.specification ?? null, hsn_code: si.hsn_code ?? null, supplier_hint: si.supplier_hint ?? null, promoted: !!si.promoted, promoted_inventory_item_id: si.promoted_inventory_item_id ?? null, sku_code: si.sku_code ?? null
-        })),
-        manual_costs: formData.manual_costs.filter(c => c.description && c.amount > 0).map(c => ({
-          description: c.description, amount: parseFloat(c.amount) || 0, gst_pct: pct(c.gst_pct), margin_pct: pct(c.margin_pct)
-        })),
-        drive_folder_name: formData.drive_folder_name || null,
-        drive_folder_link: formData.drive_folder_link || null,
-        drive_folder_id: formData.drive_folder_link ? extractFolderId(formData.drive_folder_link) : null,
-        site_photos: photoIds(formData.site_photos),
-        project_date: formData.project_date || null,
-        site_measurements: {
-          roof: {
-            length: parseFloat(formData.site_measurements.roof.length) || '',
-            width: parseFloat(formData.site_measurements.roof.width) || '',
-            area: parseFloat(formData.site_measurements.roof.area) || '',
-            type: formData.site_measurements.roof.type,
-            height: parseFloat(formData.site_measurements.roof.height) || ''
-          },
-          orientation: formData.site_measurements.orientation,
-          shadow: formData.site_measurements.shadow,
-          obstructions: formData.site_measurements.obstructions.filter(o => o.name),
-          electrical: formData.site_measurements.electrical,
-          load: formData.site_measurements.load,
-          inverter: formData.site_measurements.inverter,
-          access: formData.site_measurements.access
-        },
-        custom_fields: formData.custom_fields || {},
-        solar_report: formData.solar_report || null,
-        calculation_snapshot: formData.calculation_snapshot || null,
-        terms_id: formData.terms_id || null,
-        reference_project_id: formData.reference_project_id || null,
-        installation_date: formData.installation_date || null,
-        commissioning_date: formData.commissioning_date || null,
-        notes: formData.notes || ''
-      };
-
-      if (isEditMode) {
-        await projectsAPI.update(editId, payload);
-        navigate(`/dashboard/projects/${editId}`);
-      } else if (draftId) {
-        await projectsAPI.update(draftId, payload);
-        linkLead(draftId);
-        navigate(`/dashboard/projects/${draftId}`);
-      } else {
-        const res = await projectsAPI.create(payload);
-        linkLead(res.data.id);
-        navigate(`/dashboard/projects/${res.data.id}`);
-      }
+      const id = editId || draft.current.id;
+      const res = id ? await projectsAPI.update(id, payloadOf(formData)) : await projectsAPI.create(payloadOf(formData));
+      const saved = id || res.data.id;
+      if (isEditMode) toast.success(res.data?.status === 'submitted' ? 'Saved. The change needs approval again.' : 'Saved');
+      else { linkLead(saved); try { localStorage.removeItem('site_visit_draft'); } catch { /* ignore */ } }
+      navigate(`/dashboard/projects/${saved}`);
+      return true;
     } catch (err) {
-      setError(formatApiErrorDetail(err.response?.data?.detail) || `Failed to ${isEditMode ? 'update' : 'create'} project`);
+      draft.current.done = false;
+      setError(formatApiErrorDetail(err.response?.data?.detail) || `Could not ${isEditMode ? 'save the changes' : 'create the project'}. What you typed is still here: try again.`);
+      return false;
     } finally { setLoading(false); }
   };
 
@@ -853,8 +724,8 @@ export default function SiteVisitForm() {
     <div className="min-h-screen bg-slate-50 py-6 px-4 pb-24 sm:pb-8">
       <div className="max-w-3xl mx-auto">
         <div className="mb-6">
-          <h1 className="text-2xl sm:text-3xl font-bold font-['Outfit'] text-slate-900 mb-1">{isEditMode ? 'Edit Project' : 'New Site Visit'}</h1>
-          <p className="text-sm text-slate-500">{isEditMode ? 'Update project details' : 'Collect site data for an accurate solar project estimate'}</p>
+          <h1 className="text-2xl sm:text-3xl font-bold font-['Outfit'] text-slate-900 mb-1">{isEditMode ? 'Edit project' : 'New project'}</h1>
+          <p className="text-sm text-slate-500">{isEditMode ? 'Change what was entered at the site visit.' : 'Enter what you see at the site. The quotation is worked out from it.'}</p>
         </div>
 
         {showResumeBanner && (
@@ -896,7 +767,7 @@ export default function SiteVisitForm() {
                 if (slug === 'location') return 'Site location and roof details';
                 if (slug === 'site_electrical') return 'Site measurements, electrical & load information';
                 if (slug === 'materials') return 'Define the proposed solution, select materials & view live ROI / payback metrics';
-                if (slug === 'site_docs') return 'Take the site photos on the checklist — they are saved to Google Drive automatically';
+                if (slug === 'site_docs') return 'Take the site photos on the checklist. They are saved to Google Drive automatically';
                 return `Fill in ${STEPS[currentStep - 1]?.title || ''} details`;
               })()}
             </CardDescription>
@@ -910,13 +781,16 @@ export default function SiteVisitForm() {
                 <div className="space-y-2 sm:max-w-xs">
                   <Label>Project date *</Label>
                   <Input type="date" value={formData.project_date || ''} max={localDate()} onChange={(e) => setFormData(prev => ({ ...prev, project_date: e.target.value }))} className="h-11" data-testid="project-date-input" />
-                  <p className="text-[11px] text-slate-500">The day this project was taken up — today unless you're entering an older visit.</p>
+                  <p className="text-[11px] text-slate-500">The day this project was taken up, today unless you're entering an older visit.</p>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div className="space-y-2"><Label>Customer Name *</Label><Input value={formData.customer.name} onChange={(e) => updateField('customer', 'name', e.target.value)} placeholder="Customer name" className="h-11" data-testid="customer-name-input" /></div>
                   <div className="space-y-2"><Label>Phone *</Label><Input type="tel" value={formData.customer.phone} onChange={(e) => updateField('customer', 'phone', e.target.value)} placeholder="Phone number" className="h-11" data-testid="customer-phone-input" /></div>
                 </div>
-                <div className="space-y-2"><Label>Email</Label><Input type="email" value={formData.customer.email} onChange={(e) => updateField('customer', 'email', e.target.value)} placeholder="Email (optional)" className="h-11" data-testid="customer-email-input" /></div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="space-y-2"><Label>Email</Label><Input type="email" value={formData.customer.email} onChange={(e) => updateField('customer', 'email', e.target.value)} placeholder="Email (optional)" className="h-11" data-testid="customer-email-input" /></div>
+                  <div className="space-y-2"><Label>GSTIN</Label><Input value={formData.customer.gstin || ''} onChange={(e) => updateField('customer', 'gstin', e.target.value.toUpperCase().replace(/\s/g, ''))} placeholder="Only for a business" maxLength={15} className="h-11" data-testid="customer-gstin-input" /></div>
+                </div>
                 <div className="space-y-2"><Label>Address *</Label><Textarea rows={3} value={formData.customer.address} onChange={(e) => updateField('customer', 'address', e.target.value)} placeholder="Full address" className="min-h-[80px]" data-testid="customer-address-input" /></div>
                 {renderExtraFields('customer')}
               </div>
@@ -941,7 +815,7 @@ export default function SiteVisitForm() {
                   </div>
                   {(formData.location.latitude && formData.location.longitude) ? (
                     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px]">
-                      <span className="flex items-center gap-1 text-emerald-700" data-testid="gps-coords"><MapPin className="h-3 w-3" />{Number(formData.location.latitude).toFixed(6)}, {Number(formData.location.longitude).toFixed(6)}{gpsAccuracy ? ` · ±${gpsAccuracy} m` : ''}</span>
+                      <span className="flex items-center gap-1 text-emerald-700" data-testid="gps-coords"><MapPin className="h-3 w-3" />{Number(formData.location.latitude).toFixed(6)}, {Number(formData.location.longitude).toFixed(6)}{gpsAccuracy ? `, ±${gpsAccuracy} m` : ''}</span>
                       <a href={mapsLink(formData.location.latitude, formData.location.longitude)} target="_blank" rel="noopener noreferrer" className="font-medium text-emerald-700 hover:underline" data-testid="maps-open-link">Open in Google Maps ↗</a>
                     </div>
                   ) : null}
@@ -1135,16 +1009,16 @@ export default function SiteVisitForm() {
                       <div className="space-y-1">
                         <Label className="text-xs flex items-center gap-1.5">
                           EB Tariff (₹ / unit)
-                          {formData.electrical._prefilled?.eb_tariff && <Badge variant="outline" className="text-[9px] border-blue-300 text-blue-700">prefilled — editable</Badge>}
+                          {formData.electrical._prefilled?.eb_tariff && <Badge variant="outline" className="text-[9px] border-blue-300 text-blue-700">filled in, can be changed</Badge>}
                         </Label>
                         <Input type="number" inputMode="decimal" step="0.1" min="0"
                           value={formData.electrical.eb_tariff}
                           onChange={(e) => setFormData(p => ({ ...p, electrical: { ...p.electrical, eb_tariff: e.target.value, _prefilled: { ...(p.electrical._prefilled || {}), eb_tariff: false } } }))}
-                          placeholder="e.g., 7.5 — auto-prefills from DISCOM" className={`h-10 ${formData.electrical._prefilled?.eb_tariff ? 'bg-blue-50/50' : ''}`} data-testid="electrical-eb-tariff-input" />
+                          placeholder="7.5" className={`h-10 ${formData.electrical._prefilled?.eb_tariff ? 'bg-blue-50/50' : ''}`} data-testid="electrical-eb-tariff-input" />
                       </div>
 
                       <div className="pt-3 border-t border-slate-100 space-y-3">
-                        <p className="text-[11px] text-slate-400 font-semibold">Wiring runs — stored in metres, prints on PDF as metres</p>
+                        <p className="text-[11px] text-slate-400 font-semibold">Wiring runs. Stored in metres, prints on PDF as metres</p>
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                           <div className="space-y-1">
                             <Label className="text-xs">Cable Length (roof → DB)</Label>
@@ -1284,7 +1158,7 @@ export default function SiteVisitForm() {
                         <div className="flex-1 min-w-0">
                           <p className="text-xs text-emerald-700 font-semibold">Matched Solution Kit</p>
                           <p className="font-semibold text-slate-900 text-sm truncate">{suggestedKit.name}</p>
-                          <p className="text-[11px] text-slate-500 mt-0.5">{suggestedKit.lines.length} material lines · fits your {suggestedKit.system_type} @ {suggestedKit.capacity_kw} kW</p>
+                          <p className="text-[11px] text-slate-500 mt-0.5">{suggestedKit.lines.length} material lines, fits your {suggestedKit.system_type} @ {suggestedKit.capacity_kw} kW</p>
                           {suggestedKit.description && <p className="text-[11px] text-slate-500 mt-1 line-clamp-2">{suggestedKit.description}</p>}
                         </div>
                       </div>
@@ -1319,7 +1193,7 @@ export default function SiteVisitForm() {
                       <div key={k.id} className="flex items-center justify-between gap-2 px-2 py-1.5 rounded hover:bg-slate-50" data-testid={`browse-kit-${k.id}`}>
                         <div className="min-w-0 flex-1">
                           <p className="text-xs font-medium text-slate-800 truncate">{k.name}</p>
-                          <p className="text-[10px] text-slate-500">{k.category || k.system_type}{k.system_type ? ` · ${k.capacity_kw} kW` : ' · product kit'} · {k.lines.length} lines{k.slab_price ? <span className="text-emerald-700" data-testid={`browse-slab-${k.id}`}> · slab ₹{k.slab_price.total.toLocaleString('en-IN')}</span> : ''}</p>
+                          <p className="text-[10px] text-slate-500">{k.category || k.system_type}{k.system_type ? `, ${k.capacity_kw} kW` : ', product kit'}, {k.lines.length} lines{k.slab_price ? <span className="text-emerald-700" data-testid={`browse-slab-${k.id}`}>, slab ₹{k.slab_price.total.toLocaleString('en-IN')}</span> : ''}</p>
                         </div>
                         <Button type="button" size="sm" variant="outline" className="h-7 text-[11px] px-2" onClick={() => addKitLines(k)} title="Append this kit's lines to the current selection" data-testid={`browse-add-${k.id}`}>+ Add</Button>
                         {k.system_type && <Button type="button" size="sm" variant="ghost" className="h-7 text-[11px] px-2" onClick={() => { applyKit(k); setKitDismissed(false); }} title="Replace the selection with this kit" data-testid={`browse-apply-${k.id}`}>Replace</Button>}
@@ -1355,44 +1229,13 @@ export default function SiteVisitForm() {
 
                   {/* Universal searchable combobox — replaces per-category dropdowns */}
                   <div className="rounded-lg border border-slate-200 bg-white p-3 space-y-2" data-testid="addons-searchbox">
-                    <Label className="text-xs text-slate-700">Add from stock</Label>
-                    <Select onValueChange={(v) => addSelectedItem(v)}>
-                      <SelectTrigger className="h-11" data-testid="addons-select-any"><SelectValue placeholder="Search by name / SKU / category..." /></SelectTrigger>
-                      <SelectContent>
-                        {inventoryItems.filter(i => i.quantity > 0 || true).map(item => {
-                          const cat = categories.find(c => c.slug === item.category);
-                          return (
-                            <SelectItem key={item.id} value={item.id}>
-                              {item.name} <span className="text-slate-400">· {cat?.name || item.category} · ₹{item.unit_price.toLocaleString('en-IN')} · Stock {item.quantity}</span>
-                            </SelectItem>
-                          );
-                        })}
-                      </SelectContent>
-                    </Select>
+                    <Label className="text-xs text-slate-700">Add from the price list</Label>
+                    <ItemPicker items={inventoryItems} onPick={(it) => addSelectedItem(it.id)} placeholder="Item name or code" testid="addons-select-any" />
                     <div className="pt-1 flex items-center justify-between gap-2 flex-wrap">
-                      <p className="text-[11px] text-slate-500">Not in stock yet? Add it with its price — it works like any other line.</p>
+                      <p className="text-[11px] text-slate-500">Not in stock yet? Add it with its price. It works like any other line.</p>
                       <Button type="button" variant="outline" size="sm" className="h-9 text-xs border-amber-300 text-amber-800 hover:bg-amber-50" onClick={() => setShowAdhocForm(v => !v)} data-testid="adhoc-toggle-btn"><Plus className="h-3.5 w-3.5 mr-1" />Add item not in stock</Button>
                     </div>
                     {showAdhocForm && <AdhocLineForm categories={categories} onCancel={() => setShowAdhocForm(false)} onAdd={(line) => { setFormData(prev => ({ ...prev, selected_items: [...prev.selected_items, line] })); setShowAdhocForm(false); }} />}
-                    {/* Quick-add strip: 6 most recent items */}
-                    {inventoryItems.length > 0 && (
-                      <div className="pt-1">
-                        <p className="text-[11px] text-slate-400 mb-1">Quick add</p>
-                        <div className="flex flex-wrap gap-1.5">
-                          {inventoryItems.slice(0, 6).map(item => (
-                            <button
-                              type="button"
-                              key={item.id}
-                              onClick={() => addSelectedItem(item.id)}
-                              className="text-[11px] px-2 py-1 rounded-full border border-slate-200 hover:border-emerald-400 hover:bg-emerald-50 text-slate-600 flex items-center gap-1"
-                              data-testid={`quick-add-${item.id}`}
-                            >
-                              <Plus className="h-3 w-3" />{item.name}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    )}
                   </div>
                 </div>
 
@@ -1405,10 +1248,10 @@ export default function SiteVisitForm() {
                           <div className="flex items-center gap-2">
                             <div className="flex-1 min-w-0">
                               <p className="font-medium text-sm text-slate-900 truncate flex items-center gap-1.5">{item.name}<AdhocTag item={item} /></p>
-                              <p className="text-xs text-slate-500">{getCategoryLabel(item.category)}{item.specification ? ` · ${item.specification}` : ''} - ₹{item.unit_price.toLocaleString('en-IN')} x</p>
+                              <p className="text-xs text-slate-500">{getCategoryLabel(item.category)}{item.specification ? `, ${item.specification}` : ''} - ₹{item.unit_price.toLocaleString('en-IN')} x</p>
                             </div>
-                            <Input type="number" min="1" value={item.quantity} onChange={(e) => updateSelectedItem(idx, 'quantity', parseInt(e.target.value) || 1)} className="w-16 h-9 text-center text-sm" data-testid={`item-qty-${idx}`} />
-                            <span className="text-sm font-medium text-slate-900 w-24 text-right">₹{(item.unit_price * item.quantity).toLocaleString('en-IN')}</span>
+                            <Input type="number" min="0" step="any" inputMode="decimal" value={item.quantity} onChange={(e) => updateSelectedItem(idx, 'quantity', e.target.value)} aria-label={`Quantity of ${item.name}`} className="w-20 h-9 text-center text-sm" data-testid={`item-qty-${idx}`} />
+                            <span className="text-sm font-medium text-slate-900 w-24 text-right">₹{(item.unit_price * qtyOf(item.quantity)).toLocaleString('en-IN')}</span>
                             <Button variant="ghost" size="icon" className="h-8 w-8 text-red-500 shrink-0" onClick={() => removeSelectedItem(idx)}><Trash2 className="h-3.5 w-3.5" /></Button>
                           </div>
                           <div className="flex items-center gap-2 mt-2 pt-2 border-t border-slate-200 flex-wrap">
@@ -1421,7 +1264,7 @@ export default function SiteVisitForm() {
                             <span className="text-xs text-slate-600 font-medium ml-2">GST</span>
                             <Input type="number" min="0" max="100" step="0.5" value={item.gst_percentage ?? ''} placeholder="req." onChange={(e) => updateSelectedItem(idx, 'gst_percentage', e.target.value)} className={`w-20 h-7 text-xs text-center ${pct(item.gst_percentage) === null ? 'border-amber-400 bg-amber-50/60' : ''}`} data-testid={`item-gst-${idx}`} />
                             <span className="text-xs text-slate-500">%</span>
-                            {pct(item.margin_percentage) > 0 && <span className="text-xs text-amber-600 ml-auto">+₹{(item.unit_price * item.quantity * pct(item.margin_percentage) / 100).toLocaleString('en-IN')}</span>}
+                            {pct(item.margin_percentage) > 0 && <span className="text-xs text-amber-600 ml-auto">+₹{(item.unit_price * qtyOf(item.quantity) * pct(item.margin_percentage) / 100).toLocaleString('en-IN')}</span>}
                           </div>
                         </div>
                       ))}
@@ -1437,7 +1280,7 @@ export default function SiteVisitForm() {
                   {formData.manual_costs.map((cost, idx) => (
                     <div key={`manual-${idx}`} className="flex gap-2 mb-2 flex-wrap sm:flex-nowrap" data-testid={`manual-cost-${idx}`}>
                       <Input value={cost.description} onChange={(e) => updateManualCost(idx, 'description', e.target.value)} placeholder="e.g., Civil work" className="flex-1 min-w-[140px] h-10" data-testid={`manual-cost-${idx}-desc`} />
-                      <Input type="number" min="0" value={cost.amount} onChange={(e) => updateManualCost(idx, 'amount', parseFloat(e.target.value) || 0)} placeholder="Amount ₹" className="w-28 h-10" data-testid={`manual-cost-${idx}-amount`} />
+                      <Input type="number" min="0" value={cost.amount} onChange={(e) => updateManualCost(idx, 'amount', e.target.value)} placeholder="Amount ₹" className="w-28 h-10" data-testid={`manual-cost-${idx}-amount`} />
                       <Input type="number" min="0" step="0.5" value={cost.margin_pct ?? ''} onChange={(e) => updateManualCost(idx, 'margin_pct', e.target.value)} placeholder="Margin %" className={`w-24 h-10 ${pct(cost.margin_pct) === null ? 'border-amber-400 bg-amber-50/60' : ''}`} data-testid={`manual-cost-${idx}-margin`} />
                       <Input type="number" min="0" step="0.5" value={cost.gst_pct ?? ''} onChange={(e) => updateManualCost(idx, 'gst_pct', e.target.value)} placeholder="GST %" className={`w-24 h-10 ${pct(cost.gst_pct) === null ? 'border-amber-400 bg-amber-50/60' : ''}`} data-testid={`manual-cost-${idx}-gst`} />
                       <Button variant="ghost" size="icon" className="text-red-500 shrink-0 h-10 w-10" onClick={() => removeManualCost(idx)} data-testid={`manual-cost-${idx}-remove`}><Trash2 className="h-4 w-4" /></Button>
@@ -1450,17 +1293,17 @@ export default function SiteVisitForm() {
                     <h3 className="font-semibold text-slate-900 mb-2">Quote total</h3>
                     <div className="space-y-1 text-sm">
                       <div className="flex justify-between"><span className="text-slate-600">Base system{formData.custom_fields?.proposed_solution?.system_size_kw ? ` (${formData.custom_fields.proposed_solution.system_size_kw} kW)` : ''}</span><span className="font-medium" data-testid="cost-summary-system">₹{totals.systemCost.toLocaleString('en-IN', { maximumFractionDigits: 0 })}</span></div>
-                      {totals.systemCost === 0 && <p className="text-[11px] text-slate-500" data-testid="cost-summary-no-system">No solar system in this quote — only the extras below. Type a system size above to add one.</p>}
+                      {totals.systemCost === 0 && <p className="text-[11px] text-slate-500" data-testid="cost-summary-no-system">No solar system in this quote. Only the extras below. Type a system size above to add one.</p>}
                       <div className="flex justify-between"><span className="text-slate-600">Add-ons &amp; extras</span><span className="font-medium">₹{totals.itemsTotal.toLocaleString('en-IN')}</span></div>
                       <div className="flex justify-between"><span className="text-slate-600">Other lines</span><span className="font-medium">₹{totals.manualTotal.toLocaleString('en-IN')}</span></div>
                       <div className="flex justify-between"><span className="text-slate-600">GST</span><span className="font-medium">₹{totals.gstTotal.toLocaleString('en-IN', { maximumFractionDigits: 0 })}</span></div>
                       {canSetMargin && totals.marginTotal > 0 && <div className="flex justify-between text-amber-700"><span>Margin</span><span className="font-medium">₹{totals.marginTotal.toLocaleString('en-IN', { maximumFractionDigits: 0 })}</span></div>}
-                      {totals.subsidy > 0 && <div className="flex justify-between text-emerald-700"><span>Subsidy</span><span className="font-medium" data-testid="cost-summary-subsidy">− ₹{totals.subsidy.toLocaleString('en-IN', { maximumFractionDigits: 0 })}</span></div>}
                       {Math.abs(totals.roundingAdj) >= 0.005 && <div className="flex justify-between text-slate-500 text-xs"><span>Round off (nearest ₹{pricingCfg.rounding_step || 1}, {pricingCfg.rounding_mode || 'nearest'})</span><span data-testid="cost-summary-rounding">{totals.roundingAdj > 0 ? '+' : '−'} ₹{Math.abs(totals.roundingAdj).toLocaleString('en-IN', { maximumFractionDigits: 2 })}</span></div>}
-                      <div className="flex justify-between pt-2 border-t border-emerald-300"><span className="font-bold">Estimated Total</span><span className="font-bold text-emerald-700" data-testid="cost-summary-total">₹{totals.total.toLocaleString('en-IN', { maximumFractionDigits: 0 })}</span></div>
+                      <div className="flex justify-between pt-2 border-t border-emerald-300"><span className="font-bold">Price with GST</span><span className="font-bold text-emerald-700" data-testid="cost-summary-total">₹{totals.total.toLocaleString('en-IN', { maximumFractionDigits: 0 })}</span></div>
+                      {totals.subsidy > 0 && <p className="text-xs text-slate-600" data-testid="cost-summary-subsidy">A subsidy of ₹{totals.subsidy.toLocaleString('en-IN', { maximumFractionDigits: 0 })} comes to the customer’s bank account later, so it costs them ₹{totals.net.toLocaleString('en-IN', { maximumFractionDigits: 0 })} in the end.</p>}
                       {totals.issues.length > 0 && (
                         <div className="mt-2 rounded-md bg-amber-50 border border-amber-200 p-2" data-testid="cost-summary-pricing-issues">
-                          <p className="text-[11px] font-semibold text-amber-800">Pricing incomplete — {totals.issues.length} line{totals.issues.length === 1 ? '' : 's'} missing GST% / margin%. Fix before sending this quote.</p>
+                          <p className="text-[11px] font-semibold text-amber-800">Pricing incomplete: {totals.issues.length} line{totals.issues.length === 1 ? '' : 's'} missing GST% / margin%. Fix before sending this quote.</p>
                           {totals.issues.slice(0, 6).map((m, i) => <p key={i} className="text-[11px] text-amber-800">• {m}</p>)}
                           {totals.issues.length > 6 && <p className="text-[11px] text-amber-700">…and {totals.issues.length - 6} more</p>}
                         </div>
@@ -1585,7 +1428,7 @@ export default function SiteVisitForm() {
                     </Button>
                   </div>
                   {driveLinkValid === false && (
-                    <p className="text-xs text-amber-600">Warning: link doesn&apos;t match drive.google.com/drive/folders/ — you can still submit.</p>
+                    <p className="text-xs text-amber-600">Warning: link doesn&apos;t match drive.google.com/drive/folders/. You can still submit.</p>
                   )}
                   {driveLinkValid === true && (
                     <p className="text-xs text-emerald-600">Folder ID: {extractFolderId(formData.drive_folder_link)}</p>
@@ -1624,7 +1467,7 @@ export default function SiteVisitForm() {
                   </Select>
                   <p className="text-[11px] text-slate-500">
                     {termsList.length === 0 
-                      ? 'No templates yet — create one from the Terms & Conditions page.'
+                      ? 'No templates yet. Create one from the Terms & Conditions page.'
                       : 'This template will be embedded in the project quotation PDF.'}
                   </p>
                 </div>
@@ -1648,10 +1491,10 @@ export default function SiteVisitForm() {
                           <div className="flex-1 min-w-0">
                             <p className="text-sm font-semibold text-emerald-900 truncate">{ref.customer_name || ref.name} <span className="text-[10px] text-emerald-600">({ref.reference_number})</span></p>
                             <p className="text-[11px] text-emerald-700 truncate">{ref.location || '—'}</p>
-                            <p className="text-[11px] text-emerald-700">Size: <strong>{ref.system_size_kw ? `${ref.system_size_kw} kW` : '—'}</strong> · Payback: <strong>{ref.metrics?.payback_years ? `${Number(ref.metrics.payback_years).toFixed(1)} yrs` : '—'}</strong> · ROI: <strong>{ref.metrics?.roi_pct ? `${Math.round(ref.metrics.roi_pct)}%` : '—'}</strong></p>
+                            <p className="text-[11px] text-emerald-700">Size: <strong>{ref.system_size_kw ? `${ref.system_size_kw} kW` : '—'}</strong>, Payback: <strong>{ref.metrics?.payback_years ? `${Number(ref.metrics.payback_years).toFixed(1)} yrs` : '—'}</strong>, ROI: <strong>{ref.metrics?.roi_pct ? `${Math.round(ref.metrics.roi_pct)}%` : '—'}</strong></p>
                             {ref.till_date && (ref.till_date.savings_inr > 0 || ref.till_date.units_generated > 0) && (
                               <p className="text-[11px] text-emerald-800 mt-1" data-testid="ref-site-till-date">
-                                <strong>Live snapshot:</strong> ₹{Math.round(ref.till_date.savings_inr).toLocaleString('en-IN')} saved · {Math.round(ref.till_date.units_generated).toLocaleString('en-IN')} units · {ref.till_date.years_elapsed.toFixed(1)} yrs running
+                                <strong>Live snapshot:</strong> ₹{Math.round(ref.till_date.savings_inr).toLocaleString('en-IN')} saved, {Math.round(ref.till_date.units_generated).toLocaleString('en-IN')} units, {ref.till_date.years_elapsed.toFixed(1)} yrs running
                               </p>
                             )}
                           </div>
@@ -1691,7 +1534,7 @@ export default function SiteVisitForm() {
                                 : <div className="w-10 h-10 rounded bg-slate-100 flex items-center justify-center text-slate-400 shrink-0"><FolderOpen className="h-4 w-4" /></div>}
                               <div className="flex-1 min-w-0">
                                 <p className="text-sm font-medium text-slate-800 truncate">{r.customer_name || r.name} <span className="text-[10px] text-slate-500">({r.reference_number})</span></p>
-                                <p className="text-[11px] text-slate-500 truncate">{r.location || '—'} · {r.system_size_kw ? `${r.system_size_kw} kW` : 'size n/a'}</p>
+                                <p className="text-[11px] text-slate-500 truncate">{r.location || '—'}, {r.system_size_kw ? `${r.system_size_kw} kW` : 'size n/a'}</p>
                               </div>
                             </button>
                           ))}
@@ -1723,7 +1566,7 @@ export default function SiteVisitForm() {
                       data-testid="commission-date-input"
                     />
                   </div>
-                  <p className="text-[11px] text-slate-500 col-span-full">Once filled, the system uses these dates to auto-calculate &ldquo;savings till date&rdquo;, units generated, CO₂ offset and fuel saved — useful when this project is later picked as a Reference Site for a future quote.</p>
+                  <p className="text-[11px] text-slate-500 col-span-full">Once filled, the system uses these dates to auto-calculate &ldquo;savings till date&rdquo;, units generated, CO₂ offset and fuel saved. Useful when this project is later picked as a Reference Site for a future quote.</p>
                 </div>
 
                 <div className="space-y-2">
@@ -1732,7 +1575,7 @@ export default function SiteVisitForm() {
                     rows={3}
                     value={formData.notes}
                     onChange={(e) => setFormData(prev => ({ ...prev, notes: e.target.value }))}
-                    placeholder="Any general notes about this project — shadow observations, customer remarks, follow-ups, special instructions..."
+                    placeholder="Any general notes about this project: shadow observations, customer remarks, follow-ups, special instructions..."
                     className="min-h-[80px]"
                     data-testid="project-notes-input"
                   />
@@ -1743,7 +1586,7 @@ export default function SiteVisitForm() {
             )}
 
             {/* Navigation */}
-            <div className="flex justify-between mt-6 pt-4 border-t border-slate-200 sticky bottom-0 bg-white pb-4 -mx-4 px-4 sm:-mx-6 sm:px-6 sm:static sm:bg-transparent sm:pb-0">
+            <div className="sticky bottom-[calc(4rem+env(safe-area-inset-bottom))] z-10 -mx-4 mt-6 flex justify-between border-t border-slate-200 bg-white px-4 py-3 sm:static sm:-mx-6 sm:bg-transparent sm:px-6 sm:pb-0 sm:pt-4">
               <Button type="button" variant="outline" onClick={prevStep} disabled={currentStep === 1} className="gap-2 h-12" data-testid="prev-step-btn"><ArrowLeft className="h-4 w-4" /><span className="hidden sm:inline">Previous</span><span className="sm:hidden">Back</span></Button>
               {currentStep < totalSteps ? (
                 <Button type="button" onClick={nextStep} className="gap-2 bg-emerald-600 hover:bg-emerald-700 text-white h-12" data-testid="next-step-btn">Next <ArrowRight className="h-4 w-4" /></Button>
@@ -1768,7 +1611,7 @@ export default function SiteVisitForm() {
                 <p className="text-[11px] text-slate-500 font-semibold mb-1">Customer</p>
                 <p className="font-medium text-slate-900">{formData.customer.name || '—'}</p>
                 {formData.project_date && <p className="text-xs text-slate-500" data-testid="review-project-date">Project date: {new Date(`${formData.project_date}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</p>}
-                <p className="text-xs text-slate-500">{formData.customer.phone} · {formData.customer.email || 'no email'}</p>
+                <p className="text-xs text-slate-500">{formData.customer.phone}, {formData.customer.email || 'no email'}</p>
                 <p className="text-xs text-slate-500 mt-0.5 truncate">{formData.customer.address}</p>
               </div>
               <div className="rounded-lg border border-slate-200 p-3">
@@ -1777,10 +1620,10 @@ export default function SiteVisitForm() {
                 {(formData.location.latitude && formData.location.longitude) && <p className="text-[11px] text-slate-500">{Number(formData.location.latitude).toFixed(4)}, {Number(formData.location.longitude).toFixed(4)}</p>}
                 {formData.location.pincode && formData.location.district ? (
                   <p className="text-[11px] text-emerald-700 mt-1 flex items-center gap-1" data-testid="review-location-verified">
-                    <CheckCircle className="h-3 w-3" /> Location Verified · {formData.location.pincode} · {formData.location.district}, {formData.location.state}
+                    <CheckCircle className="h-3 w-3" /> Location Verified, {formData.location.pincode}, {formData.location.district}, {formData.location.state}
                   </p>
                 ) : formData.location.pincode ? (
-                  <p className="text-[11px] text-amber-700 mt-1 flex items-center gap-1"><AlertCircle className="h-3 w-3" /> PIN {formData.location.pincode} — district not resolved</p>
+                  <p className="text-[11px] text-amber-700 mt-1 flex items-center gap-1"><AlertCircle className="h-3 w-3" /> PIN {formData.location.pincode}. District not resolved</p>
                 ) : null}
               </div>
               {(() => {
@@ -1789,14 +1632,14 @@ export default function SiteVisitForm() {
                 return (
                   <div className="rounded-lg border border-emerald-200 bg-emerald-50/40 p-3">
                     <p className="text-[11px] text-emerald-700 font-semibold mb-1">Proposed Solution</p>
-                    <p className="text-xs text-slate-800"><strong>{ps.system_type}</strong> · {ps.system_size_kw ? `${ps.system_size_kw} kW` : '—'} · {ps.panel_count || '—'} panels</p>
+                    <p className="text-xs text-slate-800"><strong>{ps.system_type}</strong>, {ps.system_size_kw ? `${ps.system_size_kw} kW` : '—'}, {ps.panel_count || '—'} panels</p>
                     {ps._derived?.annual_savings > 0 && (
                       <p className="text-[11px] text-emerald-700 mt-0.5">
-                        Annual Savings: ₹{Math.round(ps._derived.annual_savings).toLocaleString('en-IN')} · Payback: {ps._derived.payback_years?.toFixed(1)} yrs · ROI: {Math.round(ps._derived.roi_pct || 0)}%
+                        Annual Savings: ₹{Math.round(ps._derived.annual_savings).toLocaleString('en-IN')}, Payback: {ps._derived.payback_years?.toFixed(1)} yrs, ROI: {Math.round(ps._derived.roi_pct || 0)}%
                       </p>
                     )}
                     {ps.system_type === 'solar-pump' && (
-                      <p className="text-[11px] text-slate-600 mt-0.5">{ps.pump_hp || '—'} HP · {ps.pump_type} · Head {ps.pump_head_m || '—'}m · {ps.pump_discharge_lph || '—'} LPH</p>
+                      <p className="text-[11px] text-slate-600 mt-0.5">{ps.pump_hp || '—'} HP, {ps.pump_type}, Head {ps.pump_head_m || '—'}m, {ps.pump_discharge_lph || '—'} LPH</p>
                     )}
                   </div>
                 );
@@ -1804,16 +1647,16 @@ export default function SiteVisitForm() {
               <div className="rounded-lg border border-slate-200 p-3">
                 <p className="text-[11px] text-slate-500 font-semibold mb-1">Materials</p>
                 <p className="text-xs text-slate-800">{formData.selected_items.length} items selected {appliedKitId && suggestedKit ? `(from kit: ${suggestedKit.name})` : ''}</p>
-                <p className="text-[11px] text-slate-500">Total: ₹{totals.total.toLocaleString('en-IN', { maximumFractionDigits: 0 })}</p>
+                <p className="text-xs font-medium text-slate-900">Price ₹{totals.total.toLocaleString('en-IN', { maximumFractionDigits: 0 })} with GST{totals.subsidy > 0 ? `, ₹${totals.net.toLocaleString('en-IN', { maximumFractionDigits: 0 })} after the subsidy` : ''}</p>
               </div>
               <div className="rounded-lg border border-slate-200 p-3">
                 <p className="text-[11px] text-slate-500 font-semibold mb-1">Documentation</p>
-                <p className="text-xs text-slate-800">Photos: {Object.values(formData.site_photos || {}).flat().length || '— none yet'} · Drive: {formData.drive_folder_link ? '✓ linked' : 'auto folder'} · T&amp;C: {formData.terms_id ? '✓ selected' : '— default'} · Reference: {formData.reference_project_id ? '✓ attached' : '— none'}</p>
+                <p className="text-xs text-slate-800">Photos: {Object.values(formData.site_photos || {}).flat().length || '— none yet'}, Drive: {formData.drive_folder_link ? '✓ linked' : 'auto folder'}, T&amp;C: {formData.terms_id ? '✓ selected' : '— default'}, Reference: {formData.reference_project_id ? '✓ attached' : '— none'}</p>
               </div>
             </div>
             <DialogFooter>
               <Button variant="outline" onClick={() => setShowReview(false)} disabled={loading} data-testid="review-back-btn">Back to Edit</Button>
-              <Button onClick={async () => { await handleSubmit(); if (!error) { try { localStorage.removeItem('site_visit_draft'); } catch { /* ignore */ } } setShowReview(false); }} disabled={loading} className="bg-emerald-600 hover:bg-emerald-700 text-white" data-testid="review-submit-btn">
+              <Button onClick={async () => { await handleSubmit(); setShowReview(false); }} disabled={loading} className="bg-emerald-600 hover:bg-emerald-700 text-white" data-testid="review-submit-btn">
                 {loading ? <><Loader2 className="h-4 w-4 animate-spin mr-1" />Submitting...</> : <><CheckCircle2 className="h-4 w-4 mr-1" />{isEditMode ? 'Save Changes' : 'Create Project'}</>}
               </Button>
             </DialogFooter>

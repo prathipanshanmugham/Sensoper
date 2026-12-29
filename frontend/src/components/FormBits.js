@@ -8,14 +8,14 @@ export function DateNav({ value, onChange, max = localDate(), testid = 'date-nav
   const atMax = value >= max;
   return (
     <div className="flex items-center gap-1" data-testid={testid}>
-      <button type="button" onClick={() => onChange(shiftDate(value, -1))} className="flex h-10 w-10 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50" aria-label="Previous day" data-testid={`${testid}-prev`}><ChevronLeft className="h-4 w-4" /></button>
-      <label className="relative flex h-10 min-w-[150px] cursor-pointer items-center justify-center rounded-lg border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-900 hover:bg-slate-50">
+      <button type="button" onClick={() => onChange(shiftDate(value, -1))} className="flex h-11 w-11 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50" aria-label="Previous day" data-testid={`${testid}-prev`}><ChevronLeft className="h-4 w-4" /></button>
+      <label className="relative flex h-11 min-w-[150px] cursor-pointer items-center justify-center rounded-lg border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-900 hover:bg-slate-50">
         <span>{dayLabel(value)}</span>
         {value !== localDate() && <span className="ml-1.5 font-normal text-slate-500">{value.slice(8)}/{value.slice(5, 7)}</span>}
         <input type="date" value={value} max={max} onChange={(e) => e.target.value && onChange(e.target.value)} className="absolute inset-0 cursor-pointer opacity-0" aria-label="Pick a date" data-testid={`${testid}-input`} />
       </label>
-      <button type="button" disabled={atMax} onClick={() => onChange(shiftDate(value, 1))} className="flex h-10 w-10 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-40" aria-label="Next day" data-testid={`${testid}-next`}><ChevronRight className="h-4 w-4" /></button>
-      {value !== localDate() && <button type="button" onClick={() => onChange(localDate())} className="ml-1 h-10 rounded-lg px-2 text-sm font-medium text-emerald-700 hover:bg-emerald-50">Today</button>}
+      <button type="button" disabled={atMax} onClick={() => onChange(shiftDate(value, 1))} className="flex h-11 w-11 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-40" aria-label="Next day" data-testid={`${testid}-next`}><ChevronRight className="h-4 w-4" /></button>
+      {value !== localDate() && <button type="button" onClick={() => onChange(localDate())} className="ml-1 h-11 rounded-lg px-2 text-sm font-medium text-emerald-700 hover:bg-emerald-50">Today</button>}
     </div>
   );
 }
@@ -118,7 +118,7 @@ export function ProjectPicker({ projects, value, onChange, placeholder = 'Choose
               <button type="button" onClick={() => { onChange(p.id); setOpen(false); }} className={`flex w-full items-center gap-2 px-3 py-2.5 text-left hover:bg-slate-50 ${p.id === value ? 'bg-emerald-50' : ''}`} data-testid={`${testid}-option-${p.id}`}>
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-sm font-medium text-slate-900">{p.customer?.name || 'Unnamed'}</span>
-                  <span className="block truncate text-xs text-slate-500">{[p.reference_number, p.location?.district, p.customer?.phone].filter(Boolean).join(' · ')}</span>
+                  <span className="block truncate text-xs text-slate-500">{[p.reference_number, p.location?.district, p.customer?.phone].filter(Boolean).join(', ')}</span>
                 </span>
                 {p.id === value && <Check className="h-4 w-4 text-emerald-600" />}
               </button>

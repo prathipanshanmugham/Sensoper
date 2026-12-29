@@ -1,77 +1,34 @@
+/* Which of our own crews work on this project. A tap puts a team on it or takes it off. */
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Users, Loader2, Save } from 'lucide-react';
+import { Check } from 'lucide-react';
 import { toast } from 'sonner';
 import { teamsAPI } from '../utils/api';
-import { Card, CardContent, CardHeader, CardTitle } from './ui/card';
-import { Badge } from './ui/badge';
-import { Button } from './ui/button';
-import { Checkbox } from './ui/checkbox';
+import { Card, errText } from './kit/PageBits';
 
-import { errText } from './kit/PageBits';
-/** Iter 52 — assign one or more internal teams (Alpha, Beta…) to a project from its detail page. */
 export default function ProjectTeamsCard({ projectId, canManage }) {
   const [teams, setTeams] = useState([]);
-  const [current, setCurrent] = useState([]);
-  const [draft, setDraft] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const [t, p] = await Promise.all([teamsAPI.list({ status: 'active' }), teamsAPI.projectTeams(projectId)]);
-      setTeams(t.data || []);
-      setCurrent(p.data.team_ids || []);
-      setDraft(p.data.team_ids || []);
-    } catch (e) { console.warn('ProjectTeamsCard load failed', e); }
-    finally { setLoading(false); }
-  }, [projectId]);
+  const [on, setOn] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const load = useCallback(() => Promise.all([teamsAPI.list({ status: 'all' }), teamsAPI.projectTeams(projectId)]).then(([t, p]) => { setTeams(t.data || []); setOn(p.data.team_ids || []); }).catch(() => setOn([])), [projectId]);
   useEffect(() => { load(); }, [load]);
-
-  const toggle = (id) => setDraft(d => d.includes(id) ? d.filter(x => x !== id) : [...d, id]);
-  const dirty = JSON.stringify([...draft].sort()) !== JSON.stringify([...current].sort());
-  const save = async () => {
-    setSaving(true);
-    try { const r = await teamsAPI.setProjectTeams(projectId, draft); setCurrent(r.data.team_ids); toast.success('Teams updated'); }
-    catch (e) { toast.error(errText(e, 'Failed to save teams')); }
-    finally { setSaving(false); }
+  const flip = async (id) => {
+    setBusy(true);
+    try { setOn((await teamsAPI.setProjectTeams(projectId, on.includes(id) ? on.filter((x) => x !== id) : [...on, id])).data.team_ids); } catch (e) { toast.error(errText(e, 'Could not change the teams')); } finally { setBusy(false); }
   };
-  const assigned = teams.filter(t => current.includes(t.id));
-
+  if (!on) return null;
+  const shown = teams.filter((t) => on.includes(t.id) || (canManage && t.status !== 'inactive'));
   return (
-    <Card data-testid="project-teams-card">
-      <CardHeader className="pb-2 flex flex-row items-center justify-between space-y-0">
-        <CardTitle className="text-base font-['Outfit'] flex items-center gap-2"><Users className="h-4 w-4 text-indigo-600" />Internal Teams</CardTitle>
-        <Link to="/dashboard/teams" className="text-xs text-indigo-700 underline" data-testid="project-teams-manage-link">Manage teams</Link>
-      </CardHeader>
-      <CardContent className="space-y-3">
-        {loading ? <Loader2 className="h-4 w-4 animate-spin text-slate-400" /> : (
-          <>
-            <div className="flex flex-wrap gap-1.5" data-testid="project-teams-assigned">
-              {assigned.length === 0 && <span className="text-xs text-slate-400">No team assigned yet.</span>}
-              {assigned.map(t => <Badge key={t.id} className="bg-indigo-100 text-indigo-800 hover:bg-indigo-100" data-testid={`project-team-badge-${t.id}`}>{t.name}</Badge>)}
-            </div>
-            {canManage && (
-              <div className="rounded-md border border-slate-200 divide-y divide-slate-100">
-                {teams.length === 0 && <p className="text-xs text-slate-400 p-2">No active teams. Create one under Teams.</p>}
-                {teams.map(t => (
-                  <label key={t.id} className="flex items-center gap-2 px-2.5 py-1.5 text-sm cursor-pointer hover:bg-slate-50" data-testid={`project-team-option-${t.id}`}>
-                    <Checkbox checked={draft.includes(t.id)} onCheckedChange={() => toggle(t.id)} data-testid={`project-team-check-${t.id}`} />
-                    <span className="flex-1 text-slate-800">{t.name}</span>
-                    <span className="text-[11px] text-slate-400">{t.member_count} member{t.member_count === 1 ? '' : 's'}{t.lead ? ` · lead ${t.lead.name}` : ''}</span>
-                  </label>
-                ))}
-              </div>
-            )}
-            {canManage && dirty && (
-              <Button size="sm" onClick={save} disabled={saving} className="bg-indigo-600 hover:bg-indigo-700 text-white gap-1" data-testid="project-teams-save-btn">
-                {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}Save teams
-              </Button>
-            )}
-          </>
-        )}
-      </CardContent>
+    <Card title="Our teams" testid="project-teams-card" action={canManage && <Link to="/dashboard/teams" className="py-1 text-sm font-medium text-emerald-700 hover:underline" data-testid="project-teams-manage-link">Teams</Link>}>
+      {shown.length === 0 ? <p className="text-sm text-slate-500">{canManage ? 'No teams yet. Make them under Teams.' : 'No team chosen yet.'}</p> : (
+        <div className="flex flex-wrap gap-2" data-testid="project-teams-assigned">
+          {shown.map((t) => {
+            const yes = on.includes(t.id);
+            return <button key={t.id} type="button" disabled={!canManage || busy} aria-pressed={yes} onClick={() => flip(t.id)} data-testid={`project-team-option-${t.id}`}
+              className={`flex min-h-[44px] items-center gap-1.5 rounded-full border px-4 text-sm ${yes ? 'border-emerald-600 bg-emerald-50 font-medium text-emerald-900' : 'border-slate-300 text-slate-700 hover:border-slate-400'}`}>{yes && <Check className="h-4 w-4" />}{t.name}</button>;
+          })}
+        </div>
+      )}
     </Card>
   );
 }

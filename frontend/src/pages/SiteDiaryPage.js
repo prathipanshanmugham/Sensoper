@@ -8,7 +8,7 @@ import { DateNav, Section, Stepper, Chip, Field, ProjectPicker, inputCls, textar
 import PhotoSourceButtons from '../components/PhotoSourceButtons';
 import { localDate, dayLabel, fullDate, compressImage } from '../lib/format';
 import { generateSiteDiaryPDF } from '../utils/siteDiaryPDF';
-import { StatusPill } from './Dashboard';
+import { StatusChip } from '../components/project/bits';
 import { Plus, Trash2, Loader2, Download, Save, Sun, Cloud, CloudRain, CloudDrizzle, ShieldCheck, ShieldAlert, ArrowRight, NotebookPen, BookOpen, X } from 'lucide-react';
 import Can from '../components/Can';
 import { useLiveRefresh } from '../lib/liveSync';
@@ -76,7 +76,7 @@ function DiaryForm({ projectId, date, projects, partners, items, onSaved }) {
   const save = async () => {
     setSaving(true);
     try {
-      const payload = { ...form, progress_pct: form.progress_pct == null || form.progress_pct === '' ? null : Number(form.progress_pct),
+      const payload = { ...form, seen_at: data?.updated_at || '', progress_pct: form.progress_pct == null || form.progress_pct === '' ? null : Number(form.progress_pct),
         crew: form.crew.filter((c) => c.name || c.count).map((c) => ({ ...c, count: Number(c.count) || 0 })),
         materials_used: form.materials_used.filter((m) => m.item).map((m) => ({ ...m, qty: Number(m.qty) || 0 })) };
       const r = await siteDiaryAPI.save(projectId, date, payload);
@@ -103,13 +103,13 @@ function DiaryForm({ projectId, date, projects, partners, items, onSaved }) {
     <div className="space-y-3">
       {prev && (
         <div className="rounded-xl border border-sky-200 bg-sky-50 p-3 text-sm text-sky-900" data-testid="diary-previous">
-          <p className="font-medium">Last entry {dayLabel(prev.date).toLowerCase()}{prev.progress_pct != null ? ` · ${prev.progress_pct}% done` : ''}</p>
+          <p className="font-medium">Last entry {dayLabel(prev.date).toLowerCase()}{prev.progress_pct != null ? `, ${prev.progress_pct}% done` : ''}</p>
           {prev.next_steps && <p className="mt-0.5 flex gap-1.5"><ArrowRight className="mt-0.5 h-4 w-4 shrink-0" />Planned next: {prev.next_steps}</p>}
         </div>
       )}
-      {data.exists && <p className="text-xs text-slate-500">Saved by {(data.authors || []).join(', ')}{data.updated_at ? ` · last change ${new Date(data.updated_at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}` : ''}{dirty && <b className="ml-1 text-amber-700">· Unsaved changes</b>}</p>}
+      {data.exists && <p className="text-xs text-slate-500">Saved by {(data.authors || []).join(', ')}{data.updated_at ? `, last change ${new Date(data.updated_at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}` : ''}{dirty && <b className="ml-1 text-amber-700">· Unsaved changes</b>}</p>}
 
-      <Section n={1} title="Work done today" hint="Stages finished, progress and a short note" summary={form.stages_done.length || form.work_done ? `${form.stages_done.length} stage${form.stages_done.length === 1 ? '' : 's'}${form.progress_pct != null ? ` · ${form.progress_pct}%` : ''}` : ''} open={open.work} onToggle={() => setOpen((o) => ({ ...o, work: !o.work }))} testid="diary-section-work">
+      <Section n={1} title="Work done today" hint="Stages finished, progress and a short note" summary={form.stages_done.length || form.work_done ? `${form.stages_done.length} stage${form.stages_done.length === 1 ? '' : 's'}${form.progress_pct != null ? `, ${form.progress_pct}%` : ''}` : ''} open={open.work} onToggle={() => setOpen((o) => ({ ...o, work: !o.work }))} testid="diary-section-work">
         <div className="space-y-4">
           <Field group label="Weather"><div className="flex flex-wrap gap-1.5">{WEATHER.map(([w, I]) => <Chip key={w} active={form.weather === w} onClick={() => set({ weather: form.weather === w ? '' : w })}><I className="h-4 w-4" />{w}</Chip>)}</div></Field>
           <Field group label="Stages finished today" hint={earlier.size ? 'Green = finished on an earlier day' : 'Tap every stage completed today'}>
@@ -221,7 +221,7 @@ export default function SiteDiaryPage() {
     inventoryAPI.getItems().then((r) => setItems(Array.isArray(r.data) ? r.data : (r.data?.items || []))).catch(() => {});
   }, [seesPartners]);
   useEffect(() => { loadRecent(); }, [loadRecent]);
-  useLiveRefresh(['site-diaries', 'site-diary'], loadRecent);
+  useLiveRefresh(['site-diaries'], loadRecent);
 
   const project = projects.find((p) => p.id === projectId);
   const active = useMemo(() => projects.filter((p) => ['approved', 'submitted'].includes(p.status)).slice(0, 8), [projects]);
@@ -230,14 +230,14 @@ export default function SiteDiaryPage() {
     <div className="mx-auto max-w-3xl px-4 py-5 sm:px-6 sm:py-6" data-testid="site-diary-page">
       <div className="mb-4">
         <h1 className="font-['Outfit'] text-2xl font-semibold text-slate-900">Site diary</h1>
-        <p className="text-sm text-slate-500">One page per site per day — crew, stages, materials and photos.</p>
+        <p className="text-sm text-slate-500">One page per site per day: crew, stages, materials and photos.</p>
       </div>
 
       <div className="mb-4 space-y-3 rounded-xl border border-slate-200 bg-white p-4">
         <Field group label="Project"><ProjectPicker projects={projects} value={projectId} onChange={(v) => update({ project: v })} placeholder="Choose the site / project" testid="diary-project" /></Field>
         {project && (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-slate-600">
-            <StatusPill status={project.status} />
+            <StatusChip status={project.status} />
             <span>{project.reference_number}</span>
             {project.system_size_kw && <span>{project.system_size_kw} kW</span>}
             {project.location?.district && <span>{project.location.district}</span>}
@@ -285,7 +285,7 @@ function RecentList({ recent, onOpen, showProject, title = 'Latest diary entries
               <span className="w-20 shrink-0 text-sm font-semibold text-slate-900">{dayLabel(d.date)}</span>
               <span className="min-w-0 flex-1">
                 {showProject && <span className="block truncate text-sm font-medium text-slate-900">{recent.project_info?.[d.project_id]?.customer || d.customer}</span>}
-                <span className="block truncate text-xs text-slate-500">{[(d.stages_done || []).join(', '), d.crew_total ? `crew ${d.crew_total}` : null, (d.photos || []).length ? `${d.photos.length} photos` : null].filter(Boolean).join(' · ') || d.work_done || 'Entry'}</span>
+                <span className="block truncate text-xs text-slate-500">{[(d.stages_done || []).join(', '), d.crew_total ? `crew ${d.crew_total}` : null, (d.photos || []).length ? `${d.photos.length} photos` : null].filter(Boolean).join(', ') || d.work_done || 'Entry'}</span>
               </span>
               {d.progress_pct != null && <span className="shrink-0 text-sm font-semibold tabular-nums text-emerald-700">{d.progress_pct}%</span>}
             </button>

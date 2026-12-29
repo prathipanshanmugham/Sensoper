@@ -6,10 +6,9 @@
  * Returns { blob, filename } so the page can download it or share it to WhatsApp.
  */
 import autoTable from 'jspdf-autotable';
-import { createBrandDoc, drawHeader, drawFooters, ensureSpace, INK, MUTED, LINE, PAPER } from './pdfBrand';
+import { createBrandDoc, drawBank, drawHeader, drawFooters, ensureSpace, headsLikeColumns, qtyText, INK, MUTED, LINE, PAPER } from './pdfBrand';
 
 const money = (v) => `₹${(Number(v) || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-const qtyText = (q) => (Number(q) % 1 === 0 ? String(Number(q)) : Number(q).toFixed(2).replace(/0+$/, ''));
 const dateText = (d) => (d ? new Date(`${String(d).slice(0, 10)}T00:00:00`).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '—');
 
 const ONES = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen',
@@ -86,13 +85,13 @@ export async function materialQuotePDF(quote, companyProfile, { save = true } = 
       money(taxable), `${Number(l.gst_percentage ?? 18)}%`, money(l.line_total)];
   });
   const cs = anyDisc
-    ? { 0: { cellWidth: 7, halign: 'center' }, 1: { cellWidth: 50 }, 2: { cellWidth: 16, halign: 'center' }, 3: { cellWidth: 15, halign: 'center' }, 4: { halign: 'right' }, 5: { halign: 'right' }, 6: { halign: 'right' }, 7: { cellWidth: 11, halign: 'center' }, 8: { halign: 'right', fontStyle: 'bold' } }
-    : { 0: { cellWidth: 7, halign: 'center' }, 1: { cellWidth: 62 }, 2: { cellWidth: 17, halign: 'center' }, 3: { cellWidth: 16, halign: 'center' }, 4: { halign: 'right' }, 5: { halign: 'right' }, 6: { cellWidth: 12, halign: 'center' }, 7: { halign: 'right', fontStyle: 'bold' } };
+    ? { 0: { cellWidth: 7, halign: 'center' }, 1: { cellWidth: 44 }, 2: { cellWidth: 18.5, halign: 'center' }, 3: { cellWidth: 15, halign: 'center' }, 4: { halign: 'right' }, 5: { halign: 'right' }, 6: { halign: 'right' }, 7: { cellWidth: 11, halign: 'center' }, 8: { halign: 'right', fontStyle: 'bold' } }
+    : { 0: { cellWidth: 7, halign: 'center' }, 1: { cellWidth: 60 }, 2: { cellWidth: 19, halign: 'center' }, 3: { cellWidth: 16, halign: 'center' }, 4: { halign: 'right' }, 5: { halign: 'right' }, 6: { cellWidth: 12, halign: 'center' }, 7: { halign: 'right', fontStyle: 'bold' } };
   autoTable(doc, {
     startY: y, margin: { left: m, right: m, top: 44 }, theme: 'grid', head, body, columnStyles: cs,
     styles: { font: FONT, fontSize: 8, cellPadding: 2.2, textColor: INK, lineColor: LINE, lineWidth: 0.3, valign: 'middle' },
     headStyles: { fillColor: INK, textColor: [255, 255, 255], fontStyle: 'bold', fontSize: 7.8 },
-    alternateRowStyles: { fillColor: PAPER },
+    alternateRowStyles: { fillColor: PAPER }, rowPageBreak: 'avoid', didParseCell: headsLikeColumns(cs),
     didDrawPage: () => drawHeader(doc, ctx, SUB),
   });
   y = doc.lastAutoTable.finalY + 5;
@@ -144,15 +143,7 @@ export async function materialQuotePDF(quote, companyProfile, { save = true } = 
   }
 
   // ── payment details ──
-  const b = cp.bank_details || {};
-  const bank = [['Account name', b.account_name], ['Account no.', b.account_number], ['IFSC', b.ifsc_code], ['Bank', [b.bank_name, b.branch].filter(Boolean).join(', ')], ['UPI', b.upi_id]].filter(([, v]) => v);
-  if (bank.length) {
-    y = ensureSpace(doc, ctx, y, 12 + bank.length * 5, SUB);
-    doc.setFont(FONT, 'bold'); doc.setFontSize(9); doc.setTextColor(...INK); doc.text('Payment details', m, y); y += 2;
-    autoTable(doc, { startY: y, margin: { left: m, right: W / 2 + 6 }, theme: 'plain',
-      columnStyles: { 0: { textColor: MUTED, cellWidth: 26 } }, body: bank, styles: { font: FONT, fontSize: 8, cellPadding: 0.7, textColor: INK } });
-    y = doc.lastAutoTable.finalY + 5;
-  }
+  y = drawBank(doc, ctx, y, SUB);
 
   // ── terms ──
   const terms = (quote.terms || []).filter(Boolean);

@@ -1,17 +1,16 @@
-"""Settings for the HTTP tests — the test files that call a running Sensoper server over HTTP.
+"""Settings for the HTTP tests: the older test files, which speak to a running Sensoper over HTTP.
 
-The repository is public, so no password is written in any test. Everything comes from the environment:
+Without any settings they start their own server (local_server.py: on this computer, data in memory only), so `pytest` runs everything.
+To test another server, set in the environment (no password is written in any test, the repository is public):
 
     REACT_APP_BACKEND_URL   the server under test, e.g. http://127.0.0.1:8001
     TEST_ADMIN_EMAIL        defaults to admin@sensoper.com
     TEST_ADMIN_PASSWORD     that admin's password on the server under test
-    TEST_MANAGER_EMAIL      a manager login on that server (default qa_mgr_iter46@sensoper.com)
-    TEST_MANAGER_PASSWORD
-    TEST_STAFF_EMAIL        a staff login on that server (default qa_staff_iter46@sensoper.com)
-    TEST_STAFF_PASSWORD
+    TEST_MANAGER_EMAIL, TEST_MANAGER_PASSWORD   a manager's login on it
+    TEST_STAFF_EMAIL, TEST_STAFF_PASSWORD       a staff login on it
 
-A test module that needs a value that isn't set is skipped (not failed). Never point these tests at the live
-server: they create and delete records.
+A test module that needs a value that isn't set is skipped (not failed). Never point these tests at the live server: they create and
+delete records.
 
 Users that a test creates for itself get a fresh random password per run (`throwaway_password`).
 """
@@ -19,6 +18,11 @@ import os
 import secrets
 
 import pytest
+
+if not (os.environ.get("REACT_APP_BACKEND_URL") or "").strip():
+    pytest.importorskip("mongomock_motor")
+    import local_server
+    local_server.start()
 
 TEST_ADMIN_EMAIL = os.environ.get("TEST_ADMIN_EMAIL") or "admin@sensoper.com"
 TEST_MANAGER_EMAIL = os.environ.get("TEST_MANAGER_EMAIL") or "qa_mgr_iter46@sensoper.com"
@@ -64,6 +68,6 @@ def ensure_vendor(session, api: str, name: str) -> str:
 
 
 def require_mongo():
-    """For the few tests that also read MongoDB directly: (MONGO_URL, DB_NAME) of the server under test, or skip."""
-    _need("MONGO_URL", "DB_NAME")
-    return os.environ["MONGO_URL"], os.environ["DB_NAME"]
+    """For the few tests that also read MongoDB directly: (address, name) of the database of the server under test, or skip."""
+    _need("TEST_MONGO_URL", "TEST_DB_NAME")
+    return os.environ["TEST_MONGO_URL"], os.environ["TEST_DB_NAME"]

@@ -5,7 +5,7 @@
 import autoTable from 'jspdf-autotable';
 import * as XLSX from 'xlsx';
 import { saveAs } from 'file-saver';
-import { createBrandDoc, drawFooters, INK, MUTED, LINE, PAPER, inr, fmtDate, paragraph } from './pdfBrand';
+import { createBrandDoc, drawFooters, headsLikeColumns, INK, MUTED, LINE, PAPER, inr, fmtDate, paragraph } from './pdfBrand';
 
 const API_URL = process.env.REACT_APP_BACKEND_URL;
 const PLAN_FILL = { basic: [241, 245, 249], standard: [236, 253, 245], premium: [237, 233, 254] };
@@ -205,12 +205,28 @@ export function amcQuoteMessage(quote, brandName = 'Sensoper Controls & Renewabl
 
 // ───────────────────────── AMC report ─────────────────────────
 const SUMMARY_LABELS = [
-  ['active_contracts', 'Active contracts'], ['capacity_kw', 'kW under AMC'], ['yearly_value', 'Yearly value (₹)'], ['new_contracts', 'New contracts'],
-  ['renewals', 'Renewals'], ['cancelled', 'Cancelled'], ['visits_done', 'Visits done'], ['visits_scheduled', 'Visits planned'],
-  ['visits_overdue', 'Visits overdue'], ['renewals_due_60d', 'Renewals due (60 days)'], ['offers_due', 'Customers to offer AMC'],
-  ['quotes_made', 'Quotes made'], ['quotes_accepted', 'Quotes accepted'], ['quote_win_pct', 'Quote win %'],
+  ['active_contracts', 'Running contracts'], ['capacity_kw', 'kW looked after'], ['yearly_value', 'Worth a year (₹, before GST)'], ['collected', 'Received (₹)'],
+  ['outstanding', 'To collect today (₹)'], ['new_contracts', 'New contracts'], ['renewals', 'Renewed'], ['cancelled', 'Cancelled'], ['visits_done', 'Visits done'], ['visits_scheduled', 'Visits planned'],
+  ['visits_overdue', 'Visits late'], ['renewals_due_60d', 'Ending in 60 days'], ['offers_due', 'Customers to offer one to'],
+  ['quotes_made', 'Quotations made'], ['quotes_accepted', 'Accepted'], ['quote_win_pct', 'Won, of those decided (%)'],
 ];
+const RUPEES = ['yearly_value', 'collected', 'outstanding'];
 const monthLabel = (k) => new Date(`${k}-01T00:00:00`).toLocaleDateString('en-IN', { month: 'short', year: '2-digit' });
+
+const VISIT = { completed: 'Done', scheduled: 'Planned', overdue: 'Late', cancelled: 'Cancelled', missed: 'Missed' };
+const QUOTE = { draft: 'Not sent', sent: 'Sent', accepted: 'Accepted', declined: 'Said no', expired: 'Expired' };
+const plain = (t) => { const w = String(t || '').replace(/_/g, ' '); return w.charAt(0).toUpperCase() + w.slice(1); };
+const shortDay = (d) => (d ? new Date(`${String(d).slice(0, 10)}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : '—');
+/** The report's tables, once for the PDF and the Excel file: [title, [[heading, value, kind], …], rows]. Kinds: n = number, rs = rupees, d = date. */
+const reportTables = (rep) => [
+  ['Month by month', [['Month', (r) => monthLabel(r.month)], ['New', (r) => r.new_contracts, 'n'], ['Renewed', (r) => r.renewals, 'n'], ['Worth a year', (r) => r.new_value, 'rs'], ['Visits done', (r) => r.visits_done, 'n'], ['Quotations', (r) => r.quotes, 'n']], rep.monthly],
+  ['Ending in 60 days', [['Contract', (r) => r.contract_number], ['Customer', (r) => r.customer], ['Ends', (r) => r.end_date, 'd'], ['Yearly price', (r) => r.yearly_value, 'rs']], rep.renewals_due],
+  ['Customers to offer a contract to', [['Customer', (r) => r.customer], ['kW', (r) => r.kw, 'n'], ['Running since', (r) => r.commissioned_on, 'd'], ['Due', (r) => r.due_on, 'd'], ['Quotation', (r) => r.quote]], rep.offers_due],
+  ['Contracts', [['Contract', (r) => r.contract_number], ['Customer', (r) => r.customer], ['kW', (r) => r.kw, 'n'], ['Plan', (r) => r.plan], ['Start', (r) => r.start_date, 'd'], ['End', (r) => r.end_date, 'd'], ['Status', (r) => plain(r.status)], ['Yearly price', (r) => r.yearly_value, 'rs'], ['Received', (r) => r.collected, 'rs'], ['To collect', (r) => r.outstanding, 'rs']], rep.contracts],
+  ['Service visits', [['Date', (v) => v.date, 'd'], ['Contract', (v) => v.contract_number], ['Customer', (v) => v.customer], ['Kind', (v) => plain(v.type)], ['Technician', (v) => v.technician], ['', (v) => VISIT[v.status] || plain(v.status)]], rep.visits],
+  ['Quotations', [['Quotation', (q) => q.number], ['Customer', (q) => q.customer], ['kW', (q) => q.kw, 'n'], ['Plan', (q) => q.plan], ['Date', (q) => q.date, 'd'], ['', (q) => QUOTE[q.status] || plain(q.status)]], rep.quotes],
+];
+const printed = (v, kind) => (kind === 'rs' ? inr(v) : kind === 'd' ? shortDay(v) : v == null || v === '' ? '—' : String(v));
 
 export async function amcReportPDF(rep, { companyProfile }) {
   const { doc, ctx } = await createBrandDoc(companyProfile || {}, API_URL);
@@ -230,28 +246,21 @@ export async function amcReportPDF(rep, { companyProfile }) {
     const x = m + (i % 4) * (cw + 3); const yy = y + Math.floor(i / 4) * 15;
     doc.setDrawColor(...LINE); doc.setFillColor(...PAPER); doc.roundedRect(x, yy, cw, 13, 1.5, 1.5, 'FD');
     doc.setFont(FONT, 'bold'); doc.setFontSize(11); doc.setTextColor(...INK);
-    doc.text(k === 'yearly_value' ? inr(s[k]) : k === 'quote_win_pct' ? `${s[k]}%` : String(s[k] ?? 0), x + 3, yy + 6);
+    doc.text(RUPEES.includes(k) ? inr(s[k]) : k === 'quote_win_pct' ? (s[k] == null ? '—' : `${s[k]}%`) : String(s[k] ?? 0), x + 3, yy + 6);
     doc.setFont(FONT, 'normal'); doc.setFontSize(7); doc.setTextColor(...MUTED); doc.text(label, x + 3, yy + 10.5);
   });
   y += Math.ceil(tiles.length / 4) * 15 + 4;
-  const table = (title, head, rows) => {
+  reportTables(rep).forEach(([title, cols, rows]) => {
     if (!rows.length) return;
     if (y > 250) { doc.addPage(); letterhead(doc, ctx, { subtitle: sub }); y = 46; }
     doc.setFont(FONT, 'bold'); doc.setFontSize(11); doc.setTextColor(...INK); doc.text(title, m, y); y += 2;
-    autoTable(doc, { startY: y, head: [head], body: rows, margin: { left: m, right: m, top: 44 }, theme: 'striped',
+    const right = Object.fromEntries(cols.map(([, , kind], i) => [i, { halign: ['n', 'rs'].includes(kind) ? 'right' : 'left' }]));
+    autoTable(doc, { startY: y, head: [cols.map(([label]) => label)], body: rows.map((r) => cols.map(([, get, kind]) => printed(get(r), kind))), columnStyles: right, didParseCell: headsLikeColumns(right),
+      margin: { left: m, right: m, top: 44 }, theme: 'striped', rowPageBreak: 'avoid',
       styles: { font: FONT, fontSize: 7.8, cellPadding: 1.6, textColor: INK }, headStyles: { fillColor: [30, 41, 59], textColor: 255, fontStyle: 'bold' },
       didDrawPage: () => letterhead(doc, ctx, { subtitle: sub }) });
     y = doc.lastAutoTable.finalY + 8;
-  };
-  table('Month by month', ['Month', 'New', 'Renewed', 'New value', 'Visits done', 'Quotes'],
-    rep.monthly.map((r) => [monthLabel(r.month), r.new_contracts, r.renewals, inr(r.new_value), r.visits_done, r.quotes]));
-  table('Renewals due in 60 days', ['Contract', 'Customer', 'Ends', 'Yearly value'],
-    rep.renewals_due.map((r) => [r.contract_number, r.customer, r.end_date, inr(r.yearly_value)]));
-  table('Customers to offer AMC', ['Customer', 'kW', 'Running since', 'Due', 'Quote'], rep.offers_due.map((r) => [r.customer, r.kw, r.commissioned_on, r.due_on, r.quote || '—']));
-  table('Contracts', ['Contract', 'Customer', 'kW', 'Plan', 'Start', 'End', 'Status', 'Yearly value'],
-    rep.contracts.map((r) => [r.contract_number, r.customer, r.kw, r.plan || '—', r.start_date, r.end_date, r.status, inr(r.yearly_value)]));
-  table('Service visits', ['Date', 'Contract', 'Customer', 'Type', 'Technician', 'Status'], rep.visits.map((v) => [v.date, v.contract_number, v.customer, v.type, v.technician || '—', v.status]));
-  table('Quotes', ['Quote', 'Customer', 'kW', 'Status', 'Plan', 'Date'], rep.quotes.map((q) => [q.number, q.customer, q.kw, q.status, q.plan || '—', q.date]));
+  });
   drawFooters(doc, ctx, companyProfile?.company_name || 'Sensoper Controls & Renewables', null, 'AMC report');
   doc.save(`AMC_report_${rep.period.start}_${rep.period.end}.pdf`);
 }
@@ -259,15 +268,9 @@ export async function amcReportPDF(rep, { companyProfile }) {
 export function amcReportExcel(rep) {
   const wb = XLSX.utils.book_new();
   const info = [['AMC report'], [`${rep.period.start} to ${rep.period.end}`], [], ['Measure', 'Value'],
-    ...SUMMARY_LABELS.map(([k, l]) => [l, rep.summary[k]])];
+    ...SUMMARY_LABELS.map(([k, l]) => [l, rep.summary[k] ?? ''])];
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(info), 'Summary');
-  const add = (name, rows) => { if (rows.length) XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), name); };
-  add('Monthly', rep.monthly.map((r) => ({ ...r, month: monthLabel(r.month) })));
-  add('Contracts', rep.contracts);
-  add('Visits', rep.visits);
-  add('Renewals due', rep.renewals_due);
-  add('Offer AMC to', rep.offers_due);
-  add('Quotes', rep.quotes);
+  reportTables(rep).forEach(([title, cols, rows]) => { if (rows.length) XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([cols.map(([label]) => label || 'Status'), ...rows.map((r) => cols.map(([, get, kind]) => (kind === 'd' ? shortDay(get(r)) : get(r) ?? '')))]), title.slice(0, 31)); });
   const buf = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
   saveAs(new Blob([buf], { type: 'application/octet-stream' }), `AMC_report_${rep.period.start}_${rep.period.end}.xlsx`);
 }

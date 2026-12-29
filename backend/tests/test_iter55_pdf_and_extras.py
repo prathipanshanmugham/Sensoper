@@ -57,7 +57,7 @@ class TestPDFPrivacy:
 
     def test_gst_invoice_pdf_has_sku(self, admin, project):
         # approve and generate invoice
-        admin.put(f"{API}/projects/{project}", json={"status": "approved"}, timeout=60)
+        admin.put(f"{API}/projects/{project}/status", json={"status": "approved", "anyway": True}, timeout=60)
         info = admin.get(f"{API}/projects/{project}/adhoc-lines", timeout=60).json()
         assert info["can_promote"] is True
         r = admin.post(f"{API}/projects/{project}/adhoc-lines/promote", json={}, timeout=60)

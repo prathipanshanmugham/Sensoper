@@ -45,6 +45,17 @@ def due_at(created: datetime, priority: str, hours: Dict[str, int]) -> str:
     return (created + timedelta(hours=int(hours.get(priority) or DEFAULT_DUE_HOURS["normal"]))).isoformat()
 
 
+def after_waiting(t: Dict[str, Any], now: datetime) -> Dict[str, Any]:
+    """The clock stood still while the person who asked was awaited: the time to solve it moves on by as long. (An answer after two
+    days made the request overdue the moment it came.)"""
+    try:
+        waited = now - datetime.fromisoformat(str(t["waiting_since"]).replace("Z", "+00:00"))
+        due = datetime.fromisoformat(str(t["due_at"]).replace("Z", "+00:00"))
+    except (KeyError, TypeError, ValueError):
+        return {"waiting_since": None}
+    return {"waiting_since": None, "due_at": (due + max(waited, timedelta(0))).isoformat(), "waited_seconds": round(float(t.get("waited_seconds") or 0) + max(0.0, waited.total_seconds()))}
+
+
 def is_overdue(t: Dict[str, Any], now_iso: str) -> bool:
     return t.get("status") in ("open", "in_progress") and bool(t.get("due_at")) and str(t["due_at"]) < now_iso
 
@@ -116,8 +127,10 @@ def create_router(db, get_current_user, create_audit_log, check_module_permissio
         return c["desk"] or t.get("assignee_id") == c["user"]["id"] or t.get("category") in c["handles"]
 
     async def handlers_of(category: str, s: Dict[str, Any]) -> List[str]:
-        cat = next((x for x in s["categories"] if x["key"] == category), None)
-        return list((cat or {}).get("handler_ids") or []) or await _admins()
+        """Whoever handles this kind and still works here; the admins when nobody does."""
+        ids = [ObjectId(i) for i in (next((x for x in s["categories"] if x["key"] == category), None) or {}).get("handler_ids") or [] if ObjectId.is_valid(i)]
+        here = {str(u["_id"]) async for u in db.users.find({"_id": {"$in": ids}, "active": {"$ne": False}}, {"_id": 1})} if ids else set()
+        return [str(i) for i in ids if str(i) in here] or await _admins()
 
     def out(t: Dict[str, Any], c: Dict[str, Any], full: bool = False) -> Dict[str, Any]:
         is_handler = handles(t, c)
@@ -254,15 +267,15 @@ def create_router(db, get_current_user, create_audit_log, check_module_permissio
                "assignee_id": None, "assignee_name": None, "attachment": body.attachment or None, "due_at": due_at(now, body.priority, s["due_hours"]),
                "created_at": now.isoformat(), "updated_at": now.isoformat(), "created_by": user["name"], "replies": [],
                "history": [{"at": now.isoformat(), "by": user["name"], "what": "Raised" + (f" for {requester['name']}" if requester is not user else "")}]}
-        if len(cat["handler_ids"]) == 1:     # one handler for the category: it's theirs straight away
-            h = await db.users.find_one({"_id": ObjectId(cat["handler_ids"][0])}, {"name": 1}) if ObjectId.is_valid(cat["handler_ids"][0]) else None
+        if len(cat["handler_ids"]) == 1:     # one handler for the category: it's theirs straight away, unless they have left
+            h = await db.users.find_one({"_id": ObjectId(cat["handler_ids"][0]), "active": {"$ne": False}}, {"name": 1}) if ObjectId.is_valid(cat["handler_ids"][0]) else None
             if h:
                 doc.update(assignee_id=str(h["_id"]), assignee_name=h.get("name"))
         res = await db.helpdesk_tickets.insert_one(doc)
         doc["_id"] = res.inserted_id
         to = [doc["assignee_id"]] if doc["assignee_id"] else await handlers_of(cat["key"], s)
-        await tell(doc, [u for u in to if u != user["id"]], f"{'⚡ ' if body.priority == 'urgent' else ''}{doc['number']}: {doc['title']}",
-                   f"{requester['name']} · {cat['label']} · {body.priority}", "new")
+        await tell(doc, [u for u in to if u != user["id"]], f"{'Urgent, ' if body.priority == 'urgent' else ''}{doc['number']}: {doc['title']}",
+                   f"{requester['name']}, {cat['label']}", "new")
         await create_audit_log(user["id"], user["name"], "helpdesk_ticket_raised", "helpdesk_ticket", str(res.inserted_id), None,
                                {"number": doc["number"], "category": cat["key"], "priority": body.priority})
         return out(doc, await ctx(user), True)
@@ -300,6 +313,8 @@ def create_router(db, get_current_user, create_audit_log, check_module_permissio
             upd["status"] = "in_progress"
         if t.get("requester_id") == user["id"] and t["status"] in ("waiting", "resolved"):
             upd["status"] = "in_progress" if t["status"] == "waiting" else "open"      # they answered, or it isn't solved after all
+            upd.update(after_waiting(t, notify.now_utc()) if t["status"] == "waiting" else
+                       {"resolved_at": None, "rating": None, "rating_note": None, "due_at": due_at(notify.now_utc(), t.get("priority") or "normal", c["s"]["due_hours"])})
         if is_handler and not t.get("assignee_id") and r["by_handler"]:
             upd.update(assignee_id=user["id"], assignee_name=user["name"])
         await db.helpdesk_tickets.update_one({"_id": t["_id"]}, {"$push": {"replies": r}, "$set": upd})
@@ -326,6 +341,10 @@ def create_router(db, get_current_user, create_audit_log, check_module_permissio
             raise HTTPException(status_code=400, detail=f"Can't go from “{STATUS_LABEL[t['status']]}” to “{STATUS_LABEL[body.status]}”")
         now = notify.now_utc().isoformat()
         upd: Dict[str, Any] = {"status": body.status, "updated_at": now}
+        if t["status"] == "waiting":
+            upd.update(after_waiting(t, notify.now_utc()))
+        if body.status == "waiting":
+            upd["waiting_since"] = now
         if body.status == "resolved":
             upd["resolved_at"] = now
         if body.status == "closed":
@@ -335,7 +354,7 @@ def create_router(db, get_current_user, create_audit_log, check_module_permissio
                        due_at=due_at(notify.now_utc(), t.get("priority") or "normal", c["s"]["due_hours"]))
         if is_handler and not is_req and not t.get("first_response_at"):
             upd["first_response_at"] = now
-        hist = {"at": now, "by": user["name"], "what": f"{STATUS_LABEL[t['status']]} → {STATUS_LABEL[body.status]}" + (f": {body.note.strip()[:200]}" if body.note and body.note.strip() else "")}
+        hist = {"at": now, "by": user["name"], "what": f"{STATUS_LABEL[body.status]}" + (f": {body.note.strip()[:200]}" if body.note and body.note.strip() else "")}
         push: Dict[str, Any] = {"history": hist}
         if body.note and body.note.strip():
             push["replies"] = {"id": uuid.uuid4().hex[:10], "by_id": user["id"], "by_name": user["name"], "text": body.note.strip(), "attachment": None,
@@ -346,7 +365,7 @@ def create_router(db, get_current_user, create_audit_log, check_module_permissio
             to = [t.get("assignee_id")] if t.get("assignee_id") else await handlers_of(t["category"], c["s"])
         else:
             to = [t["requester_id"]]
-        msg = {"waiting": "They need something from you — open it to reply.", "resolved": "Marked solved. Rate it, or reopen it if it isn't.",
+        msg = {"waiting": "They need something from you. Open it to reply.", "resolved": "Marked solved. Rate it, or reopen it if it isn't.",
                "closed": "Closed.", "in_progress": "Being worked on.", "open": "Reopened."}[body.status]
         await tell(t, [u for u in to if u and u != user["id"]], f"{t['number']} is {STATUS_LABEL[body.status].lower()}", msg, f"status-{now}")
         await create_audit_log(user["id"], user["name"], "helpdesk_status", "helpdesk_ticket", ticket_id, None, {"status": body.status})
@@ -369,7 +388,7 @@ def create_router(db, get_current_user, create_audit_log, check_module_permissio
         await db.helpdesk_tickets.update_one({"_id": t["_id"]}, {"$set": {"assignee_id": body.user_id or None, "assignee_name": name, "updated_at": now},
                                                                 "$push": {"history": {"at": now, "by": user["name"], "what": f"Assigned to {name}" if name else "Unassigned"}}})
         if body.user_id and body.user_id != user["id"]:
-            await tell(t, [body.user_id], f"{t['number']} is now yours: {t['title']}", f"{t['requester_name']} · {t.get('category_label')} · {t.get('priority')}", f"assign-{now}")
+            await tell(t, [body.user_id], f"{t['number']} is now yours: {t['title']}", f"{t['requester_name']}, {t.get('category_label')}", f"assign-{now}")
         return out(await _ticket(ticket_id), c, True)
 
     @router.put("/helpdesk/tickets/{ticket_id}")
@@ -390,7 +409,7 @@ def create_router(db, get_current_user, create_audit_log, check_module_permissio
         if body.priority and body.priority != t.get("priority"):
             if body.priority not in PRIORITIES:
                 raise HTTPException(status_code=400, detail="Unknown priority")
-            created = datetime.fromisoformat(str(t["created_at"]).replace("Z", "+00:00"))
+            created = datetime.fromisoformat(str(t["created_at"]).replace("Z", "+00:00")) + timedelta(seconds=float(t.get("waited_seconds") or 0))
             upd.update(priority=body.priority, due_at=due_at(created, body.priority, c["s"]["due_hours"]))
             notes.append(f"Priority {body.priority}")
         if body.title and body.title.strip() != t["title"]:
@@ -446,7 +465,7 @@ def create_router(db, get_current_user, create_audit_log, check_module_permissio
             if t.get("resolved_at"):
                 b["solved"] += 1
                 try:
-                    b["hours"].append((datetime.fromisoformat(str(t["resolved_at"]).replace("Z", "+00:00")) - datetime.fromisoformat(str(t["created_at"]).replace("Z", "+00:00"))).total_seconds() / 3600)
+                    b["hours"].append(((datetime.fromisoformat(str(t["resolved_at"]).replace("Z", "+00:00")) - datetime.fromisoformat(str(t["created_at"]).replace("Z", "+00:00"))).total_seconds() - float(t.get("waited_seconds") or 0)) / 3600)
                 except ValueError:
                     pass
             if t.get("rating"):

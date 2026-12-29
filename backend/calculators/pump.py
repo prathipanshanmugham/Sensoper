@@ -7,7 +7,6 @@ Sizing method (Hazen–Williams flavour):
     array_kWp    = input × oversizing / (derating × PSH_availability)
 """
 from __future__ import annotations
-import math
 from typing import Dict, Any, Optional, List
 from .base import num, apply_overrides
 from .subsidy import pm_kusum_subsidy

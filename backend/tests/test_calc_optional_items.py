@@ -44,8 +44,8 @@ def test_addon_gst_is_on_selling_price_and_totals_add_up():
         os.environ.setdefault(k, v)
     import motor.motor_asyncio as _m
     _m.AsyncIOMotorClient = mm.AsyncMongoMockClient
-    import server
-    ce = server.calculate_cost_estimation(
+    import project_pricing
+    ce = project_pricing.calculate_cost_estimation(
         [{"name": "SPD", "category": "bos", "unit_price": 4000, "quantity": 2, "gst_percentage": 18, "margin_percentage": 10}],
         [{"description": "Crane", "amount": 2500, "gst_pct": 18, "margin_pct": 0}],
         {"proposed_solution": {"total_cost": 180000, "subsidy": 78000, "system_size_kw": 3,
@@ -63,6 +63,7 @@ def test_old_estimates_get_the_same_numbers():
     old = {"total_margin": 800, "gross_total": 215000, "total_gst": 27000, "system_cost": 180000,
            "system_lines": {"inverter": {"amount": 33000, "margin_pct": 10}, "panels": {"amount": 90000, "benchmark": True, "margin_pct": None}}}
     f = fill_missing(old)
-    assert f["taxable_total"] == 188000 and f["system_margin"] == 3000 and f["margin_total"] == 3800
+    assert f["taxable_total"] == 188000 and f["system_margin"] == 3000 and f["margin_total"] == 3000
+    assert project_margin({"cost_estimation": old}) == 3000
+    old["items_breakdown"] = [{"amount": 8000, "margin_amount": 800, "margin_percentage": 10}]
     assert project_margin({"cost_estimation": old}) == 3800
-    assert project_margin({"cost_estimation": {"margin_total": 12}}) == 12

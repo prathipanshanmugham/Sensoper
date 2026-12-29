@@ -12,7 +12,7 @@ import { Input } from '../components/ui/input';
 import { Switch } from '../components/ui/switch';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui/select';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../components/ui/dialog';
-import { Card, Chip, Empty, Field, Loading, PageHeader, PillTabs, addDaysISO, errText, fmtDate, inputCls, todayISO } from '../components/kit/PageBits';
+import { Card, Chip, Empty, Field, Loading, PageHeader, PillTabs, addDaysISO, errText, fmtDate, inputCls, todayISO, box } from '../components/kit/PageBits';
 
 export const ACCESS = [
   ['read', 'Read only', 'Looks things up. Changes nothing.'],
@@ -90,7 +90,7 @@ export function WorksAs({ users, value, onChange }) {
   return (
     <Select value={value || ''} onValueChange={onChange}>
       <SelectTrigger className="h-11" data-testid="agent-works-as"><SelectValue placeholder="Choose a login" /></SelectTrigger>
-      <SelectContent className="max-h-72">{users.map((u) => <SelectItem key={u.id} value={u.id}>{u.name} · {ROLE[u.role] || u.role}</SelectItem>)}</SelectContent>
+      <SelectContent className="max-h-72">{users.map((u) => <SelectItem key={u.id} value={u.id}>{u.name}, {ROLE[u.role] || u.role}</SelectItem>)}</SelectContent>
     </Select>
   );
 }
@@ -241,7 +241,7 @@ function ConnectPanel({ links, off, onSwitchOn, busy }) {
           <>Name it <b>Sensoper</b>, paste the address above as the <b>Server URL</b>, choose <b>OAuth</b>, then <b>Create as a plugin</b>.</>,
           <>Install it from your plugins. Sensoper opens: sign in, choose what ChatGPT may do, and press <b>Allow</b>. In a chat, type <b>@</b> and pick Sensoper.</>]} />
       </div>
-      <p className="mt-3 text-xs text-slate-600">It then shows in the list below. Pause or revoke it any time. Deletes and anything that reaches customers wait for your approval here in Sensoper — the AI can’t approve them itself.</p>
+      <p className="mt-3 text-xs text-slate-600">It then shows in the list below. Pause or revoke it any time. Deletes and anything that reaches customers wait for your approval here in Sensoper. The AI can’t approve them itself.</p>
     </section>
   );
 }
@@ -259,7 +259,7 @@ function WaitingApprovals({ rows }) {
           <li key={r.id} className="flex flex-wrap items-center gap-2 rounded-xl border border-amber-200 bg-white p-3" data-testid={`waiting-${r.id}`}>
             <div className="min-w-0 flex-1">
               <p className="text-sm font-medium text-slate-900">{r.what}</p>
-              <p className="truncate text-[11px] text-slate-500">{r.agent_name} · as {r.works_as} · {ago(r.created_at)}{r.summary ? ` · ${r.summary}` : ''}</p>
+              <p className="truncate text-[11px] text-slate-500">{r.agent_name}, as {r.works_as}, {ago(r.created_at)}{r.summary ? `, ${r.summary}` : ''}</p>
             </div>
             <a href={`/connect-agent/approve/${r.id}`} className="inline-flex h-9 items-center rounded-md bg-emerald-600 px-3 text-sm font-medium text-white hover:bg-emerald-700" data-testid={`waiting-open-${r.id}`}>Review</a>
           </li>))}
@@ -275,15 +275,15 @@ function AgentCard({ a, onEdit, onToggle, onRotate, onRevoke, onActivity, toggli
     <li className="rounded-2xl border border-slate-200 bg-white p-4" data-testid={`agent-card-${a.id}`}>
       <div className="flex flex-wrap items-center gap-1.5">
         <p className="mr-1 font-medium text-slate-900">{a.name}</p>
-        <Chip tone={a.kind === 'connector' ? 'violet' : 'slate'}>{a.kind === 'connector' ? `Connector · ${a.client_name || 'AI app'}` : `Key …${a.key_hint || ''}`}</Chip>
+        <Chip tone={a.kind === 'connector' ? 'violet' : 'slate'}>{a.kind === 'connector' ? `Connector, ${a.client_name || 'AI app'}` : `Key …${a.key_hint || ''}`}</Chip>
         <Chip tone={ACCESS_TONE[a.access]}>{accessLabel(a.access)}</Chip>
         {paused && <Chip tone="amber">Paused</Chip>}
         {expired && <Chip tone="red">Ended</Chip>}
         {!a.run_as_active && <Chip tone="red">Login closed</Chip>}
         {a.signed_out_at && a.kind === 'connector' && <Chip tone="red">Signed out</Chip>}
       </div>
-      <p className="mt-1 text-xs text-slate-600">Works as <b>{a.run_as_name || 'a removed login'}</b>{a.run_as_role ? ` · ${ROLE[a.run_as_role] || a.run_as_role} · ${branchText(a.run_as_role, a.run_as_branches)}` : ''}
-        {a.manage_access ? ' · can manage logins' : ''}{a.read_saved_logins ? ' · can read saved passwords' : ''}</p>
+      <p className="mt-1 text-xs text-slate-600">Works as <b>{a.run_as_name || 'a removed login'}</b>{a.run_as_role ? `, ${ROLE[a.run_as_role] || a.run_as_role}, ${branchText(a.run_as_role, a.run_as_branches)}` : ''}
+        {a.manage_access ? ', can manage logins' : ''}{a.read_saved_logins ? ', can read saved passwords' : ''}</p>
       <dl className="mt-2 grid grid-cols-2 gap-2 text-xs sm:grid-cols-3">
         <div className="rounded-lg bg-slate-50 px-2.5 py-1.5"><dt className="text-[11px] text-slate-500">Last used</dt><dd className="font-medium text-slate-800" data-testid={`agent-last-used-${a.id}`}>{ago(a.last_used_at)}</dd></div>
         <div className="rounded-lg bg-slate-50 px-2.5 py-1.5"><dt className="text-[11px] text-slate-500">Calls today</dt><dd className="font-medium tabular-nums text-slate-800" data-testid={`agent-calls-today-${a.id}`}>{a.calls_today ?? 0}</dd></div>
@@ -337,7 +337,7 @@ function AddressBox({ data, onSaved }) {
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         {bad ? <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" /> : <Globe className="h-4 w-4 shrink-0 text-emerald-600" />}
         <span className="min-w-0 flex-1">Sensoper’s web address for AI apps: <b className="break-all" data-testid="agents-address-value">{data.base_url}</b>
-          {data.base_url_source === 'env' && <span className="text-xs text-slate-500"> · set by PUBLIC_BASE_URL on the server</span>}</span>
+          {data.base_url_source === 'env' && <span className="text-xs text-slate-500">, set by PUBLIC_BASE_URL on the server</span>}</span>
         {data.base_url_source !== 'env' && !editing && (
           <Button variant="ghost" size="sm" className="h-8" onClick={() => { setV(data.base_url_https ? data.base_url : browserBase()); setEditing(true); }} data-testid="agents-address-edit">Change</Button>)}
       </div>
@@ -405,7 +405,7 @@ function ActivityTab({ agents, initialAgent, keptDays }) {
           <SelectContent>{OUTCOMES.map(([k, l]) => <SelectItem key={k} value={k}>{l}</SelectItem>)}</SelectContent></Select>
         <label className="relative block"><Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
           <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search what it did" className="h-10 bg-white pl-9" aria-label="Search activity" data-testid="activity-search" /></label>
-        <input type="date" value={day} max={todayISO()} onChange={(e) => setDay(e.target.value)} className={`${inputCls} h-10`} aria-label="Day" data-testid="activity-day" />
+        <input type="date" value={day} max={todayISO()} onChange={(e) => setDay(e.target.value)} className={box('h-10')} aria-label="Day" data-testid="activity-day" />
         <Button variant="ghost" size="sm" className="h-10 gap-1" onClick={() => { setRows(null); load(); }}><RefreshCw className="h-3.5 w-3.5" />Refresh</Button>
       </div>
       {rows === null ? <Loading /> : rows.length === 0 ? <Empty icon={Bot} title={filtered ? 'Nothing matches' : 'Nothing yet'} text={filtered ? 'Try fewer filters.' : `Calls appear here as agents use Sensoper. Kept for ${keptDays || 90} days.`} /> : (
@@ -418,7 +418,7 @@ function ActivityTab({ agents, initialAgent, keptDays }) {
                 <span className="col-start-2 row-start-1 flex items-center justify-end gap-1.5 sm:col-start-4">{r.confirmed && <Chip tone="green">{r.approval_id ? 'Approved in Sensoper' : 'Confirmed by the script'}</Chip>}<Chip tone={tone}>{label}</Chip></span>
                 <span className="col-span-2 min-w-0 truncate text-xs font-medium text-slate-800 sm:col-span-1 sm:pt-0.5">{r.agent_name}{r.works_as ? <span className="font-normal text-slate-500"> as {r.works_as}</span> : null}</span>
                 <span className="col-span-2 min-w-0 sm:col-span-1">
-                  <span className="block truncate font-mono text-xs text-slate-700">{r.method === 'TOOL' ? `tool · ${r.path}` : r.method === 'AUTH' ? `sign-in · ${r.path}` : `${r.method} ${r.path}`}{r.query ? <span className="text-slate-400"> ? {r.query}</span> : null}</span>
+                  <span className="block truncate font-mono text-xs text-slate-700">{r.method === 'TOOL' ? `tool, ${r.path}` : r.method === 'AUTH' ? `sign-in, ${r.path}` : `${r.method} ${r.path}`}{r.query ? <span className="text-slate-400"> ? {r.query}</span> : null}</span>
                   {r.summary && <span className="block truncate text-[11px] text-slate-500">{r.summary}</span>}
                 </span>
               </li>);

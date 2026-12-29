@@ -40,7 +40,7 @@ def items(client):
         assert r.status_code in (200, 201), r.text
         created.append(r.json()["id"] if "id" in r.json() else r.json().get("item", {}).get("id"))
     yield created
-    db = MongoClient(_env("MONGO_URL"))[_env("DB_NAME")]
+    db = MongoClient(_env("TEST_MONGO_URL"))[_env("TEST_DB_NAME")]
     from bson import ObjectId
     db.inventory_items.delete_many({"_id": {"$in": [ObjectId(i) for i in created if i]}})
     db.price_history.delete_many({"product_id": {"$in": created}})

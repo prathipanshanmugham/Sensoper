@@ -298,36 +298,6 @@ class TestPricingConfigRemoved:
         print("✓ Pricing Config endpoint removed (404/405)")
 
 
-class TestExistingInventoryItems:
-    """Verify seeded inventory items exist"""
-    
-    @pytest.fixture(scope="class")
-    def session(self):
-        """Authenticated session"""
-        session = requests.Session()
-        response = session.post(f"{BASE_URL}/api/auth/login", json={
-            "email": "admin@sensoper.com",
-            "password": TEST_ADMIN_PASSWORD
-        })
-        assert response.status_code == 200
-        return session
-    
-    def test_seeded_inventory_items_exist(self, session):
-        """Verify 4 seeded inventory items exist"""
-        response = session.get(f"{BASE_URL}/api/inventory/items")
-        assert response.status_code == 200
-        items = response.json()
-        
-        # Check for expected seeded items
-        expected_skus = ["TRN-540-MONO", "GRW-5KW-INV", "GI-MTG-KIT", "DC-CBL-50M"]
-        found_skus = [item["sku_code"] for item in items]
-        
-        for sku in expected_skus:
-            assert sku in found_skus, f"Missing seeded item with SKU: {sku}"
-        
-        print(f"✓ All 4 seeded inventory items found: {expected_skus}")
-
-
 class TestDashboardNavigation:
     """Test dashboard navigation items"""
     

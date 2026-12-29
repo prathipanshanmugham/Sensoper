@@ -4,7 +4,51 @@ Your server already has `/root/Sensoper/deploy.sh`. It pulls the code, installs 
 copies the build to `/var/www/sensoper`, restarts the `sensoper` service and checks the live bundle. This release needs
 nothing new installed.
 
-## This release: easier menu, cash in hand by itself, store sales bill on confirm, more from Odoo, CEO report
+## This release: every number has one source, and every page is rebuilt around it (December 2026)
+
+No new packages, no server settings. It touches every part of the ERP, so take a copy of the database first. On the server, as root:
+
+    cd /root/Sensoper/backend && set -a && . ./.env && set +a
+    mongodump --uri="$MONGO_URL" --db="$DB_NAME" --gzip --archive=/root/sensoper-before-dec2026.gz
+    /root/Sensoper/deploy.sh
+
+If `mongodump` isn't there: `apt install mongodb-database-tools`, or take a snapshot in hPanel (VPS → Snapshots).
+To go back: press Revert on the pull request in GitHub, put the copy back with
+`mongorestore --uri="$MONGO_URL" --gzip --drop --archive=/root/sensoper-before-dec2026.gz`, and deploy again.
+
+At its first start it corrects older records by itself, once (a few seconds; the log lists them as "correction …"): the day each
+order was won, the full price on saved quotations, one word for unpaid dues, item categories from Odoo, made-up phone numbers and
+addresses, and the logo, which was still fetched from another company's server. No customer's price changes.
+
+### Do once after deploying (as admin)
+1. **Settings → Data check.** Older records that make the figures wrong, each with a button to put it right: receipts typed as a
+   balance, payments that don't say how they were paid, the same purchase in Odoo and here, costs typed with GST in them, items
+   sold below cost, the company's PAN. Nothing changes until you tap.
+2. **Money → Accounts & cash.** Enter today's balance of the bank and the overdraft, and count the cash. From then on they follow every
+   receipt and payment.
+3. **Price list → Price not complete.** Items without a cost, margin or GST can't be quoted. ₹1 counts as no price.
+4. **Terms & conditions.** Write yours. Until then quotations carry a short standard text and invoices none.
+5. **Settings → Branches.** Put each branch on the map: distances and the expansion page use it.
+6. Record what customers paid on finished projects that still show a balance, and put a price on maintenance contracts without one.
+
+### What works differently
+- **Subsidy.** A PM Surya Ghar subsidy goes from the government to the customer's bank account. It is no longer taken off your
+  revenue, your GST invoice or what the customer owes. Quotations show both: what they pay you, and their cost after the subsidy.
+- **Saved quotations keep their price** until someone asks for today's prices. Without a price or a GST rate they can't be
+  approved (an admin can, and it is noted). Changing an approved one asks for approval again only if the price or the work changes.
+- **GST invoice.** Always comes to the quoted price. A wrong one is cancelled with a reason and made again. Direct sales print one too.
+- **Deliveries take goods out of stock** (a switch on the form, on by default) and put them back when cancelled.
+- **Purchases.** GST per line, part receipts, and one tick for "this price includes GST", so a cost never carries GST twice.
+- **Money** is entered against what it pays: a bill, a sale, a project, a contract. Mistakes are removed with a reason and stay on record.
+- **Leave** is asked for on the Attendance page and decided in Approvals. Attendance and pay count the same working days.
+- **Approvals** never shows you your own request, except to an admin.
+- **Leads** follow their quotation: quoted, won, or open again when it is taken back.
+- **Changing a password** signs out every other device. New passwords need 8 characters.
+- **Files that were readable without signing in** (the company's bank account and PAN) no longer are.
+
+Permissions stay as you set them.
+
+## Earlier release: easier menu, cash in hand by itself, store sales bill on confirm, more from Odoo, CEO report
 
 No new packages, no server settings. On the server, as root:
 

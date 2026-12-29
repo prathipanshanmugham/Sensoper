@@ -3,16 +3,15 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { projectsAPI } from '../utils/api';
 import { Button } from '../components/ui/button';
-import { StatusPill } from './Dashboard';
+import { StatusChip } from '../components/project/bits';
 import { inr } from '../lib/format';
 import { FolderPlus, Search, Loader2, FolderKanban, X, ChevronRight } from 'lucide-react';
 import { useLiveRefresh } from '../lib/liveSync';
 
 const FILTERS = [
-  ['all', 'All'], ['draft', 'Draft'], ['submitted', 'Waiting approval'], ['approved', 'Approved'], ['completed', 'Completed'], ['rejected', 'Rejected'],
+  ['all', 'All'], ['draft', 'Draft'], ['submitted', 'Waiting for approval'], ['approved', 'Approved'], ['completed', 'Finished'], ['rejected', 'Sent back'],
 ];
 
-const sizeOf = (p) => p.system_size_kw || p.cost_estimation?.total_capacity_kw || null;
 const placeOf = (p) => p.location?.district || p.location?.address || p.customer?.address || '';
 
 export default function ProjectList() {
@@ -26,11 +25,10 @@ export default function ProjectList() {
   const [mineOnly, setMineOnly] = useState(false);
 
   const fetchProjects = useCallback(async () => {
-    setLoading(true);
     try { setProjects((await projectsAPI.getAll()).data || []); } catch (e) { console.error('Failed to fetch projects', e); } finally { setLoading(false); }
   }, []);
   useEffect(() => { fetchProjects(); }, [fetchProjects]);
-  useLiveRefresh(['projects'], fetchProjects);
+  useLiveRefresh(['projects', 'money'], fetchProjects);
 
   const counts = useMemo(() => {
     const c = { all: projects.length };
@@ -98,18 +96,18 @@ export default function ProjectList() {
                 <span className="min-w-0 flex-1">
                   <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
                     <span className="truncate font-medium text-slate-900">{p.customer?.name || 'Unnamed customer'}</span>
-                    <StatusPill status={p.status} />
+                    <StatusChip status={p.status} />{p.deletion_requested && <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-900 ring-1 ring-amber-200">Asked to delete</span>}
                   </span>
                   <span className="mt-0.5 block truncate text-xs text-slate-500">
-                    {[p.reference_number, placeOf(p), p.customer?.phone].filter(Boolean).join(' · ')}
+                    {[p.reference_number, placeOf(p), p.customer?.phone].filter(Boolean).join(', ')}
                   </span>
                   <span className="mt-0.5 block text-[11px] text-slate-400">
-                    {p.created_by_name ? `${p.created_by_name} · ` : ''}{new Date(p.project_date ? `${p.project_date}T00:00:00` : p.created_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}
+                    {p.created_by_name ? `${p.created_by_name}, ` : ''}{new Date(p.project_date ? `${p.project_date}T00:00:00` : p.created_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}
                   </span>
                 </span>
                 <span className="shrink-0 text-right">
-                  <span className="block font-semibold tabular-nums text-slate-900">{inr(p.cost_estimation?.total_cost)}</span>
-                  {sizeOf(p) && <span className="block text-xs text-slate-500">{sizeOf(p)} kW</span>}
+                  <span className="block font-semibold tabular-nums text-slate-900">{p.price > 0 ? inr(p.price) : <span className="font-normal text-slate-500">No price yet</span>}</span>
+                  <span className="block text-xs text-slate-500">{[p.system_size_kw ? `${p.system_size_kw} kW` : null, ['approved', 'completed'].includes(p.status) && p.price > 0 ? (p.price - p.received < 1 ? 'paid' : p.received > 0 ? `${inr(p.price - p.received)} due` : 'nothing paid') : null].filter(Boolean).join(', ')}</span>
                 </span>
                 <ChevronRight className="hidden h-4 w-4 shrink-0 text-slate-300 sm:block" />
               </button>

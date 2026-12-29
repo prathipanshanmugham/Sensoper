@@ -28,7 +28,7 @@ function SecretField({ label, placeholder, onSave, testid, onCancel }) {
         <Button onClick={save} disabled={saving || !v.trim()} className="h-10 bg-emerald-600 text-white hover:bg-emerald-700" data-testid={`${testid}-save`}>{saving ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Save'}</Button>
         {onCancel && <Button variant="ghost" onClick={onCancel} className="h-10 px-3 text-slate-500">Cancel</Button>}
       </div>
-      <p className="text-[11px] text-slate-500">Stored encrypted on the server. It's never shown again — paste a new one to replace it.</p>
+      <p className="text-[11px] text-slate-500">Stored encrypted on the server. It's never shown again. Paste a new one to replace it.</p>
     </div>
   );
 }
@@ -85,7 +85,7 @@ export function DriveConnectCard() {
               : needsReconnect ? <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-700"><AlertTriangle className="h-3.5 w-3.5" />Needs reconnecting</span>
                 : <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600"><CloudOff className="h-3.5 w-3.5" />Not connected</span>}
           </p>
-          <p className="mt-0.5 text-xs text-slate-500">Site photos from New project are copied here automatically — one folder per project, split into Site, Roof, Electrical, Documents and Proof of visit.</p>
+          <p className="mt-0.5 text-xs text-slate-500">Site photos from New project are copied here automatically. One folder per project, split into Site, Roof, Electrical, Documents and Proof of visit.</p>
         </div>
         <div className="flex flex-wrap gap-2">
           {s.connected ? (
@@ -112,12 +112,12 @@ export function DriveConnectCard() {
         </dl>
       )}
       {s.last_error && (s.connected || needsReconnect) && <p className="mt-3 rounded-lg bg-amber-50 p-2 text-xs text-amber-800">{s.last_error}</p>}
-      {s.connected && <p className="mt-3 text-[11px] text-slate-500">Tip: share the “Sensoper — Site photos” folder in Drive with your team once — every project folder inside it is shared too.</p>}
+      {s.connected && <p className="mt-3 text-[11px] text-slate-500">Tip: share the “Sensoper — Site photos” folder in Drive with your team once. Every project folder inside it is shared too.</p>}
 
       {!s.connected && (
         <div className="mt-3 space-y-3 rounded-lg bg-slate-50 p-3 text-xs text-slate-600" data-testid="drive-setup">
           {(s.missing || []).includes('GOOGLE_CLIENT_SECRET') || editSecret ? (
-            <SecretField label="Google client secret — or paste the whole JSON file you downloaded" placeholder="GOCSPX-…  or  {&quot;web&quot;:{…}}" onSave={saveSecret} testid="drive-secret" onCancel={editSecret ? () => setEditSecret(false) : null} />
+            <SecretField label="Google client secret, or paste the whole JSON file you downloaded" placeholder="GOCSPX-…  or  {&quot;web&quot;:{…}}" onSave={saveSecret} testid="drive-secret" onCancel={editSecret ? () => setEditSecret(false) : null} />
           ) : (
             <p className="flex flex-wrap items-center gap-x-2 gap-y-1"><KeyRound className="h-3.5 w-3.5 text-emerald-700" />
               Client secret {s.secret_source === 'settings' ? 'saved here' : 'set on the server'}.
@@ -128,7 +128,7 @@ export function DriveConnectCard() {
           <p>In Google Cloud Console → Credentials → this OAuth client, the <strong>Authorized redirect URI</strong> must be exactly:</p>
           <code className="block break-all rounded bg-white px-2 py-1 font-mono text-[11px] text-slate-800" data-testid="drive-redirect-uri">{s.redirect_uri}</code>
           {hostMismatch && <p className="text-amber-800">This app is open on <strong>{appHost}</strong> but Google will send you back to <strong>{redirectHost}</strong>. Unless that address also opens this app, add <code className="font-mono">https://{appHost}/auth/google/callback</code> to the OAuth client and set GOOGLE_REDIRECT_URI to it.</p>}
-          <p>Also enable the <strong>Google Drive API</strong> for that Google Cloud project, and on the <strong>OAuth consent screen</strong> press <strong>Publish app</strong> — while it says “Testing”, Google signs the connection out every 7 days.</p>
+          <p>Also enable the <strong>Google Drive API</strong> for that Google Cloud project, and on the <strong>OAuth consent screen</strong> press <strong>Publish app</strong>, while it says “Testing”, Google signs the connection out every 7 days.</p>
         </div>
       )}
     </div>

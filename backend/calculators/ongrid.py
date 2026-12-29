@@ -2,7 +2,7 @@
 from __future__ import annotations
 from typing import Dict, Any, Optional
 from .base import num, apply_overrides
-from .tariffs import pick_category, compute_bill_from_slabs, compute_bill_savings, back_solve_units
+from .tariffs import pick_category, compute_bill_savings, back_solve_units
 from .subsidy import pm_surya_ghar_subsidy
 
 
@@ -26,7 +26,7 @@ def compute(inputs: Dict[str, Any], overrides: Dict[str, Any], config: Dict[str,
     sy = num((pin or {}).get("specific_yield_kwh_per_kwp_day"), 0)
     if sy <= 0:
         sy = num((config or {}).get("default_specific_yield", 4.4), 4.4)
-    steps({"step": "specific_yield", "expr": f"kWh/kWp/day", "value": sy})
+    steps({"step": "specific_yield", "expr": "kWh/kWp/day", "value": sy})
 
     # ── Inputs ─────────────────────────────────────────────────────────
     monthly_bill = num(inputs.get("monthly_eb_bill"))

@@ -1,214 +1,94 @@
-import { useState, useEffect, useCallback } from 'react';
+/* Home: what to do now, how the month is going, and the latest projects. */
+import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Activity, CalendarCheck, ChevronRight, ClipboardCheck, Clock, FileText, FolderKanban, FolderPlus, NotebookPen, Package, ShieldCheck, Users } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
-import { dashboardAPI, projectsAPI, dailyReportsAPI, attendanceAPI, amcAPI } from '../utils/api';
+import { amcAPI, attendanceAPI, dailyReportsAPI, dashboardAPI, projectsAPI } from '../utils/api';
 import { MonthlyTargetPanel } from '../components/MonthlyTargetPanel';
-import { Tabs, TabsList, TabsTrigger, TabsContent } from '../components/ui/tabs';
 import CeoReport from './CeoReport';
 import { NAV_SECTIONS, canSee } from '../lib/navigation';
-import { localDate, greeting, inrShort, inr } from '../lib/format';
-import {
-  FolderPlus, CalendarCheck, NotebookPen, ClipboardCheck, FolderKanban, Package, Users, ChevronRight, CheckCircle2,
-  Clock, AlertCircle, XCircle, Trash2, Activity, FileText, ShieldCheck,
-} from 'lucide-react';
+import { greeting, inrShort, localDate } from '../lib/format';
 import { useLiveRefresh } from '../lib/liveSync';
+import { Card, Empty, PillTabs, Tile, Tiles } from '../components/kit/PageBits';
+import { StatusChip } from '../components/project/bits';
+import { money } from '../components/accounts/bits';
 
-export const STATUS = {
-  draft: { label: 'Draft', cls: 'bg-amber-50 text-amber-800 ring-amber-200', icon: Clock },
-  submitted: { label: 'Waiting approval', cls: 'bg-sky-50 text-sky-800 ring-sky-200', icon: AlertCircle },
-  approved: { label: 'Approved', cls: 'bg-emerald-50 text-emerald-800 ring-emerald-200', icon: CheckCircle2 },
-  rejected: { label: 'Rejected', cls: 'bg-red-50 text-red-800 ring-red-200', icon: XCircle },
-  completed: { label: 'Completed', cls: 'bg-slate-100 text-slate-700 ring-slate-200', icon: CheckCircle2 },
-  deletion_requested: { label: 'Deletion requested', cls: 'bg-orange-50 text-orange-800 ring-orange-200', icon: Trash2 },
-};
+const REPORT = { not_started: 'Not started', draft: 'Saved, not sent yet', submitted: 'Sent' };
+const n = (count, one, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
 
-export function StatusPill({ status }) {
-  const s = STATUS[status] || STATUS.draft;
-  const I = s.icon;
-  return <span className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium ring-1 ring-inset ${s.cls}`}><I className="h-3 w-3" />{s.label}</span>;
-}
-
-const REPORT_STATE = {
-  not_started: { text: 'Not started', cls: 'text-amber-700' },
-  draft: { text: 'Draft saved — not submitted', cls: 'text-amber-700' },
-  submitted: { text: 'Submitted', cls: 'text-emerald-700' },
-};
-
-function ActionTile({ to, icon: Icon, title, note, noteCls = 'text-slate-500', tone = 'slate', testid }) {
-  const tones = {
-    green: 'bg-emerald-600 text-white hover:bg-emerald-700 border-emerald-600',
-    slate: 'bg-white text-slate-900 hover:border-slate-300 hover:shadow-sm border-slate-200',
-  };
-  const isGreen = tone === 'green';
+function Action({ to, icon: Icon, title, note, main, testid }) {
   return (
-    <Link to={to} className={`flex min-h-[92px] flex-col justify-between rounded-xl border p-4 transition ${tones[tone]}`} data-testid={testid}>
-      <Icon className={`h-6 w-6 ${isGreen ? 'text-white' : 'text-emerald-600'}`} />
-      <div>
-        <p className="font-['Outfit'] text-[15px] font-semibold leading-tight">{title}</p>
-        {note && <p className={`mt-0.5 text-xs ${isGreen ? 'text-emerald-50' : noteCls}`}>{note}</p>}
-      </div>
+    <Link to={to} className={`flex min-h-[92px] flex-col justify-between gap-2 rounded-xl border p-4 transition-colors ${main ? 'border-emerald-700 bg-emerald-700 text-white hover:bg-emerald-800' : 'border-slate-200 bg-white text-slate-900 hover:border-slate-300 hover:bg-slate-50'}`} data-testid={testid}>
+      <Icon className={`h-6 w-6 ${main ? 'text-white' : 'text-emerald-700'}`} aria-hidden="true" />
+      <span><span className="block font-['Outfit'] text-[15px] font-semibold leading-tight">{title}</span>{note && <span className={`mt-0.5 block text-xs ${main ? 'text-white' : 'text-slate-600'}`}>{note}</span>}</span>
     </Link>
   );
 }
 
-function AttentionRow({ to, icon: Icon, tone, title, detail, testid }) {
-  const tones = { red: 'bg-red-50 text-red-600', amber: 'bg-amber-50 text-amber-600', sky: 'bg-sky-50 text-sky-600', green: 'bg-emerald-50 text-emerald-600' };
-  return (
-    <Link to={to} className="flex items-center gap-3 px-4 py-3 transition-colors hover:bg-slate-50" data-testid={testid}>
-      <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${tones[tone]}`}><Icon className="h-[18px] w-[18px]" /></span>
-      <span className="min-w-0 flex-1"><span className="block text-sm font-medium text-slate-900">{title}</span><span className="block truncate text-xs text-slate-500">{detail}</span></span>
-      <ChevronRight className="h-4 w-4 shrink-0 text-slate-300" />
-    </Link>
-  );
-}
-
-function Stat({ label, value, sub, to }) {
-  const body = (
-    <div className="h-full rounded-xl border border-slate-200 bg-white p-4 transition hover:border-slate-300">
-      <p className="text-xs font-medium text-slate-500">{label}</p>
-      <p className="mt-1 font-['Outfit'] text-2xl font-semibold tabular-nums text-slate-900">{value}</p>
-      {sub && <p className="mt-0.5 text-xs text-slate-400">{sub}</p>}
-    </div>
-  );
-  return to ? <Link to={to}>{body}</Link> : body;
-}
-
-function Overview({ user, isMgr, can, allowed }) {
-  const seesTeamReports = allowed('can_review_daily_reports');
-  const mustReport = user?.daily_report_required !== false;
-  const navigate = useNavigate();
-  const [stats, setStats] = useState(null);
-  const [projects, setProjects] = useState([]);
-  const [myReport, setMyReport] = useState(null);
-  const [team, setTeam] = useState(null);
-  const [attendance, setAttendance] = useState(null);
-  const [amcOffers, setAmcOffers] = useState(0);
-  const [loading, setLoading] = useState(true);
-  const today = localDate();
-  const seesAmc = allowed('module_amc');
-
+function Today({ user, manager, sees, allowed }) {
+  const go = useNavigate();
+  const teamReports = allowed('can_review_daily_reports'), amc = allowed('module_amc'), mustReport = user?.daily_report_required !== false, today = localDate();
+  const [d, setD] = useState({ projects: null, stats: null, mine: null, team: null });
+  const [here, setHere] = useState(null);
+  const [offers, setOffers] = useState(0);
   const load = useCallback(async () => {
-    const jobs = [dashboardAPI.getStats(), projectsAPI.getAll(), dailyReportsAPI.mine(today)];
-    if (seesTeamReports) jobs.push(dailyReportsAPI.team(today));
-    const [s, p, r, t] = await Promise.allSettled(jobs);
-    if (s.status === 'fulfilled') setStats(s.value.data);
-    if (p.status === 'fulfilled') setProjects(p.value.data || []);
-    if (r.status === 'fulfilled') setMyReport(r.value.data);
-    if (t?.status === 'fulfilled') setTeam(t.value.data);
-    setLoading(false);
-  }, [today, seesTeamReports]);
+    const [s, p, r, t] = await Promise.allSettled([dashboardAPI.getStats(), projectsAPI.getAll(), dailyReportsAPI.mine(today), teamReports ? dailyReportsAPI.team(today) : Promise.resolve({ data: null })]);
+    const of = (x, old) => (x.status === 'fulfilled' ? x.value.data : old);
+    setD((o) => ({ stats: of(s, o.stats), projects: of(p, o.projects) || [], mine: of(r, o.mine), team: of(t, o.team) }));
+    if (amc) amcAPI.offersCount().then((x) => setOffers(x.data.without_quote || 0)).catch(() => {});
+  }, [today, teamReports, amc]);
   useEffect(() => { load(); }, [load]);
-  useLiveRefresh(['projects', 'approvals', 'daily-reports', 'inventory', 'purchases', 'amc', 'attendance'], () => {
-    load();
-    if (seesAmc) amcAPI.offersCount().then((r) => setAmcOffers(r.data.without_quote || 0)).catch(() => {});
-  });
-  useEffect(() => { attendanceAPI.today().then((r) => setAttendance(r.data)).catch(() => {}); }, []);
-  useEffect(() => { if (seesAmc) amcAPI.offersCount().then((r) => setAmcOffers(r.data.without_quote || 0)).catch(() => {}); }, [seesAmc]);
+  useEffect(() => { attendanceAPI.today().then((r) => setHere(r.data)).catch(() => {}); }, []);
+  useLiveRefresh(['projects', 'money', 'sales', 'approvals', 'daily-reports', 'inventory', 'purchases', 'amc'], load);
 
-  const reportState = REPORT_STATE[myReport?.status || 'not_started'] || REPORT_STATE.not_started;
-  const mine = projects.filter((p) => p.created_by === user?.id);
-  const myDrafts = mine.filter((p) => p.status === 'draft');
-  const recent = projects.slice(0, 6);
-  const attention = [];
-  if (attendance && !attendance.record && new Date().getHours() < 20) attention.push({ to: '/dashboard/attendance', icon: Clock, tone: 'amber', title: "You haven't checked in today", detail: 'Tap to check in — your time and location are saved', testid: 'checkin-alert' });
-  if (allowed('module_approvals') && stats?.pending_approvals > 0) attention.push({ to: '/dashboard/approvals', icon: ClipboardCheck, tone: 'sky', title: `${stats.pending_approvals} waiting for your approval`, detail: 'Project reviews, deletions and purchase orders', testid: 'pending-approvals-alert' });
-  const expected = team ? (team.counts.expected ?? team.rows.length) : 0;
-  if (team && team.counts.missing + team.counts.draft > 0) attention.push({ to: '/dashboard/daily-report?tab=team', icon: Users, tone: 'amber', title: `${team.counts.submitted} of ${expected} daily reports in today`, detail: `${team.counts.missing} not started · ${team.counts.draft} in draft`, testid: 'team-reports-alert' });
-  if (allowed('module_inventory') && stats?.low_stock_alerts > 0) attention.push({ to: '/dashboard/inventory', icon: Package, tone: 'red', title: `${stats.low_stock_alerts} item${stats.low_stock_alerts > 1 ? 's' : ''} low on stock`, detail: 'Reorder before the next installation', testid: 'low-stock-alert' });
-  if (mustReport && myReport && myReport.status !== 'submitted' && can('/dashboard/daily-report')) attention.push({ to: '/dashboard/daily-report', icon: CalendarCheck, tone: 'amber', title: "Your daily report isn't submitted yet", detail: reportState.text, testid: 'my-report-alert' });
-  if (seesAmc && amcOffers > 0) attention.push({ to: '/dashboard/amc?tab=offers', icon: ShieldCheck, tone: 'sky', title: `${amcOffers} customer${amcOffers > 1 ? 's' : ''} ready for an AMC offer`, detail: 'Their plants are old enough — send them an AMC quote', testid: 'amc-offers-alert' });
-  if (myDrafts.length > 0) attention.push({ to: '/dashboard/projects?status=draft', icon: FileText, tone: 'amber', title: `${myDrafts.length} draft project${myDrafts.length > 1 ? 's' : ''} to finish`, detail: myDrafts.slice(0, 3).map((p) => p.customer?.name).join(', '), testid: 'my-drafts-alert' });
+  const { stats, projects, mine, team } = d, own = (projects || []).filter((p) => p.created_by === user?.id), drafts = own.filter((p) => p.status === 'draft');
+  const report = REPORT[mine?.status || 'not_started'] || REPORT.not_started, waiting = stats?.pending_approvals || 0, low = stats?.low_stock_alerts || 0;
+  const todo = [
+    here && !here.record && new Date().getHours() < 20 && ['/dashboard/attendance', Clock, 'You haven’t checked in today', 'Your time and place are saved when you do', 'checkin-alert'],
+    allowed('module_approvals') && waiting > 0 && ['/dashboard/approvals', ClipboardCheck, `${n(waiting, 'request waits', 'requests wait')} for your approval`, 'Quotations, purchases, leave and requests to delete', 'pending-approvals-alert'],
+    team && team.counts.missing + team.counts.draft > 0 && ['/dashboard/daily-report?tab=team', Users, `${team.counts.submitted} of ${team.counts.expected ?? team.rows.length} daily reports are in`, [team.counts.missing && `${team.counts.missing} not started`, team.counts.draft && `${team.counts.draft} saved but not sent`].filter(Boolean).join(', '), 'team-reports-alert'],
+    allowed('module_inventory') && low > 0 && ['/dashboard/inventory?show=low', Package, `${n(low, 'item is', 'items are')} running low`, 'Order before the next installation', 'low-stock-alert'],
+    mustReport && mine && mine.status !== 'submitted' && sees('/dashboard/daily-report') && ['/dashboard/daily-report', CalendarCheck, 'Your daily report isn’t sent yet', report, 'my-report-alert'],
+    amc && offers > 0 && ['/dashboard/amc?tab=offers', ShieldCheck, `${n(offers, 'customer is', 'customers are')} ready for a maintenance offer`, 'Their plants are old enough for a contract', 'amc-offers-alert'],
+    drafts.length > 0 && ['/dashboard/projects?status=draft', FileText, `${n(drafts.length, 'draft')} of yours to finish`, drafts.slice(0, 3).map((p) => p.customer?.name || 'No name yet').join(', '), 'my-drafts-alert'],
+  ].filter(Boolean);
 
   return (
-    <div className="space-y-6">
-      <section aria-label="Quick actions" className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        {can('/dashboard/projects/new') && <ActionTile to="/dashboard/projects/new" icon={FolderPlus} title="New project" note="Site visit & quotation" tone="green" testid="qa-new-project" />}
-        {can('/dashboard/daily-report') && <ActionTile to="/dashboard/daily-report" icon={CalendarCheck} title="Daily report" note={!mustReport && reportState === REPORT_STATE.not_started ? 'Optional for you' : reportState.text} noteCls={!mustReport && reportState === REPORT_STATE.not_started ? 'text-slate-500' : reportState.cls} testid="qa-daily-report" />}
-        {can('/dashboard/site-diary') && <ActionTile to="/dashboard/site-diary" icon={NotebookPen} title="Site diary" note="Log today's site work" testid="qa-site-diary" />}
-        {can('/dashboard/approvals')
-          ? <ActionTile to="/dashboard/approvals" icon={ClipboardCheck} title="Approvals" note={stats?.pending_approvals ? `${stats.pending_approvals} waiting` : 'Nothing waiting'} noteCls={stats?.pending_approvals ? 'text-sky-700' : 'text-slate-500'} testid="qa-approvals" />
-          : can('/dashboard/readings') && <ActionTile to="/dashboard/readings" icon={Activity} title="Readings" note="Generation checks" testid="qa-readings" />}
+    <div className="space-y-5">
+      <section aria-label="Start something" className="grid grid-cols-2 gap-3 md:grid-cols-4">
+        {sees('/dashboard/projects/new') && <Action main to="/dashboard/projects/new" icon={FolderPlus} title="New project" note="Site visit and quotation" testid="qa-new-project" />}
+        {sees('/dashboard/daily-report') && <Action to="/dashboard/daily-report" icon={CalendarCheck} title="Daily report" note={!mustReport && report === REPORT.not_started ? 'If you want to send one' : report} testid="qa-daily-report" />}
+        {sees('/dashboard/site-diary') && <Action to="/dashboard/site-diary" icon={NotebookPen} title="Site diary" note="Write down today’s site work" testid="qa-site-diary" />}
+        {sees('/dashboard/approvals') ? <Action to="/dashboard/approvals" icon={ClipboardCheck} title="Approvals" note={waiting ? `${waiting} waiting` : 'Nothing waiting'} testid="qa-approvals" />
+          : sees('/dashboard/readings') && <Action to="/dashboard/readings" icon={Activity} title="Readings" note="Units a plant has made" testid="qa-readings" />}
       </section>
-
-      {attention.length > 0 && (
-        <section className="overflow-hidden rounded-xl border border-slate-200 bg-white" aria-labelledby="attention-h">
-          <h2 id="attention-h" className="border-b border-slate-100 px-4 py-3 text-sm font-semibold text-slate-900">Needs attention</h2>
-          <div className="divide-y divide-slate-100">{attention.map((a) => <AttentionRow key={a.title} {...a} />)}</div>
-        </section>
-      )}
-
-      {isMgr && <MonthlyTargetPanel />}
-
-      <section aria-label="Project numbers" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Stat label={isMgr ? 'All projects' : 'Projects'} value={loading ? '–' : stats?.total ?? 0} sub={`${stats?.draft || 0} in draft`} to="/dashboard/projects" />
-        <Stat label="Waiting approval" value={loading ? '–' : stats?.submitted ?? 0} to="/dashboard/projects?status=submitted" />
-        <Stat label="Approved · in progress" value={loading ? '–' : stats?.approved ?? 0} sub={`${stats?.completed || 0} completed`} to="/dashboard/projects?status=approved" />
-        {isMgr
-          ? <Stat label="Revenue (won + direct sales)" value={loading ? '–' : inrShort(stats?.total_revenue)} sub={`${stats?.conversion_rate || 0}% of quotes won`} to="/dashboard/reports?type=sales_revenue" />
-          : <Stat label="My projects" value={loading ? '–' : mine.length} sub={`${myDrafts.length} draft`} />}
-      </section>
-
-      <section className="overflow-hidden rounded-xl border border-slate-200 bg-white" aria-labelledby="recent-h">
-        <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
-          <h2 id="recent-h" className="text-sm font-semibold text-slate-900">Latest projects</h2>
-          <Link to="/dashboard/projects" className="text-sm font-medium text-emerald-700 hover:text-emerald-800" data-testid="view-all-projects-btn">See all</Link>
-        </div>
-        {recent.length === 0 ? (
-          <div className="px-4 py-12 text-center">
-            <FolderKanban className="mx-auto mb-3 h-10 w-10 text-slate-300" />
-            <p className="text-sm text-slate-500">{loading ? 'Loading projects…' : 'No projects yet.'}</p>
-            {!loading && can('/dashboard/projects/new') && <Link to="/dashboard/projects/new" className="mt-3 inline-block rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-700">Create the first project</Link>}
-          </div>
-        ) : (
-          <ul className="divide-y divide-slate-100">
-            {recent.map((p) => (
-              <li key={p.id}>
-                <button type="button" onClick={() => navigate(`/dashboard/projects/${p.id}`)} className="flex w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-slate-50" data-testid={`project-row-${p.id}`}>
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-medium text-slate-900">{p.customer?.name || 'Unnamed'}</span>
-                    <span className="block truncate text-xs text-slate-500">{[p.location?.district || p.location?.address, p.reference_number].filter(Boolean).join(' · ') || p.customer?.phone}</span>
-                  </span>
-                  <span className="hidden text-right text-sm font-semibold tabular-nums text-slate-900 sm:block">{inr(p.cost_estimation?.total_cost)}</span>
-                  <StatusPill status={p.status} />
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
+      {todo.length > 0 && <Card title="To do now" className="!px-0 !pb-0 [&>div:first-child]:px-4" testid="home-todo"><ul className="divide-y divide-slate-100">{todo.map(([to, Icon, title, detail, testid]) => <li key={testid}><Link to={to} className="flex items-center gap-3 px-4 py-3 hover:bg-slate-50" data-testid={testid}><Icon className="h-5 w-5 shrink-0 text-emerald-700" aria-hidden="true" /><span className="min-w-0 flex-1"><span className="block text-sm font-medium text-slate-900">{title}</span><span className="block truncate text-xs text-slate-500">{detail}</span></span><ChevronRight className="h-4 w-4 shrink-0 text-slate-300" aria-hidden="true" /></Link></li>)}</ul></Card>}
+      {manager && <MonthlyTargetPanel />}
+      <Tiles>
+        <Tile label="Projects" value={stats ? stats.total : '–'} sub={stats?.draft ? `${stats.draft} still in draft` : 'No drafts open'} onClick={() => go('/dashboard/projects')} testid="home-projects" />
+        <Tile label="Waiting for approval" value={stats ? stats.submitted : '–'} onClick={() => go('/dashboard/projects?status=submitted')} testid="home-waiting" />
+        <Tile label="Running" value={stats ? stats.approved : '–'} sub={`${stats?.completed || 0} finished`} onClick={() => go('/dashboard/projects?status=approved')} testid="home-running" />
+        {manager ? <Tile label="Sales this financial year" value={stats ? inrShort(stats.fy_revenue) : '–'} sub={stats?.conversion_rate == null ? 'Projects, direct sales and AMC' : `${stats.conversion_rate}% of decided quotations won`} onClick={allowed('module_reports') ? () => go('/dashboard/reports?type=sales_revenue') : undefined} testid="home-sales" />
+          : <Tile label="Made by you" value={projects ? own.length : '–'} sub={n(drafts.length, 'draft')} testid="home-mine" />}
+      </Tiles>
+      <Card title="Latest projects" action={<Link to="/dashboard/projects" className="text-sm font-medium text-emerald-700 hover:underline" data-testid="view-all-projects-btn">See all</Link>} className="!px-0 !pb-0 [&>div:first-child]:px-4" testid="home-latest">
+        {projects?.length ? <ul className="divide-y divide-slate-100">{projects.slice(0, 6).map((p) => <li key={p.id}><Link to={`/dashboard/projects/${p.id}`} className="flex items-center gap-3 px-4 py-3 hover:bg-slate-50" data-testid={`project-row-${p.id}`}><span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium text-slate-900">{p.customer?.name || 'No name yet'}</span><span className="block truncate text-xs text-slate-500">{[p.location?.district || p.location?.address, p.system_size_kw ? `${p.system_size_kw} kW` : null, p.reference_number].filter(Boolean).join(', ')}</span></span>{p.price > 0 && <span className="hidden text-sm font-semibold tabular-nums text-slate-900 sm:block">{money(p.price)}</span>}<StatusChip status={p.status} /></Link></li>)}</ul>
+          : <div className="p-4 pt-0"><Empty icon={FolderKanban} title={projects ? 'No projects yet' : 'Loading projects'}>{projects && sees('/dashboard/projects/new') && <Link to="/dashboard/projects/new" className="inline-flex h-11 items-center rounded-md bg-emerald-700 px-4 text-sm font-medium text-white hover:bg-emerald-800">Make the first one</Link>}</Empty></div>}
+      </Card>
     </div>
   );
 }
 
 export default function Dashboard() {
-  const { user, isAdmin, isManager, perms, can: allowed } = useAuth();
-  const isMgr = isAdmin || isManager;
-  const [params, setParams] = useSearchParams();
-  const ceoAllowed = allowed('module_ceo_dashboard');
-  const tab = ceoAllowed && params.get('tab') === 'health' ? 'health' : 'overview';
-  const visible = NAV_SECTIONS.flatMap((s) => s.items).filter((i) => canSee(i, user?.role, perms || {}));
-  const can = (href) => visible.some((i) => i.href === href);
-
-  const day = new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' });
-
+  const { user, isAdmin, isManager, perms, can } = useAuth();
+  const [sp, setSp] = useSearchParams();
+  const ceo = can('module_ceo_dashboard'), tab = ceo && sp.get('tab') === 'health' ? 'health' : 'overview';
+  const menu = NAV_SECTIONS.flatMap((s) => s.items).filter((i) => canSee(i, user?.role, perms || {})).map((i) => i.href);
   return (
-    <div className="mx-auto max-w-6xl px-4 py-5 sm:px-6 sm:py-6">
-      <div className="mb-5">
-        <p className="text-sm text-slate-500">{day}</p>
-        <h1 className="font-['Outfit'] text-2xl font-semibold text-slate-900" data-testid="home-greeting">{greeting()}, {user?.name?.split(' ')[0]}</h1>
-      </div>
-      {ceoAllowed ? (
-        <Tabs value={tab} onValueChange={(v) => setParams(v === 'health' ? { tab: 'health' } : {}, { replace: true })}>
-          <TabsList className="mb-5 grid w-full grid-cols-2 sm:inline-flex sm:w-auto">
-            <TabsTrigger value="overview" data-testid="home-tab-overview">Today</TabsTrigger>
-            <TabsTrigger value="health" data-testid="home-tab-health">CEO report</TabsTrigger>
-          </TabsList>
-          <TabsContent value="overview"><Overview user={user} isMgr={isMgr} can={can} allowed={allowed} /></TabsContent>
-          <TabsContent value="health">{tab === 'health' && <CeoReport embedded />}</TabsContent>
-        </Tabs>
-      ) : (
-        <Overview user={user} isMgr={isMgr} can={can} allowed={allowed} />
-      )}
+    <div className="mx-auto max-w-6xl space-y-5 px-4 py-5 sm:px-6">
+      <div><p className="text-sm text-slate-500">{new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' })}</p><h1 className="font-['Outfit'] text-2xl font-semibold tracking-tight text-slate-900" data-testid="home-greeting">{greeting()}, {user?.name?.split(' ')[0]}</h1></div>
+      {ceo && <PillTabs tabs={[['overview', 'Today'], ['health', 'CEO report']]} value={tab} onChange={(v) => setSp(v === 'health' ? { tab: 'health' } : {}, { replace: true })} label="Home" testid="home-tab" />}
+      {tab === 'health' ? <CeoReport embedded /> : <Today user={user} manager={isAdmin || isManager} sees={(href) => menu.includes(href)} allowed={can} />}
     </div>
   );
 }

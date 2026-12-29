@@ -18,7 +18,10 @@ import { confirmAction } from '../components/kit/confirm';
 const TYPES = [['term_loan', 'Term loan'], ['working_capital', 'Working capital'], ['od_cc', 'OD / CC limit'], ['vehicle', 'Vehicle loan'], ['equipment', 'Equipment loan'],
   ['business', 'Business loan'], ['property', 'Property loan'], ['other', 'Other']];
 const REVOLVING = ['working_capital', 'od_cc'];
-const KINDS = [['emi', 'EMI'], ['prepayment', 'Prepayment (reduces principal)'], ['interest', 'Interest only'], ['charges', 'Charges / penalty'], ['repayment', 'Repayment (OD / CC)'], ['drawdown', 'Drawdown (OD / CC)']];
+const KINDS = [['emi', 'EMI'], ['balance', 'Balance on the bank statement'], ['prepayment', 'Paid extra (reduces the loan)'], ['interest', 'Interest only'], ['repayment', 'Paid back into the account'], ['drawdown', 'Taken out of the account'], ['charges', 'Charges or penalty']];
+const SPAN = 31 * 864e5;
+/** An overdraft's figure is only as good as the last statement entered. */
+const stale = (l) => REVOLVING.includes(l.loan_type) && l.status === 'active' && (!l.balance_as_of || Date.now() - new Date(`${l.balance_as_of}T00:00:00`).getTime() > SPAN);
 const typeLabel = (t) => (TYPES.find(([k]) => k === t) || [t, t])[1];
 const BLUE = '#2a78d6', ORANGE = '#eb6834';
 const SHORT = { day: 'numeric', month: 'short', year: '2-digit' };
@@ -52,7 +55,7 @@ function LoanForm({ initial, onSaved, onCancel }) {
         <Field label="Type"><Select value={f.loan_type} onValueChange={set('loan_type')}><SelectTrigger className="h-11" data-testid="loan-type"><SelectValue /></SelectTrigger><SelectContent>{TYPES.map(([k, l]) => <SelectItem key={k} value={k}>{l}</SelectItem>)}</SelectContent></Select></Field>
         <Field label="Loan / account ref."><Input value={f.reference || ''} onChange={set('reference')} className="h-11" /></Field>
         <Field label={revolving ? 'Limit (₹) *' : 'Sanctioned amount (₹) *'}><Input type="number" inputMode="decimal" value={f.principal} onChange={set('principal')} className="h-11" data-testid="loan-principal" /></Field>
-        <Field label={revolving ? 'Used now (₹)' : 'Disbursed (₹)'} hint={revolving ? '' : 'Blank = the full amount'}><Input type="number" inputMode="decimal" value={f.disbursed_amount ?? ''} onChange={set('disbursed_amount')} className="h-11" /></Field>
+        <Field label={revolving ? 'Used now (₹)' : 'Disbursed (₹)'} hint={revolving ? 'From the bank statement; 0 if nothing is used' : 'Blank = the full amount'}><Input type="number" inputMode="decimal" value={f.disbursed_amount ?? ''} onChange={set('disbursed_amount')} className="h-11" /></Field>
         <Field label="Disbursed on *"><input type="date" value={f.disbursal_date || ''} onChange={set('disbursal_date')} className={inputCls} data-testid="loan-disbursal" /></Field>
         <Field label="Interest % a year *"><Input type="number" inputMode="decimal" step="0.05" value={f.interest_rate} onChange={set('interest_rate')} className="h-11" data-testid="loan-rate" /></Field>
         <Field label="Rate"><Select value={f.rate_type} onValueChange={set('rate_type')}><SelectTrigger className="h-11"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="fixed">Fixed</SelectItem><SelectItem value="floating">Floating</SelectItem></SelectContent></Select></Field>
@@ -67,7 +70,7 @@ function LoanForm({ initial, onSaved, onCancel }) {
         <Field label="Purpose" className="col-span-2"><Input value={f.purpose || ''} onChange={set('purpose')} className="h-11" placeholder="Vehicle for field team, stock for the season…" /></Field>
         <Field label="Bank contact" className="col-span-2"><Input value={f.contact || ''} onChange={set('contact')} className="h-11" placeholder="Relationship manager, phone" /></Field>
       </div>
-      {preview && <p className="rounded-lg bg-slate-50 px-3 py-2 text-sm" data-testid="loan-preview">EMI <b>{inr(f.emi_amount || preview.emi)}</b> × {f.tenure_months} months · total interest about <b>{inr(preview.total_interest)}</b></p>}
+      {preview && <p className="rounded-lg bg-slate-50 px-3 py-2 text-sm" data-testid="loan-preview">EMI <b>{inr(f.emi_amount || preview.emi)}</b> × {f.tenure_months} months, total interest about <b>{inr(preview.total_interest)}</b></p>}
       <div className="space-y-1"><p className="text-xs font-medium text-slate-700">Papers (sanction letter, schedule)</p>
         {(f.documents || []).map((d) => <FileAttach key={d} value={d} onChange={() => setF((x) => ({ ...x, documents: x.documents.filter((y) => y !== d) }))} />)}
         <FileAttach value={null} onChange={(p) => p && setF((x) => ({ ...x, documents: [...(x.documents || []), p] }))} label="Attach a paper" /></div>
@@ -83,27 +86,27 @@ function PaymentDialog({ loan, open, onOpenChange, onSaved }) {
   const [f, setF] = useState({});
   const [saving, setSaving] = useState(false);
   useEffect(() => {
-    if (open && loan) setF({ date: loan.next_due && loan.next_due <= todayISO() ? loan.next_due : todayISO(), amount: loan.emi_amount || '', kind: revolving ? 'interest' : 'emi', reference: '', notes: '' });
+    if (open && loan) setF({ date: loan.next_due && loan.next_due <= todayISO() ? loan.next_due : todayISO(), amount: loan.emi_amount || '', kind: revolving ? 'balance' : 'emi', reference: '', notes: '' });
   }, [open, loan, revolving]);
   const save = async () => {
     setSaving(true);
-    try { const r = await loansAPI.addPayment(loan.id, { ...f, amount: Number(f.amount) }); toast.success('Payment recorded'); onSaved(r.data); onOpenChange(false); }
+    try { const r = await loansAPI.addPayment(loan.id, { ...f, amount: Number(f.amount) }); toast.success(f.kind === 'balance' ? 'Balance saved' : 'Payment recorded'); onSaved(r.data); onOpenChange(false); }
     catch (e) { toast.error(errText(e, 'Could not record')); } finally { setSaving(false); }
   };
-  const kinds = KINDS.filter(([k]) => (revolving ? !['emi'].includes(k) : !['repayment', 'drawdown'].includes(k)));
+  const kinds = KINDS.filter(([k]) => (revolving ? !['emi', 'prepayment'].includes(k) : !['repayment', 'drawdown', 'balance'].includes(k)));
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-sm" data-testid="loan-payment-dialog">
-        <DialogHeader><DialogTitle>Record a payment</DialogTitle><DialogDescription>{loan?.lender} · {inr(loan?.outstanding)} still owed</DialogDescription></DialogHeader>
+        <DialogHeader><DialogTitle>{revolving ? 'What does the bank say?' : 'Record a payment'}</DialogTitle><DialogDescription>{loan?.lender}, {inr(loan?.outstanding)} {revolving ? 'used' : 'still owed'}</DialogDescription></DialogHeader>
         <div className="space-y-2">
           <Field label="What is it?"><Select value={f.kind || ''} onValueChange={(v) => setF((x) => ({ ...x, kind: v, amount: v === 'emi' ? loan?.emi_amount || '' : x.amount }))}><SelectTrigger className="h-11" data-testid="loan-pay-kind"><SelectValue /></SelectTrigger><SelectContent>{kinds.map(([k, l]) => <SelectItem key={k} value={k}>{l}</SelectItem>)}</SelectContent></Select></Field>
           <div className="grid grid-cols-2 gap-2">
             <Field label="Date"><input type="date" value={f.date || ''} max={todayISO()} onChange={(e) => setF((x) => ({ ...x, date: e.target.value }))} className={inputCls} data-testid="loan-pay-date" /></Field>
-            <Field label="Amount (₹)"><Input type="number" inputMode="decimal" value={f.amount ?? ''} onChange={(e) => setF((x) => ({ ...x, amount: e.target.value }))} className="h-11" data-testid="loan-pay-amount" /></Field>
+            <Field label={f.kind === 'balance' ? 'Used on that day (₹)' : 'Amount (₹)'}><Input type="number" inputMode="decimal" value={f.amount ?? ''} onChange={(e) => setF((x) => ({ ...x, amount: e.target.value }))} className="h-11" data-testid="loan-pay-amount" /></Field>
           </div>
           <Field label="Bank reference (optional)"><Input value={f.reference || ''} onChange={(e) => setF((x) => ({ ...x, reference: e.target.value }))} className="h-11" /></Field>
         </div>
-        <DialogFooter><Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button><Button onClick={save} disabled={saving || !(Number(f.amount) > 0) || !f.date} className="bg-emerald-600 text-white" data-testid="loan-pay-save">{saving ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Save'}</Button></DialogFooter>
+        <DialogFooter><Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button><Button onClick={save} disabled={saving || (f.kind === 'balance' ? f.amount === '' : !(Number(f.amount) > 0)) || !f.date} className="bg-emerald-600 text-white" data-testid="loan-pay-save">{saving ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Save'}</Button></DialogFooter>
       </DialogContent>
     </Dialog>
   );
@@ -132,18 +135,19 @@ function LoanSheet({ loanId, onOpenChange, onChanged, canEdit, isAdmin }) {
           <div className="space-y-4">
             <SheetHeader className="space-y-1 text-left">
               <SheetTitle className="flex flex-wrap items-center gap-2">{l.lender}<Chip>{typeLabel(l.loan_type)}</Chip>{l.status !== 'active' && <Chip tone="green">{l.status === 'foreclosed' ? 'Foreclosed' : 'Closed'}</Chip>}</SheetTitle>
-              <SheetDescription>{[l.reference, `${l.interest_rate}% ${l.rate_type}`, l.purpose, `since ${fmtDate(l.disbursal_date)}`].filter(Boolean).join(' · ')}</SheetDescription>
+              <SheetDescription>{[l.reference, `${l.interest_rate}% ${l.rate_type}`, l.purpose, `since ${fmtDate(l.disbursal_date)}`].filter(Boolean).join(', ')}</SheetDescription>
             </SheetHeader>
             <div className="grid grid-cols-2 gap-2">
               <Tile label="Still owed" value={inr(l.outstanding)} sub={REVOLVING.includes(l.loan_type) ? `${l.utilisation_pct ?? 0}% of the limit used` : `${paidPct}% of the principal repaid`} tone="warn" />
               <Tile label={REVOLVING.includes(l.loan_type) ? 'Interest a year (now)' : 'EMI'} value={REVOLVING.includes(l.loan_type) ? inr(l.interest_to_come) : inr(l.emi_amount)} sub={l.next_due ? `next on ${fmtDate(l.next_due)}` : ''} />
               <Tile label="Interest paid" value={inr(l.interest_paid)} sub={`${inr(l.interest_paid_fy)} this financial year`} />
-              <Tile label="Interest still to come" value={inr(l.interest_to_come)} sub={l.closes_on ? `${l.emis_left} EMIs · ends ${fmtDate(l.closes_on)}` : ''} />
+              <Tile label="Interest still to come" value={inr(l.interest_to_come)} sub={l.closes_on ? `${l.emis_left} EMIs, ends ${fmtDate(l.closes_on)}` : ''} />
             </div>
             {!REVOLVING.includes(l.loan_type) && <div><div className="flex justify-between text-xs text-slate-500"><span>Principal repaid</span><span>{inr(l.principal_paid)} of {inr(l.disbursed_amount)}</span></div><div className="mt-1 h-2 rounded-full bg-slate-100"><div className="h-2 rounded-full bg-emerald-500" style={{ width: `${paidPct}%` }} /></div></div>}
+            {stale(l) && <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950" data-testid="loan-stale">{l.balance_as_of ? `The balance is from ${fmtDate(l.balance_as_of)}.` : 'No balance was entered yet.'} Enter what the bank statement says now, so the dues and the interest are right.</p>}
             {l.missed_emis?.length > 0 && <p className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-800" data-testid="loan-missed"><AlertTriangle className="mr-1 inline h-4 w-4" />No EMI recorded for {l.missed_emis.map((d) => fmtDate(d, { month: 'short', year: 'numeric' })).join(', ')}</p>}
             {canEdit && l.status === 'active' && <div className="flex flex-wrap gap-2">
-              <Button onClick={() => setPay(true)} className="gap-1.5 bg-emerald-600 text-white hover:bg-emerald-700" data-testid="loan-pay"><Wallet className="h-4 w-4" />Record payment</Button>
+              <Button onClick={() => setPay(true)} className="gap-1.5 bg-emerald-600 text-white hover:bg-emerald-700" data-testid="loan-pay"><Wallet className="h-4 w-4" />{REVOLVING.includes(l.loan_type) ? 'Enter the balance or a payment' : 'Record payment'}</Button>
               <Button variant="outline" className="gap-1.5" onClick={() => setEdit(true)}><Pencil className="h-4 w-4" />Edit</Button>
               <Button variant="ghost" onClick={close} data-testid="loan-close">Close loan</Button>
               {isAdmin && <Button variant="ghost" className="text-rose-600" onClick={removeLoan}><Trash2 className="h-4 w-4" /></Button>}
@@ -156,11 +160,11 @@ function LoanSheet({ loanId, onOpenChange, onChanged, canEdit, isAdmin }) {
                   <tr key={p.id}><td className="whitespace-nowrap p-2">{fmtDate(p.date, SHORT)}</td><td className="p-2 text-xs">{(KINDS.find(([k]) => k === p.kind) || [p.kind, p.kind])[1].split(' (')[0]}</td><td className="p-2 text-right tabular-nums">{inr(p.amount)}</td>
                     <td className="p-2 text-right tabular-nums text-slate-600">{inr(p.interest_part)}</td><td className="p-2 text-right tabular-nums text-slate-600">{inr(p.principal_part)}</td><td className="p-2 text-right tabular-nums">{inr(p.balance_after)}</td>
                     {isAdmin && <td className="p-2"><button type="button" onClick={() => removePay(p)} className="text-slate-400 hover:text-rose-600" aria-label="Remove payment"><Trash2 className="h-3.5 w-3.5" /></button></td>}</tr>))}</tbody></table></div>))}
-            {tab === 'schedule' && (l.schedule.length === 0 ? <p className="py-6 text-center text-sm text-slate-500">{REVOLVING.includes(l.loan_type) ? 'An OD / CC limit has no EMIs — record interest and repayments as they happen.' : 'Nothing left to pay'}</p> : (
+            {tab === 'schedule' && (l.schedule.length === 0 ? <p className="py-6 text-center text-sm text-slate-500">{REVOLVING.includes(l.loan_type) ? 'An OD / CC limit has no EMIs. Record interest and repayments as they happen.' : 'Nothing left to pay'}</p> : (
               <div className="max-h-[50vh] overflow-auto rounded-xl border border-slate-200"><table className="w-full text-sm">
                 <thead className="sticky top-0 bg-slate-50 text-xs text-slate-500"><tr><th className="p-2 text-left font-medium">#</th><th className="p-2 text-left font-medium">Due</th><th className="p-2 text-right font-medium">EMI</th><th className="p-2 text-right font-medium">Interest</th><th className="p-2 text-right font-medium">Principal</th><th className="p-2 text-right font-medium">Balance after</th></tr></thead>
                 <tbody className="divide-y divide-slate-100">{l.schedule.map((r) => (<tr key={r.n}><td className="p-2 text-slate-400">{r.n}</td><td className="whitespace-nowrap p-2">{fmtDate(r.date, SHORT)}</td><td className="p-2 text-right tabular-nums">{inr(r.emi)}</td><td className="p-2 text-right tabular-nums text-slate-600">{inr(r.interest)}</td><td className="p-2 text-right tabular-nums text-slate-600">{inr(r.principal)}</td><td className="p-2 text-right tabular-nums">{inr(r.balance)}</td></tr>))}</tbody></table></div>))}
-            {tab === 'papers' && ((l.documents || []).length ? <ul className="space-y-1">{l.documents.map((d) => <li key={d}><a href={uploadAPI.getFileUrl(d)} target="_blank" rel="noreferrer" className="text-sm text-emerald-700 underline">{d.split('/').pop()}</a></li>)}</ul> : <p className="py-6 text-center text-sm text-slate-500">No papers attached — use Edit to add the sanction letter.</p>)}
+            {tab === 'papers' && ((l.documents || []).length ? <ul className="space-y-1">{l.documents.map((d) => <li key={d}><a href={uploadAPI.getFileUrl(d)} target="_blank" rel="noreferrer" className="text-sm text-emerald-700 underline">{d.split('/').pop()}</a></li>)}</ul> : <p className="py-6 text-center text-sm text-slate-500">No papers attached. Use Edit to add the sanction letter.</p>)}
           </div>
         )}
         <PaymentDialog loan={l} open={pay} onOpenChange={setPay} onSaved={changed} />
@@ -191,7 +195,7 @@ export default function LoansPage() {
         <PageHeader icon={HandCoins} title="Loans" sub="What we owe, the EMIs, and the interest paid and still to come" testid="loans-page">
           {canEdit && <Button onClick={() => setAdding(true)} className="h-10 gap-1.5 bg-emerald-600 text-white hover:bg-emerald-700" data-testid="loan-add"><Plus className="h-4 w-4" />Add loan</Button>}
         </PageHeader>
-        {data.rows.length === 0 ? <Empty icon={Landmark} title="No loans recorded" text="Add each bank loan, vehicle loan or OD / CC limit — the EMIs, interest and balance are worked out for you." /> : <>
+        {data.rows.length === 0 ? <Empty icon={Landmark} title="No loans recorded" text="Add each bank loan, vehicle loan or OD / CC limit. The EMIs, interest and balance are worked out for you." /> : <>
           <Tiles>
             <Tile label="Still owed" value={inrShort(t.outstanding)} sub={`${t.active} active loan${t.active === 1 ? '' : 's'}`} icon={Wallet} testid="loan-kpi-outstanding" />
             <Tile label="EMIs a month" value={inr(t.monthly_emi)} sub={t.next_due ? `next on ${fmtDate(t.next_due)}` : 'no EMI due'} icon={CalendarClock} testid="loan-kpi-emi" />
@@ -227,11 +231,11 @@ export default function LoansPage() {
               return (
                 <button key={l.id} type="button" onClick={() => setOpen(l.id)} className="rounded-xl border border-slate-200 bg-white p-3 text-left hover:border-emerald-300" data-testid={`loan-card-${l.id}`}>
                   <div className="flex flex-wrap items-center gap-2"><p className="font-medium text-slate-900">{l.lender}</p><Chip>{typeLabel(l.loan_type)}</Chip>{l.missed_emis?.length > 0 && <Chip tone="red">{l.missed_emis.length} EMI not entered</Chip>}{l.status !== 'active' && <Chip tone="green">Closed</Chip>}</div>
-                  <p className="text-xs text-slate-500">{[l.reference, `${l.interest_rate}%`, l.purpose].filter(Boolean).join(' · ')}</p>
+                  <p className="text-xs text-slate-500">{[l.reference, `${l.interest_rate}%`, l.purpose].filter(Boolean).join(', ')}</p>
                   <p className="mt-2 font-['Outfit'] text-xl font-bold tabular-nums text-slate-900">{inr(l.outstanding)} <span className="text-xs font-normal text-slate-500">owed</span></p>
-                  {REVOLVING.includes(l.loan_type) ? <p className="text-xs text-slate-500">{l.utilisation_pct ?? 0}% of {inr(l.principal)} limit used</p> : <>
+                  {REVOLVING.includes(l.loan_type) ? <p className={`text-xs ${stale(l) ? 'text-amber-800' : 'text-slate-500'}`}>{l.utilisation_pct ?? 0}% of the {inr(l.principal)} limit{l.balance_as_of ? `, on ${fmtDate(l.balance_as_of, SHORT)}` : ''}{stale(l) ? '. Enter the balance of now' : ''}</p> : <>
                     <div className="mt-1 h-1.5 rounded-full bg-slate-100"><div className="h-1.5 rounded-full bg-emerald-500" style={{ width: `${pct}%` }} /></div>
-                    <p className="mt-1 text-xs text-slate-500">EMI {inr(l.emi_amount)}{l.next_due ? ` · next ${fmtDate(l.next_due)}` : ''}{l.closes_on ? ` · ends ${fmtDate(l.closes_on, { month: 'short', year: 'numeric' })}` : ''}</p></>}
+                    <p className="mt-1 text-xs text-slate-500">EMI {inr(l.emi_amount)}{l.next_due ? `, next ${fmtDate(l.next_due)}` : ''}{l.closes_on ? `, ends ${fmtDate(l.closes_on, { month: 'short', year: 'numeric' })}` : ''}</p></>}
                 </button>
               );
             })}

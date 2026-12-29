@@ -221,7 +221,7 @@ function NotificationBell({ alertInfo, onRefresh }) {
         <div className="fixed inset-x-3 top-16 z-50 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-lg sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-2 sm:w-96" data-testid="notification-panel">
           <div className="border-b border-slate-100 px-4 py-3">
             <p className="flex items-center gap-1.5 text-sm font-semibold text-slate-900"><AlertTriangle className="h-4 w-4 text-red-500" />Alerts & notifications</p>
-            <p className="text-xs text-slate-500">{alertInfo?.ownOnly ? `${alertInfo?.total_alerts || 0} for you` : <>{alertInfo?.total_alerts || 0} active · money at risk ₹{(alertInfo?.total_leakage || 0).toLocaleString('en-IN')}</>}</p>
+            <p className="text-xs text-slate-500">{alertInfo?.ownOnly ? `${alertInfo?.total_alerts || 0} for you` : <>{alertInfo?.total_alerts || 0} active, money at risk ₹{(alertInfo?.total_leakage || 0).toLocaleString('en-IN')}</>}</p>
           </div>
           <div className="max-h-[60vh] overflow-y-auto">
             {alertInfo?.notifications?.length > 0 && (
@@ -246,7 +246,7 @@ function NotificationBell({ alertInfo, onRefresh }) {
                       <div className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${r.risk_level === 'High' ? 'bg-red-500' : r.risk_level === 'Medium' ? 'bg-amber-500' : 'bg-slate-400'}`} />
                       <div className="min-w-0 flex-1">
                         <p className="truncate text-sm font-medium text-slate-900">{r.customer || 'Unnamed'}</p>
-                        <p className="truncate text-xs text-slate-500">{r.ref} · {r.alert_count} alert{r.alert_count !== 1 ? 's' : ''}</p>
+                        <p className="truncate text-xs text-slate-500">{r.ref}, {r.alert_count} alert{r.alert_count !== 1 ? 's' : ''}</p>
                       </div>
                       <Badge variant="outline" className={`shrink-0 text-[10px] ${r.risk_level === 'High' ? 'border-red-300 bg-red-50 text-red-700' : r.risk_level === 'Medium' ? 'border-amber-300 bg-amber-50 text-amber-700' : 'border-slate-200 text-slate-600'}`}>{r.risk_level}</Badge>
                     </Link>

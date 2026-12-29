@@ -111,7 +111,7 @@ def seed() -> Dict[str, Dict[int, Dict[str, Any]]]:
     tomorrow = (date.today() + timedelta(days=1)).isoformat()
     tn = [598, "Tamil Nadu (IN)"]
     return {
-        "res.users": {1: {"name": "Prathipan", "login": LOGIN, "company_id": [1, "Sensoper Controls & Renewables"], "share": False},
+        "res.users": {1: {"name": "Owner Kumar", "login": LOGIN, "company_id": [1, "Sensoper Controls & Renewables"], "share": False},
                       2: {"name": "Ravi Kumar", "login": "ravi@sensoper.in", "company_id": [1, "Sensoper Controls & Renewables"], "share": False}},
         "res.company": {1: {"name": "Sensoper Controls & Renewables"}},
         "res.partner": {
@@ -119,7 +119,7 @@ def seed() -> Dict[str, Dict[int, Dict[str, Any]]]:
                  "phone": False, "mobile": "+91 98765 43210", "street": "12, Mill Road", "street2": False, "city": "Erode", "zip": "638001", "state_id": tn,
                  "vat": "33AAACM1234A1Z5", "customer_rank": 2, "supplier_rank": 0, "active": True, "x_studio_customer_code": "C-101",
                  "write_date": _ts(300), "create_date": _ts(9000)},
-            11: {"name": "Sky Power", "display_name": "Sky Power", "is_company": True, "parent_id": False, "email": "sales@skypower.in",
+            11: {"name": "Blue Sky Traders", "display_name": "Blue Sky Traders", "is_company": True, "parent_id": False, "email": "sales@bluesky.example",
                  "phone": "0424 2251234", "mobile": "9443322110", "street": "Perundurai Road", "street2": False, "city": "Erode", "zip": "638011",
                  "state_id": tn, "vat": "33ABCDE9999F1Z2", "customer_rank": 0, "supplier_rank": 3, "active": True, "x_studio_customer_code": False,
                  "write_date": _ts(290), "create_date": _ts(9000)},
@@ -162,7 +162,7 @@ def seed() -> Dict[str, Dict[int, Dict[str, Any]]]:
                   "expected_revenue": 0, "probability": 10, "type": "lead", "active": True, "lost_reason_id": False, "activity_date_deadline": False,
                   "activity_summary": False, "source_id": [2, "Website"], "priority": "0", "x_studio_roof_type": "rcc", "write_date": _ts(190), "create_date": _ts(4000)},
             202: {"name": "Pump 5 HP", "contact_name": "Ganesan", "partner_name": False, "partner_id": False, "email_from": False, "phone": "9790011223",
-                  "mobile": False, "street": False, "city": "Sathy", "zip": False, "description": "Farm pump", "stage_id": [2, "Qualified"], "user_id": [1, "Prathipan"],
+                  "mobile": False, "street": False, "city": "Sathy", "zip": False, "description": "Farm pump", "stage_id": [2, "Qualified"], "user_id": [1, "Owner Kumar"],
                   "expected_revenue": 250000, "probability": 0, "type": "opportunity", "active": False, "lost_reason_id": [1, "Too expensive"],
                   "activity_date_deadline": False, "activity_summary": False, "source_id": False, "priority": "1", "x_studio_roof_type": False,
                   "write_date": _ts(180), "create_date": _ts(3000)},
@@ -178,7 +178,7 @@ def seed() -> Dict[str, Dict[int, Dict[str, Any]]]:
                   "note": "<p>Delivery in 7 days</p>", "opportunity_id": [200, "30 kW rooftop for the factory"], "client_order_ref": "PO-77",
                   "order_line": [400, 401, 402], "write_date": _ts(160), "create_date": _ts(1000)},
             301: {"name": "S00043", "partner_id": [12, "Kala Devi"], "date_order": _ts(150), "validity_date": False, "state": "cancel",
-                  "amount_untaxed": 5000, "amount_tax": 900, "amount_total": 5900, "user_id": [1, "Prathipan"], "note": False, "opportunity_id": False,
+                  "amount_untaxed": 5000, "amount_tax": 900, "amount_total": 5900, "user_id": [1, "Owner Kumar"], "note": False, "opportunity_id": False,
                   "client_order_ref": False, "order_line": [403], "write_date": _ts(150), "create_date": _ts(900)},
         },
         "sale.order.line": {
@@ -195,11 +195,11 @@ def seed() -> Dict[str, Dict[int, Dict[str, Any]]]:
                   "price_total": 5900, "display_type": False, "sequence": 1},
         },
         "purchase.order": {
-            600: {"name": "P00017", "partner_id": [11, "Sky Power"], "partner_ref": "SP/INV/88", "origin": "S00042", "date_order": _ts(140),
+            600: {"name": "P00017", "partner_id": [11, "Blue Sky Traders"], "partner_ref": "SP/INV/88", "origin": "S00042", "date_order": _ts(140),
                   "date_approve": _ts(130), "date_planned": _ts(-2880), "state": "purchase", "amount_untaxed": 160401.0, "amount_tax": 8020.05,
-                  "amount_total": 168421.05, "user_id": [1, "Prathipan"], "notes": "<p>Deliver to Erode store</p>", "order_line": [610, 611],
+                  "amount_total": 168421.05, "user_id": [1, "Owner Kumar"], "notes": "<p>Deliver to Erode store</p>", "order_line": [610, 611],
                   "receipt_status": "partial", "invoice_status": "to invoice", "write_date": _ts(130), "create_date": _ts(800)},
-            601: {"name": "P00018", "partner_id": [11, "Sky Power"], "partner_ref": False, "origin": False, "date_order": _ts(120), "date_approve": False,
+            601: {"name": "P00018", "partner_id": [11, "Blue Sky Traders"], "partner_ref": False, "origin": False, "date_order": _ts(120), "date_approve": False,
                   "date_planned": _ts(-4320), "state": "draft", "amount_untaxed": 78000.0, "amount_tax": 14040.0, "amount_total": 92040.0,
                   "user_id": [2, "Ravi Kumar"], "notes": False, "order_line": [612], "receipt_status": False, "invoice_status": "no",
                   "write_date": _ts(120), "create_date": _ts(700)},

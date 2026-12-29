@@ -19,6 +19,8 @@ from cryptography.fernet import Fernet, InvalidToken
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
+from guard import client_ip
+
 CATEGORIES = ["email", "hosting", "domain", "financial", "software", "other"]
 TWO_FA_METHODS = ["authenticator_app", "sms", "backup_codes", "none"]
 DEFAULT_ROTATION_DAYS = 90
@@ -56,7 +58,7 @@ def master_key() -> tuple:
                 fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
                 with os.fdopen(fd, "w") as f:
                     f.write(key + "\n")
-                logger.warning("VAULT_MASTER_KEY is not set — generated a new master key at %s. Back this file up: "
+                logger.warning("VAULT_MASTER_KEY is not set. Generated a new master key at %s. Back this file up: "
                                "without it, secrets saved in Settings and Company logins can't be read.", path)
             except FileExistsError:            # another worker created it first
                 key = path.read_text().strip()
@@ -115,6 +117,12 @@ class VaultUpdate(BaseModel):
     owner: Optional[str] = None
     url: Optional[str] = None
     rotation_days: Optional[int] = None
+
+
+def web_link(v: Optional[str]) -> str:
+    """Only a web address can be opened from the list (a "javascript:" link would have run)."""
+    v = (v or "").strip()
+    return v if not v or re.match(r"^https?://", v, re.I) else f"https://{v}" if re.match(r"^[\w-]+(\.[\w-]+)+([/?#:].*)?$", v) else ""
 
 
 class VaultConfigIn(BaseModel):
@@ -183,8 +191,8 @@ def create_router(db, require_role, create_audit_log):
 
     async def _log(doc_id: ObjectId, user: Dict[str, Any], action: str, request: Request, details: Dict[str, Any] | None = None):
         entry = {"user_id": user["id"], "user_name": user.get("name"), "action": action, "timestamp": _now(),
-                 "ip": request.client.host if request.client else None}
-        await db.credential_vault.update_one({"_id": doc_id}, {"$push": {"access_log": entry}})
+                 "ip": client_ip(request)}
+        await db.credential_vault.update_one({"_id": doc_id}, {"$push": {"access_log": {"$each": [entry], "$slice": -500}}})
         await _audit(user, action, str(doc_id), details)
 
     async def sync_rotation_alerts() -> int:
@@ -193,7 +201,7 @@ def create_router(db, require_role, create_audit_log):
         days = await _rotation_days()
         now = datetime.now(timezone.utc)
         week = now.strftime("%G-W%V")
-        admins = [u async for u in db.users.find({"role": "admin", "is_active": {"$ne": False}}, {"_id": 1})]
+        admins = [u async for u in db.users.find({"role": "admin", "active": {"$ne": False}}, {"_id": 1})]
         created = 0
         async for doc in db.credential_vault.find({}):
             rs = rotation_state(doc, days, now)
@@ -209,8 +217,8 @@ def create_router(db, require_role, create_audit_log):
                                                    "status": "pending", "notify_at": now.isoformat(), "created_at": now.isoformat(), "created_by": "system",
                                                    "link": "/dashboard/vault",
                                                    "title": f"Password rotation overdue: {doc.get('service_name')}",
-                                                   "message": (f"{doc.get('account_identifier')} · {rs['days_overdue']} day(s) past its {rs['rotation_days']}-day interval" if rs["days_overdue"] is not None
-                                                               else f"{doc.get('account_identifier')} · never rotated (interval {rs['rotation_days']} days)")})
+                                                   "message": (f"{doc.get('account_identifier')}, {rs['days_overdue']} day(s) past its {rs['rotation_days']}-day interval" if rs["days_overdue"] is not None
+                                                               else f"{doc.get('account_identifier')}, never rotated (interval {rs['rotation_days']} days)")})
                 created += 1
         return created
 
@@ -245,7 +253,7 @@ def create_router(db, require_role, create_audit_log):
             "encryption": {"scheme": "Fernet (AES-128-CBC + HMAC-SHA256)",
                            "key_source": {"env": "VAULT_MASTER_KEY env", "file": f"key file {key_file()}"}.get(master_key()[1], "not set"),
                            "configured": bool(master_key()[0]),
-                           "limitations": "No envelope encryption, no automatic key rotation, no HSM — rotate VAULT_MASTER_KEY manually by re-encrypting all records."},
+                           "limitations": "No envelope encryption, no automatic key rotation, no HSM. Rotate VAULT_MASTER_KEY manually by re-encrypting all records."},
         }
 
     @router.put("/vault/config")
@@ -267,7 +275,7 @@ def create_router(db, require_role, create_audit_log):
             raise HTTPException(status_code=400, detail="service_name, account_identifier and password are required")
         if payload.rotation_days is not None and payload.rotation_days < 1:
             raise HTTPException(status_code=400, detail="rotation_days must be at least 1")
-        doc = payload.dict()
+        doc = {**payload.dict(), "url": web_link(payload.url)}
         doc["password_encrypted"] = encrypt_secret(doc.pop("password"))
         doc.update({"created_by": user["id"], "created_at": _now(), "last_updated": _now(), "last_rotated": _now(), "access_log": []})
         res = await db.credential_vault.insert_one(doc)
@@ -283,6 +291,8 @@ def create_router(db, require_role, create_audit_log):
             raise HTTPException(status_code=400, detail=f"category must be one of {CATEGORIES}")
         if "two_fa_method" in changes and changes["two_fa_method"] not in TWO_FA_METHODS:
             raise HTTPException(status_code=400, detail=f"two_fa_method must be one of {TWO_FA_METHODS}")
+        if "url" in changes:
+            changes["url"] = web_link(changes["url"])
         unset: Dict[str, str] = {}
         if "rotation_days" in changes:
             if changes["rotation_days"] == 0:      # 0 = "use company default"

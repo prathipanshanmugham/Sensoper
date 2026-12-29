@@ -5,7 +5,7 @@ import requests
 from http_env import require_server, throwaway_password, TEST_ADMIN_EMAIL, TEST_MANAGER_EMAIL, TEST_MANAGER_PASSWORD, TEST_STAFF_EMAIL, TEST_STAFF_PASSWORD  # noqa: E402,F401
 _SERVER_URL, TEST_ADMIN_PASSWORD = require_server(manager=False, staff=False)
 
-BASE = os.environ.get("REACT_APP_BACKEND_URL", "https://solar-ops-management.preview.emergentagent.com").rstrip("/")
+BASE = os.environ.get("REACT_APP_BACKEND_URL", "http://127.0.0.1:1").rstrip("/")
 
 
 @pytest.fixture(scope="module")

@@ -4,7 +4,6 @@ others flat fallback) and a representative pincode set.
 Loaded by /api/calculate/seed-defaults endpoint.
 """
 from __future__ import annotations
-from datetime import datetime, timezone
 
 
 DEFAULT_DISCOMS = [

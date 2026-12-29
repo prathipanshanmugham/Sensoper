@@ -60,7 +60,7 @@ async function company() {
 
 // ───────────────────────────── read-only report ─────────────────────────────
 function ReportView({ r, info }) {
-  const name = (id, fb) => (id && info?.[id] ? `${info[id].customer} · ${info[id].reference_number}` : fb || '—');
+  const name = (id, fb) => (id && info?.[id] ? `${info[id].customer}, ${info[id].reference_number}` : fb || '—');
   const paid = (r.payments || []).reduce((s, p) => s + (Number(p.amount) || 0), 0);
   const leads = r.leads || {};
   const block = (title, children) => <div className="space-y-2"><h4 className="text-xs font-semibold text-slate-400">{title}</h4>{children}</div>;
@@ -73,15 +73,15 @@ function ReportView({ r, info }) {
       </div>
       {(r.site_work || []).length > 0 && block('Sites worked on', <ul className="space-y-2">{r.site_work.map((w, i) => (
         <li key={i} className="rounded-lg border border-slate-200 p-3"><p className="font-medium text-slate-900">{name(w.project_id)}</p>
-          <p className="text-slate-700">{w.work_done || '—'}{w.progress_pct != null && <span className="text-slate-500"> · {w.progress_pct}%</span>}{w.crew_count ? <span className="text-slate-500"> · crew {w.crew_count}</span> : null}</p>
+          <p className="text-slate-700">{w.work_done || '—'}{w.progress_pct != null && <span className="text-slate-500">, {w.progress_pct}%</span>}{w.crew_count ? <span className="text-slate-500">, crew {w.crew_count}</span> : null}</p>
           {w.issues && <p className="mt-1 text-red-700">Problem: {w.issues}</p>}</li>))}</ul>)}
       {LEADS.some(([k]) => Number(leads[k]) > 0) && block('Leads & sales', <div className="grid grid-cols-3 gap-2">{LEADS.map(([k, l]) => <div key={k} className="rounded-lg border border-slate-200 px-2 py-1.5"><p className="text-[11px] text-slate-500">{l}</p><p className="font-semibold tabular-nums">{leads[k] || 0}</p></div>)}</div>)}
       {(r.payments || []).length > 0 && block('Payments collected', <ul className="divide-y divide-slate-100 rounded-lg border border-slate-200">{r.payments.map((p, i) => (
-        <li key={i} className="flex items-center gap-2 px-3 py-2"><span className="min-w-0 flex-1 truncate">{name(p.project_id, p.customer)}<span className="text-slate-500"> · {(PAY.find(([k]) => k === p.method) || [0, p.method])[1]}{p.reference ? ` · ${p.reference}` : ''}</span></span><span className="font-semibold tabular-nums">{inr(p.amount)}</span></li>))}</ul>)}
+        <li key={i} className="flex items-center gap-2 px-3 py-2"><span className="min-w-0 flex-1 truncate">{name(p.project_id, p.customer)}<span className="text-slate-500">, {(PAY.find(([k]) => k === p.method) || [0, p.method])[1]}{p.reference ? `, ${p.reference}` : ''}</span></span><span className="font-semibold tabular-nums">{inr(p.amount)}</span></li>))}</ul>)}
       {(r.service || []).length > 0 && block('Service visits', <ul className="space-y-2">{r.service.map((s, i) => (
-        <li key={i} className="rounded-lg border border-slate-200 p-3"><p className="font-medium">{name(s.project_id, s.customer)} <span className={`ml-1 text-xs ${s.resolved ? 'text-emerald-700' : 'text-amber-700'}`}>{s.resolved ? 'Fixed' : 'Open'}</span></p><p className="text-slate-700">{s.issue}{s.action ? ` — ${s.action}` : ''}</p></li>))}</ul>)}
+        <li key={i} className="rounded-lg border border-slate-200 p-3"><p className="font-medium">{name(s.project_id, s.customer)} <span className={`ml-1 text-xs ${s.resolved ? 'text-emerald-700' : 'text-amber-700'}`}>{s.resolved ? 'Fixed' : 'Open'}</span></p><p className="text-slate-700">{s.issue}{s.action ? `: ${s.action}` : ''}</p></li>))}</ul>)}
       {[['What went well', r.highlights], ['Problems / help needed', r.issues], ["Tomorrow's plan", r.tomorrow_plan]].filter(([, v]) => v).map(([t, v]) => block(t, <p className="whitespace-pre-wrap text-slate-700">{v}</p>))}
-      {(r.hours_worked || r.km_travelled) && <p className="text-xs text-slate-500">{r.hours_worked ? `${r.hours_worked} hours worked` : ''}{r.hours_worked && r.km_travelled ? ' · ' : ''}{r.km_travelled ? `${r.km_travelled} km travelled` : ''}</p>}
+      {(r.hours_worked || r.km_travelled) && <p className="text-xs text-slate-500">{r.hours_worked ? `${r.hours_worked} hours worked` : ''}{r.hours_worked && r.km_travelled ? ', ' : ''}{r.km_travelled ? `${r.km_travelled} km travelled` : ''}</p>}
     </div>
   );
 }
@@ -101,7 +101,7 @@ function ReportSheet({ open, onOpenChange, reportId, onReviewed, canReview }) {
     catch { toast.error('Could not save the review'); } finally { setBusy(false); }
   };
   const pdf = async () => {
-    try { await generateDailyReportPDF({ reports: [r], projectInfo: r.project_info, companyProfile: await company(), title: `Daily report — ${r.user_name}`, filename: `Daily-report-${r.user_name.replace(/\s+/g, '-')}-${r.date}.pdf` }); }
+    try { await generateDailyReportPDF({ reports: [r], projectInfo: r.project_info, companyProfile: await company(), title: `Daily report: ${r.user_name}`, filename: `Daily-report-${r.user_name.replace(/\s+/g, '-')}-${r.date}.pdf` }); }
     catch (e) { console.error(e); toast.error('Could not create the PDF'); }
   };
   return (
@@ -178,7 +178,7 @@ function MyReport({ date, projects }) {
     try {
       const r = await dailyReportsAPI.saveMine(date, toPayload(form, submit));
       setMeta(r.data); setForm(toForm(r.data)); setDirty(false);
-      toast.success(submit ? 'Report submitted — thank you!' : 'Draft saved');
+      toast.success(submit ? 'Report submitted. Thank you!' : 'Draft saved');
     } catch (e) { toast.error(errText(e, 'Could not save')); }
     finally { setSaving(false); }
   };
@@ -187,7 +187,7 @@ function MyReport({ date, projects }) {
     try {
       const r = (await dailyReportsAPI.mine(date)).data;
       if (!r.exists) { toast.error('Save the report first'); return; }
-      await generateDailyReportPDF({ reports: [r], projectInfo: r.project_info, companyProfile: await company(), title: `Daily report — ${r.user_name}`, filename: `Daily-report-${r.date}.pdf` });
+      await generateDailyReportPDF({ reports: [r], projectInfo: r.project_info, companyProfile: await company(), title: `Daily report: ${r.user_name}`, filename: `Daily-report-${r.date}.pdf` });
     } catch (e) { console.error(e); toast.error('Could not create the PDF'); }
   };
 
@@ -195,8 +195,8 @@ function MyReport({ date, projects }) {
   const leadTotal = LEADS.reduce((s, [k]) => s + (Number(form.leads[k]) || 0), 0);
   const summaries = {
     site: form.site_work.length ? `${form.site_work.length} site${form.site_work.length > 1 ? 's' : ''}` : '',
-    leads: leadTotal ? `${form.leads.total_leads} new · ${form.leads.conversions} won` : '',
-    pay: form.payments.length ? `${form.payments.length} payment${form.payments.length > 1 ? 's' : ''} · ${inr(paid)}` : '',
+    leads: leadTotal ? `${form.leads.total_leads} new, ${form.leads.conversions} won` : '',
+    pay: form.payments.length ? `${form.payments.length} payment${form.payments.length > 1 ? 's' : ''}, ${inr(paid)}` : '',
     service: form.service.length ? `${form.service.length} visit${form.service.length > 1 ? 's' : ''}` : '',
     wrap: form.tomorrow_plan || form.highlights || form.issues ? 'Filled in' : '',
   };
@@ -207,7 +207,7 @@ function MyReport({ date, projects }) {
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2 text-sm">
         <ReportStatus status={status} />
-        {status === 'submitted' && <span className="text-slate-500">at {timeOf(meta.submitted_at)} · you can still make changes</span>}
+        {status === 'submitted' && <span className="text-slate-500">at {timeOf(meta.submitted_at)}, you can still make changes</span>}
         {status === 'draft' && <span className="text-slate-500">Saved, but your manager can't see it as final until you submit.</span>}
         {status === 'not_started' && <span className="text-slate-500">Fill in what applies to your day. Empty sections are skipped.</span>}
         {dirty && <span className="font-medium text-amber-700">· Unsaved changes</span>}
@@ -252,8 +252,9 @@ function MyReport({ date, projects }) {
         </div>
       </Section>
 
-      <Section n={3} title="Payments collected" hint="Money received from customers today" summary={summaries.pay} open={open.pay} onToggle={() => setOpen((o) => ({ ...o, pay: !o.pay }))} testid="dr-section-pay">
+      <Section n={3} title="Payments collected" hint="A note for your manager" summary={summaries.pay} open={open.pay} onToggle={() => setOpen((o) => ({ ...o, pay: !o.pay }))} testid="dr-section-pay">
         <div className="space-y-4">
+          <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-950">This is only a note. For the money to count, enter it on the project or under Accounts, Money received.</p>
           {form.payments.map((p, i) => (
             <div key={i} className="space-y-3 rounded-lg border border-slate-200 bg-slate-50/60 p-3" data-testid={`dr-pay-row-${i}`}>
               <div className="flex gap-2">
@@ -297,7 +298,7 @@ function MyReport({ date, projects }) {
       <Section n={5} title="Wrap-up" hint="How the day went and what's next" summary={summaries.wrap} open={open.wrap} onToggle={() => setOpen((o) => ({ ...o, wrap: !o.wrap }))} testid="dr-section-wrap">
         <div className="space-y-3">
           <Field label="What went well"><textarea value={form.highlights} onChange={(e) => set({ highlights: e.target.value })} placeholder="Wins, good feedback, things finished" className={textareaCls} id="dr-highlights" /></Field>
-          <Field label="Problems / help needed"><textarea value={form.issues} onChange={(e) => set({ issues: e.target.value })} placeholder="Anything blocking you — material short, customer not available, approvals pending" className={textareaCls} id="dr-issues" /></Field>
+          <Field label="Problems / help needed"><textarea value={form.issues} onChange={(e) => set({ issues: e.target.value })} placeholder="Anything blocking you: material short, customer not available, approvals pending" className={textareaCls} id="dr-issues" /></Field>
           <Field label="Tomorrow's plan"><textarea value={form.tomorrow_plan} onChange={(e) => set({ tomorrow_plan: e.target.value })} placeholder="Where you'll be and what you'll do" className={textareaCls} id="dr-tomorrow" data-testid="dr-tomorrow" /></Field>
           <div className="grid grid-cols-2 gap-3">
             <Field label="Hours worked"><input inputMode="decimal" value={form.hours_worked} onChange={(e) => set({ hours_worked: e.target.value.replace(/[^\d.]/g, '') })} placeholder="e.g. 9" className={inputCls} /></Field>
@@ -340,7 +341,7 @@ function PersonRow({ r, onOpen }) {
       <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-slate-100 text-sm font-semibold text-slate-600">{(r.name || '?').charAt(0).toUpperCase()}</span>
       <span className="min-w-0 flex-1">
         <span className="block truncate text-sm font-medium text-slate-900">{r.name} {r.reviewed && <span className="ml-1 text-xs font-normal text-emerald-700">· reviewed</span>}</span>
-        <span className="block truncate text-xs text-slate-500">{r.totals ? `${r.totals.projects} site${r.totals.projects === 1 ? '' : 's'} · ${r.totals.leads} leads · ${inr(r.totals.payments)} collected` : <span className="capitalize">{r.role}</span>}{r.submitted_at ? ` · ${timeOf(r.submitted_at)}` : ''}</span>
+        <span className="block truncate text-xs text-slate-500">{r.totals ? `${r.totals.projects} site${r.totals.projects === 1 ? '' : 's'}, ${r.totals.leads} leads, ${inr(r.totals.payments)} collected` : <span className="capitalize">{r.role}</span>}{r.submitted_at ? `, ${timeOf(r.submitted_at)}` : ''}</span>
       </span>
       <ReportStatus status={r.status} />
     </button>
@@ -388,18 +389,19 @@ function TeamView({ date }) {
     setBusy(true);
     try {
       const r = (await dailyReportsAPI.list({ date_from: date, date_to: date })).data;
-      const missing = data.rows.filter((x) => x.status === 'missing' && x.required !== false).map((x) => x.name);
-      await generateDailyReportPDF({ reports: r.reports, projectInfo: r.project_info, companyProfile: await company(), title: `Team daily report — ${fullDate(date)}`, filename: `Team-daily-report-${date}.pdf`, missing });
+      const missing = data.rows.filter((x) => x.status === 'missing' && x.required !== false && !x.day_off).map((x) => x.name);
+      await generateDailyReportPDF({ reports: r.reports, projectInfo: r.project_info, companyProfile: await company(), title: `Team daily report: ${fullDate(date)}`, filename: `Team-daily-report-${date}.pdf`, missing });
     } catch (e) { console.error(e); toast.error('Could not create the PDF'); } finally { setBusy(false); }
   };
   const rangePdf = async (from, to) => {
     const r = (await dailyReportsAPI.list({ date_from: from, date_to: to, limit: 1000 })).data;
-    await generateDailyReportPDF({ reports: r.reports, projectInfo: r.project_info, companyProfile: await company(), title: `Team daily reports — ${dayLabel(from)} to ${dayLabel(to)}`, filename: `Team-daily-reports-${from}-to-${to}.pdf` });
+    await generateDailyReportPDF({ reports: r.reports, projectInfo: r.project_info, companyProfile: await company(), title: `Team daily reports: ${dayLabel(from)} to ${dayLabel(to)}`, filename: `Team-daily-reports-${from}-to-${to}.pdf` });
   };
 
   if (!data) return <div className="flex justify-center py-20"><Loader2 className="h-6 w-6 animate-spin text-emerald-600" /></div>;
   const { counts, rows } = data;
-  const expected = rows.filter((r) => r.required !== false || r.status !== 'missing');
+  const owes = (r) => r.required !== false && !r.day_off;
+  const expected = rows.filter((r) => owes(r) || r.status !== 'missing'), away = rows.filter((r) => r.required !== false && r.day_off && r.status === 'missing');
   const optional = rows.filter((r) => r.required === false && r.status === 'missing');
   return (
     <div className="space-y-4">
@@ -410,11 +412,12 @@ function TeamView({ date }) {
       </div>
       <ul className="overflow-hidden rounded-xl border border-slate-200 bg-white divide-y divide-slate-100" data-testid="team-list">
         {expected.map((r) => <li key={r.user_id}><PersonRow r={r} onOpen={setOpenId} /></li>)}
-        {expected.length === 0 && <li className="px-4 py-5 text-center text-sm text-slate-400">Nobody needs to send a report today.</li>}
+        {expected.length === 0 && <li className="px-4 py-5 text-center text-sm text-slate-500">{data.holiday ? `Holiday: ${data.holiday}. ` : ''}Nobody needs to send a report on this day.</li>}
       </ul>
+      {away.length > 0 && <p className="px-1 text-xs text-slate-500" data-testid="team-away">Day off or leave: {away.map((r) => r.name).join(', ')}</p>}
       {optional.length > 0 && (
         <div data-testid="team-optional">
-          <p className="mb-1 flex items-center gap-1.5 px-1 text-[11px] font-semibold text-slate-500"><UserMinus className="h-3.5 w-3.5" />Don’t need to report · {optional.length}</p>
+          <p className="mb-1 flex items-center gap-1.5 px-1 text-[11px] font-semibold text-slate-500"><UserMinus className="h-3.5 w-3.5" />Don’t need to report, {optional.length}</p>
           <p className="px-1 text-xs text-slate-500">{optional.map((r) => r.name).join(', ')}</p>
         </div>
       )}
@@ -440,7 +443,7 @@ function HistoryView({ isMgr }) {
   const rangePdf = async (from, to) => {
     const r = (await dailyReportsAPI.list({ date_from: from, date_to: to, user_id: person || undefined, limit: 1000 })).data;
     const who = person ? people.find(([id]) => id === person)?.[1] : (isMgr ? 'Team' : r.reports[0]?.user_name || 'My');
-    await generateDailyReportPDF({ reports: r.reports, projectInfo: r.project_info, companyProfile: await company(), title: `${who} daily reports — ${dayLabel(from)} to ${dayLabel(to)}`, filename: `Daily-reports-${from}-to-${to}.pdf` });
+    await generateDailyReportPDF({ reports: r.reports, projectInfo: r.project_info, companyProfile: await company(), title: `${who} daily reports: ${dayLabel(from)} to ${dayLabel(to)}`, filename: `Daily-reports-${from}-to-${to}.pdf` });
   };
   if (!rows) return <div className="flex justify-center py-20"><Loader2 className="h-6 w-6 animate-spin text-emerald-600" /></div>;
   return (
@@ -457,7 +460,7 @@ function HistoryView({ isMgr }) {
             <li key={r.id}>
               <button type="button" onClick={() => setOpenId(r.id)} className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-slate-50">
                 <span className="w-16 shrink-0 text-sm font-semibold text-slate-900">{dayLabel(r.date)}</span>
-                <span className="min-w-0 flex-1 truncate text-xs text-slate-500">{isMgr && <b className="font-medium text-slate-700">{r.user_name} · </b>}{r.totals.projects} sites · {r.totals.leads} leads · {inr(r.totals.payments)}{r.site_work?.[0] && info[r.site_work[0].project_id] ? ` · ${info[r.site_work[0].project_id].customer}` : ''}</span>
+                <span className="min-w-0 flex-1 truncate text-xs text-slate-500">{isMgr && <b className="font-medium text-slate-700">{r.user_name}, </b>}{r.totals.projects} sites, {r.totals.leads} leads, {inr(r.totals.payments)}{r.site_work?.[0] && info[r.site_work[0].project_id] ? `, ${info[r.site_work[0].project_id].customer}` : ''}</span>
                 <ReportStatus status={r.status} />
               </button>
             </li>

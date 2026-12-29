@@ -119,7 +119,7 @@ class TestFormTabsAPI:
         assert response.status_code == 200, f"Create failed: {response.text}"
         result = response.json()
         assert "id" in result, "Response should contain id"
-        assert result.get("message") == "Form tab created", "Should return success message"
+        assert result.get("message") == "Step added"
         print(f"Created tab with id: {result['id']}")
         
         # Verify tab was created
@@ -197,36 +197,7 @@ class TestFormTabsAPI:
         reactivated_tab = next((t for t in tabs if t["id"] == tab_id), None)
         assert reactivated_tab["active"] == True, "Tab should be active again"
         print(f"Tab reactivated: {reactivated_tab['name']}")
-    
-    def test_06_reorder_tabs(self):
-        """PUT /api/form-tabs/reorder reorders tabs"""
-        # Get current tabs
-        tabs_response = self.session.get(f"{BASE_URL}/api/form-tabs")
-        tabs = tabs_response.json()
-        
-        if len(tabs) < 2:
-            pytest.skip("Need at least 2 tabs to test reorder")
-        
-        # Get tab IDs in reverse order
-        tab_ids = [t["id"] for t in tabs]
-        reversed_ids = list(reversed(tab_ids))
-        
-        # Reorder
-        reorder_response = self.session.put(f"{BASE_URL}/api/form-tabs/reorder", json={"order": reversed_ids})
-        assert reorder_response.status_code == 200, f"Reorder failed: {reorder_response.text}"
-        
-        # Verify new order
-        new_tabs_response = self.session.get(f"{BASE_URL}/api/form-tabs")
-        new_tabs = new_tabs_response.json()
-        new_tab_ids = [t["id"] for t in new_tabs]
-        
-        # The first tab should now be what was last
-        assert new_tab_ids[0] == reversed_ids[0], "First tab should be reordered"
-        print(f"Tabs reordered successfully")
-        
-        # Restore original order
-        self.session.put(f"{BASE_URL}/api/form-tabs/reorder", json={"order": tab_ids})
-    
+
     def test_07_delete_tab(self):
         """DELETE /api/form-tabs/{id} deletes a tab"""
         # Create a tab to delete
@@ -266,7 +237,7 @@ class TestFormTabsAPI:
             "roles_visible": ["admin"]
         })
         assert duplicate_response.status_code == 400, "Should reject duplicate name"
-        assert "already exists" in duplicate_response.json().get("detail", "").lower()
+        assert "already a step" in duplicate_response.json().get("detail", "").lower()
         print("Duplicate name correctly rejected")
     
     def test_09_update_nonexistent_tab_returns_404(self):

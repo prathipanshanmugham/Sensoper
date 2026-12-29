@@ -10,6 +10,9 @@ from bson import ObjectId
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
+from dates import days_between, ist_day
+from project_numbers import FIELDS, installed_day, is_won, project_price, won_day
+
 
 class TeamCreate(BaseModel):
     name: str
@@ -53,40 +56,18 @@ def _clean(d: Dict[str, Any]) -> Dict[str, Any]:
     return d
 
 
-def _project_revenue(p: Dict[str, Any]) -> float:
-    try:
-        return float(((p.get("cost_estimation") or {}).get("total_cost")) or 0)
-    except (TypeError, ValueError):
-        return 0.0
-
-
 def compute_team_performance(projects: List[Dict[str, Any]]) -> Dict[str, Any]:
-    """Pure: projects → handled / completed / on-time % / revenue / avg days to complete."""
-    handled = len(projects)
-    completed = [p for p in projects if p.get("status") == "completed"]
-    on_time = 0
-    durations = []
-    for p in completed:
-        due = p.get("installation_date")
-        done = p.get("completed_at") or p.get("updated_at")
-        if due and done and str(done)[:10] <= str(due)[:10]:
-            on_time += 1
-        try:
-            start = datetime.fromisoformat(str(p.get("created_at")).replace("Z", "+00:00"))
-            end = datetime.fromisoformat(str(done).replace("Z", "+00:00"))
-            durations.append(max((end - start).days, 0))
-        except (TypeError, ValueError):
-            pass
-    active = sum(1 for p in projects if p.get("status") not in ("completed", "cancelled", "lost"))
+    """Pure: projects → handled / completed / on-time % / value / days from the order to a running plant. A quotation that isn't
+    won yet is no work for a crew, so only won projects count."""
+    work = [p for p in projects if is_won(p)]
+    done = [p for p in work if p.get("status") == "completed"]
+    dated = [p for p in done if ist_day(p.get("installation_date")) and installed_day(p)]
+    days = [days_between(won_day(p), installed_day(p)) for p in done if won_day(p) and installed_day(p)]
     return {
-        "projects_handled": handled,
-        "projects_active": active,
-        "projects_completed": len(completed),
-        "completion_rate_pct": round(len(completed) / handled * 100, 1) if handled else 0,
-        "on_time_pct": round(on_time / len(completed) * 100, 1) if completed else None,
-        "avg_days_to_complete": round(sum(durations) / len(durations), 1) if durations else None,
-        "revenue_handled": round(sum(_project_revenue(p) for p in projects), 2),
-        "revenue_completed": round(sum(_project_revenue(p) for p in completed), 2),
+        "projects_handled": len(work), "projects_active": len(work) - len(done), "projects_completed": len(done), "completion_rate_pct": round(len(done) / len(work) * 100, 1) if work else 0,
+        "on_time_pct": round(sum(1 for p in dated if installed_day(p) <= ist_day(p["installation_date"])) / len(dated) * 100, 1) if dated else None,
+        "avg_days_to_complete": round(sum(max(d, 0) for d in days) / len(days), 1) if days else None,
+        "revenue_handled": round(sum(project_price(p) for p in work), 2), "revenue_completed": round(sum(project_price(p) for p in done), 2),
     }
 
 
@@ -97,8 +78,8 @@ def create_router(db, get_current_user, require_role, create_audit_log):
         valid = [ObjectId(i) for i in ids if ObjectId.is_valid(i)]
         if not valid:
             return {}
-        docs = await db.users.find({"_id": {"$in": valid}}, {"name": 1, "email": 1, "role": 1}).to_list(500)
-        return {str(u["_id"]): {"id": str(u["_id"]), "name": u.get("name"), "email": u.get("email"), "role": u.get("role")} for u in docs}
+        docs = await db.users.find({"_id": {"$in": valid}}, {"name": 1, "email": 1, "role": 1, "active": 1}).to_list(500)
+        return {str(u["_id"]): {"id": str(u["_id"]), "name": u.get("name"), "email": u.get("email"), "role": u.get("role"), "left": u.get("active") is False} for u in docs}
 
     async def _team_out(t: Dict[str, Any], with_perf: bool = False) -> Dict[str, Any]:
         out = _clean(t)
@@ -109,8 +90,7 @@ def create_router(db, get_current_user, require_role, create_audit_log):
         out["members"] = [users[i] for i in out.get("member_user_ids") or [] if i in users]
         out["lead"] = users.get(out.get("lead_user_id") or "")
         out["member_count"] = len(out["members"])
-        projects = await db.projects.find({"team_ids": out["id"]}, {"status": 1, "installation_date": 1, "completed_at": 1,
-                                                                       "updated_at": 1, "created_at": 1, "cost_estimation.total_cost": 1}).to_list(5000)
+        projects = await db.projects.find({"team_ids": out["id"], "deleted_at": {"$exists": False}}, FIELDS).to_list(None)
         out["performance"] = compute_team_performance(projects)
         return out
 
@@ -158,11 +138,10 @@ def create_router(db, get_current_user, require_role, create_audit_log):
         if not t:
             raise HTTPException(status_code=404, detail="Team not found")
         out = await _team_out(t)
-        projects = await db.projects.find({"team_ids": team_id}, {"reference_number": 1, "customer.name": 1, "status": 1,
-                                                                    "installation_date": 1, "cost_estimation.total_cost": 1, "created_at": 1}).sort("created_at", -1).to_list(500)
+        projects = await db.projects.find({"team_ids": team_id, "deleted_at": {"$exists": False}}, FIELDS).sort("created_at", -1).to_list(None)
         out["projects"] = [{"id": str(p["_id"]), "reference_number": p.get("reference_number"), "customer_name": (p.get("customer") or {}).get("name"),
                             "status": p.get("status"), "installation_date": p.get("installation_date"),
-                            "total_cost": _project_revenue(p), "created_at": p.get("created_at")} for p in projects]
+                            "total_cost": project_price(p), "created_at": p.get("created_at")} for p in projects]
         return out
 
     @router.put("/internal-teams/{team_id}")
@@ -172,12 +151,13 @@ def create_router(db, get_current_user, require_role, create_audit_log):
         existing = await db.internal_teams.find_one({"_id": oid})
         if not existing:
             raise HTTPException(status_code=404, detail="Team not found")
-        changes = {k: v for k, v in payload.model_dump().items() if v is not None}
+        # the lead and the branch can be emptied again
+        changes = {k: v for k, v in payload.model_dump(exclude_unset=True).items() if v is not None or k in ("lead_user_id", "location_id")}
         if "name" in changes:
             changes["name"] = changes["name"].strip()
             if not changes["name"]:
                 raise HTTPException(status_code=400, detail="Team name is required")
-            dup = await db.internal_teams.find_one({"_id": {"$ne": oid}, "name": {"$regex": f"^{changes['name']}$", "$options": "i"}})
+            dup = await db.internal_teams.find_one({"_id": {"$ne": oid}, "name": {"$regex": f"^{re.escape(changes['name'])}$", "$options": "i"}})
             if dup:
                 raise HTTPException(status_code=400, detail=f"A team named '{changes['name']}' already exists")
         if "status" in changes and changes["status"] not in ("active", "inactive"):
@@ -194,9 +174,9 @@ def create_router(db, get_current_user, require_role, create_audit_log):
         existing = await db.internal_teams.find_one({"_id": oid})
         if not existing:
             raise HTTPException(status_code=404, detail="Team not found")
-        live = await db.projects.count_documents({"team_ids": team_id, "status": {"$nin": ["completed", "cancelled", "lost"]}})
+        live = await db.projects.count_documents({"team_ids": team_id, "status": {"$nin": ["completed", "rejected"]}, "deleted_at": {"$exists": False}})
         if live:
-            raise HTTPException(status_code=409, detail=f"Cannot delete: team is assigned to {live} open project(s) — reassign them first")
+            raise HTTPException(status_code=409, detail=f"This team has {live} open project{'s' if live != 1 else ''}. Give them to another team first, or make this one inactive.")
         await db.internal_teams.delete_one({"_id": oid})
         await db.projects.update_many({"team_ids": team_id}, {"$pull": {"team_ids": team_id}})
         await create_audit_log(user["id"], user["name"], "team_deleted", "internal_team", team_id, old_data=_clean(existing))
@@ -226,10 +206,10 @@ def create_router(db, get_current_user, require_role, create_audit_log):
         valid = [ObjectId(i) for i in wanted if ObjectId.is_valid(i)]
         found = await db.internal_teams.find({"_id": {"$in": valid}}).to_list(100) if valid else []
         if len(found) != len(wanted):
-            raise HTTPException(status_code=400, detail="One or more team ids are unknown")
-        inactive = [t["name"] for t in found if t.get("status") == "inactive"]
+            raise HTTPException(status_code=400, detail="A team you chose isn't there any more. Reload the page.")
+        inactive = [t["name"] for t in found if t.get("status") == "inactive" and str(t["_id"]) not in (p.get("team_ids") or [])]          # one already on it may stay
         if inactive:
-            raise HTTPException(status_code=400, detail=f"Inactive team(s) cannot take projects: {', '.join(inactive)}")
+            raise HTTPException(status_code=400, detail=f"{', '.join(inactive)} isn't used any more, so it can't take new projects")
         await db.projects.update_one({"_id": oid}, {"$set": {"team_ids": wanted, "team_notes": payload.notes, "teams_updated_at": _now()}})
         await create_audit_log(user["id"], user["name"], "project_teams_set", "project", project_id,
                                old_data={"team_ids": p.get("team_ids") or []}, new_data={"team_ids": wanted})

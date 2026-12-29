@@ -1,266 +1,64 @@
-import { useEffect, useState, useCallback } from 'react';
-import { subsidyAPI } from '../utils/api';
-import { Card, CardContent, CardHeader, CardTitle } from './ui/card';
-import { Button } from './ui/button';
-import { Badge } from './ui/badge';
-import { Input } from './ui/input';
-import { Label } from './ui/label';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select';
-import { Textarea } from './ui/textarea';
-import { Loader2, IndianRupee, CheckCircle2, Clock, XCircle, FileCheck, Save } from 'lucide-react';
-
-import { errText } from './kit/PageBits';
+/* The subsidy application of a project, step by step. Moving a step fills in its date and amount; "Change" corrects them. */
+import { useCallback, useEffect, useState } from 'react';
+import { Check, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
-import { localDate } from '../lib/format';
-const STATUS_STEPS = [
-  { key: 'eligible',       label: 'Eligible',       color: 'bg-slate-200 text-slate-700', border: 'border-slate-300', icon: CheckCircle2 },
-  { key: 'applied',        label: 'Applied',        color: 'bg-blue-100 text-blue-700',    border: 'border-blue-300',  icon: FileCheck },
-  { key: 'under_review',   label: 'Under Review',   color: 'bg-amber-100 text-amber-700',  border: 'border-amber-300', icon: Clock },
-  { key: 'approved',       label: 'Approved',       color: 'bg-emerald-100 text-emerald-700', border: 'border-emerald-300', icon: CheckCircle2 },
-  { key: 'disbursed',      label: 'Disbursed',      color: 'bg-emerald-200 text-emerald-800', border: 'border-emerald-400', icon: IndianRupee },
-];
-const SCHEMES = [
-  { value: 'pm_surya_ghar', label: 'PM Surya Ghar (Rooftop Residential)' },
-  { value: 'pm_kusum_b',    label: 'PM-KUSUM Component B (Standalone Pump)' },
-  { value: 'pm_kusum_c',    label: 'PM-KUSUM Component C (Feeder Solarisation)' },
-  { value: 'state_scheme',  label: 'State Scheme' },
-  { value: 'none',          label: 'Not Applicable' },
-];
-const stepIndex = (s) => STATUS_STEPS.findIndex(st => st.key === s);
+import { subsidyAPI } from '../utils/api';
+import { useAuth } from '../contexts/AuthContext';
+import { Button } from './ui/button';
+import { Card, Field, box, errText, fmtDate, inputCls, todayISO } from './kit/PageBits';
+import { askReason } from './kit/confirm';
+import { money, num } from './accounts/bits';
+import { Facts } from './project/bits';
+
+const STEPS = [['eligible', 'Not applied yet', 'Mark as applied'], ['applied', 'Applied', 'Under review'], ['under_review', 'Under review', 'Mark as approved'], ['approved', 'Approved', 'Mark as paid'], ['disbursed', 'Paid', null]];
+const SCHEMES = [['pm_surya_ghar', 'PM Surya Ghar (homes)'], ['pm_kusum_b', 'PM-KUSUM B (pumps)'], ['pm_kusum_c', 'PM-KUSUM C (feeder)'], ['state_scheme', 'State scheme'], ['none', 'No subsidy']];
+const DATES = [['application_date', 'Applied on'], ['approval_date', 'Approved on'], ['disbursement_date', 'Paid on'], ['discom_inspection_date', 'EB inspection'], ['net_meter_installation_date', 'Net meter fitted']];
+const AMOUNTS = [['eligible_amount', 'Eligible'], ['claimed_amount', 'Applied for'], ['approved_amount', 'Approved'], ['disbursed_amount', 'Paid']];
 
 export default function SubsidyTrackingCard({ projectId }) {
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [editing, setEditing] = useState(false);
-  const [form, setForm] = useState({});
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const r = await subsidyAPI.get(projectId);
-      setData(r.data);
-      setForm({
-        scheme: r.data.scheme || 'pm_surya_ghar',
-        status: r.data.status && r.data.status !== 'not_started' ? r.data.status : 'eligible',
-        eligible_amount: r.data.eligible_amount || 0,
-        claimed_amount: r.data.claimed_amount || 0,
-        approved_amount: r.data.approved_amount || 0,
-        disbursed_amount: r.data.disbursed_amount || 0,
-        application_number: r.data.application_number || '',
-        application_date: r.data.application_date || '',
-        approval_date: r.data.approval_date || '',
-        disbursement_date: r.data.disbursement_date || '',
-        discom_inspection_date: r.data.discom_inspection_date || '',
-        net_meter_installation_date: r.data.net_meter_installation_date || '',
-        rejection_reason: r.data.rejection_reason || '',
-        notes: r.data.notes || '',
-      });
-    } catch (e) { console.error(e); }
-    finally { setLoading(false); }
-  }, [projectId]);
-
+  const { can } = useAuth();
+  const [d, setD] = useState(null);
+  const [f, setF] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const load = useCallback(() => subsidyAPI.get(projectId).then((r) => setD(r.data)).catch(() => setD({ status: 'not_started' })), [projectId]);
   useEffect(() => { load(); }, [load]);
-
-  const save = async () => {
-    setSaving(true);
-    try {
-      const payload = { project_id: projectId, ...form };
-      // Blank strings → null so backend doesn't compute weird days_to_disburse
-      ['application_date', 'approval_date', 'disbursement_date', 'discom_inspection_date', 'net_meter_installation_date'].forEach(k => {
-        if (!payload[k]) delete payload[k];
-      });
-      await subsidyAPI.upsert(payload);
-      setEditing(false);
-      await load();
-    } catch (e) { toast.error(errText(e, 'Save failed')); }
-    finally { setSaving(false); }
-  };
-
-  const advanceTo = async (newStatus) => {
-    setSaving(true);
-    try {
-      const patch = { project_id: projectId, status: newStatus };
-      const today = localDate();
-      if (newStatus === 'applied' && !form.application_date) patch.application_date = today;
-      if (newStatus === 'approved' && !form.approval_date) patch.approval_date = today;
-      if (newStatus === 'disbursed' && !form.disbursement_date) patch.disbursement_date = today;
-      await subsidyAPI.upsert(patch);
-      await load();
-    } catch (e) { toast.error(errText(e, 'Failed')); }
-    finally { setSaving(false); }
-  };
-
-  const reject = async () => {
-    const reason = window.prompt('Rejection reason?');
-    if (!reason) return;
-    setSaving(true);
-    try {
-      await subsidyAPI.upsert({ project_id: projectId, status: 'rejected', rejection_reason: reason });
-      await load();
-    } catch (e) { toast.error('Failed'); }
-    finally { setSaving(false); }
-  };
-
-  if (loading) return (
-    <Card className="border-emerald-200" data-testid="subsidy-card-loading">
-      <CardContent className="p-6 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-emerald-600" /></CardContent>
-    </Card>
-  );
-
-  const current = data?.status && data.status !== 'not_started' ? data.status : 'eligible';
-  const currentIdx = stepIndex(current);
-  const isRejected = current === 'rejected';
-
+  if (!d) return null;
+  const st = d.status === 'not_started' || !d.status ? 'eligible' : d.status, at = STEPS.findIndex(([k]) => k === st), step = STEPS[at];
+  const save = async (patch, ok) => { setBusy(true); try { await subsidyAPI.upsert({ project_id: projectId, ...patch }); if (ok) toast.success(ok); setF(null); await load(); } catch (e) { toast.error(errText(e, 'Could not save')); } finally { setBusy(false); } };
+  const reject = async () => { const reason = await askReason({ title: 'Was the application rejected?', label: 'What reason did they give?', confirmLabel: 'Mark as rejected' }); if (reason) save({ status: 'rejected', rejection_reason: reason }); };
+  const open = () => setF({ scheme: d.scheme || 'pm_surya_ghar', status: st, application_number: d.application_number || '', notes: d.notes || '', ...Object.fromEntries(DATES.map(([k]) => [k, d[k] || ''])), ...Object.fromEntries(AMOUNTS.map(([k]) => [k, d[k] ? String(d[k]) : ''])) });
+  const set = (k) => (e) => setF((x) => ({ ...x, [k]: e.target.value }));
+  const submit = () => save({ scheme: f.scheme, status: f.status, application_number: f.application_number, notes: f.notes, ...Object.fromEntries(DATES.filter(([k]) => f[k] || d[k]).map(([k]) => [k, f[k]])), ...Object.fromEntries(AMOUNTS.map(([k]) => [k, f[k] === '' ? null : num(f[k])])) }, 'Saved');
+  const edit = can('module_projects', 'edit');
+  const worth = d.disbursed_amount || d.approved_amount || d.eligible_amount || d.quoted_amount;
+  if (!worth && st === 'eligible' && !f) return <Card title="Subsidy" testid="subsidy-card" action={edit && <Button variant="ghost" size="sm" className="h-8" onClick={open}>Add one</Button>}><p className="text-sm text-slate-600">No subsidy in this price.</p></Card>;
   return (
-    <Card className="border-emerald-200" data-testid="subsidy-card">
-      <CardHeader className="pb-3 flex flex-row items-center justify-between space-y-0">
-        <CardTitle className="text-lg font-['Outfit'] flex items-center gap-2">
-          <IndianRupee className="h-5 w-5 text-emerald-600" />Subsidy Tracking
-        </CardTitle>
-        <div className="flex gap-2">
-          {!editing && (
-            <Button variant="outline" size="sm" onClick={() => setEditing(true)} className="h-8" data-testid="subsidy-edit-btn">Edit Details</Button>
-          )}
+    <Card title="Subsidy" sub={(SCHEMES.find(([k]) => k === (d.scheme || 'pm_surya_ghar')) || [])[1]} testid="subsidy-card" action={edit && !f && <Button variant="ghost" size="sm" className="h-8 text-slate-600" onClick={open} data-testid="subsidy-edit-btn">Change</Button>}>
+      {!f ? <>
+        <p className="font-['Outfit'] text-xl font-semibold tabular-nums">{money(worth)}<span className="ml-2 font-sans text-sm font-normal text-slate-600">{d.paid_to === 'company' ? 'paid to us' : 'paid to the customer’s bank account'}</span></p>
+        {st === 'rejected' ? <p className="mt-2 rounded-md bg-rose-50 px-3 py-2 text-sm text-rose-900" data-testid="subsidy-rejected-banner">Rejected{d.rejection_reason ? `: ${d.rejection_reason}` : ''}</p> : (
+          <ol className="mt-3 flex gap-1" data-testid="subsidy-timeline">{STEPS.map(([k, l], i) => <li key={k} className="min-w-0 flex-1"><div className={`h-1.5 rounded-full ${i <= at ? 'bg-emerald-600' : 'bg-slate-200'}`} /><p className={`mt-1 flex items-start gap-1 text-[11px] leading-tight ${i === at ? 'font-medium text-slate-900' : 'text-slate-500'}`}>{i < at && <Check className="mt-px h-3 w-3 shrink-0 text-emerald-600" />}{i === 0 ? 'Ready' : l}</p></li>)}</ol>
+        )}
+        <div className="mt-2"><Facts rows={[['Application no.', d.application_number], ...DATES.map(([k, l]) => [l, d[k] && fmtDate(d[k])]), ['Took', d.days_to_disburse != null ? `${d.days_to_disburse} days` : null], ['Note', d.notes]].concat([['Now', st === 'eligible' ? 'Not applied yet' : null]])} /></div>
+        {edit && <div className="mt-3 flex flex-wrap gap-2">
+          {step && step[2] && <Button className="h-10" disabled={busy} onClick={() => save({ status: STEPS[at + 1][0] })} data-testid="subsidy-next">{busy && <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />}{step[2]}</Button>}
+          {at > 0 && st !== 'disbursed' && <Button variant="ghost" className="h-10 text-rose-700" disabled={busy} onClick={reject}>Rejected</Button>}
+          {st === 'rejected' && <Button variant="outline" className="h-10" disabled={busy} onClick={() => save({ status: 'applied', rejection_reason: '' })}>Applied again</Button>}
+        </div>}
+        {st === 'disbursed' && d.paid_to === 'company' && <p className="mt-2 text-sm text-slate-600">Enter it under Payments too, as “Subsidy received”, so it comes off what is due.</p>}
+      </> : (
+        <div className="space-y-4" data-testid="subsidy-edit-form">
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Scheme"><select value={f.scheme} onChange={set('scheme')} className={inputCls}>{SCHEMES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></Field>
+            <Field label="Stage"><select value={f.status} onChange={set('status')} className={inputCls} data-testid="subsidy-form-status">{STEPS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}<option value="rejected">Rejected</option></select></Field>
+            <Field label="Application no." className="col-span-2"><input value={f.application_number} onChange={set('application_number')} className={inputCls} /></Field>
+            {AMOUNTS.map(([k, l]) => <Field key={k} label={`${l} (₹)`}><input type="number" min="0" inputMode="decimal" value={f[k]} onChange={set(k)} placeholder={k === 'eligible_amount' && d.quoted_amount ? String(d.quoted_amount) : ''} className={inputCls} /></Field>)}
+            {DATES.map(([k, l]) => <Field key={k} label={l}><input type="date" max={todayISO()} value={f[k]} onChange={set(k)} className={inputCls} /></Field>)}
+            <Field label="Note" className="col-span-2"><textarea value={f.notes} onChange={set('notes')} className={box('h-auto min-h-[64px] py-2')} /></Field>
+          </div>
+          <div className="flex justify-end gap-2"><Button variant="outline" className="h-10" onClick={() => setF(null)}>Cancel</Button><Button className="h-10" disabled={busy} onClick={submit} data-testid="subsidy-save-btn">{busy && <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />}Save</Button></div>
         </div>
-      </CardHeader>
-      <CardContent className="space-y-4">
-        {/* Progress Timeline */}
-        {!isRejected ? (
-          <div className="flex items-center gap-1 overflow-x-auto pb-2" data-testid="subsidy-timeline">
-            {STATUS_STEPS.map((s, idx) => {
-              const done = idx <= currentIdx;
-              const isCurrent = idx === currentIdx;
-              const Icon = s.icon;
-              return (
-                <div key={s.key} className="flex items-center gap-1 shrink-0">
-                  <div
-                    className={`flex flex-col items-center rounded-lg px-3 py-2 border-2 min-w-[110px] ${done ? s.color : 'bg-slate-50 text-slate-400'} ${isCurrent ? `${s.border} ring-2 ring-offset-1 ring-emerald-200` : 'border-transparent'}`}
-                    data-testid={`subsidy-step-${s.key}`}
-                  >
-                    <Icon className="h-4 w-4 mb-0.5" />
-                    <span className="text-[11px] font-semibold">{s.label}</span>
-                  </div>
-                  {idx < STATUS_STEPS.length - 1 && (
-                    <div className={`h-0.5 w-3 ${idx < currentIdx ? 'bg-emerald-400' : 'bg-slate-200'}`} />
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        ) : (
-          <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-sm text-rose-700 flex items-center gap-2" data-testid="subsidy-rejected-banner">
-            <XCircle className="h-4 w-4" />
-            <span>Application rejected {data?.rejection_reason ? `— ${data.rejection_reason}` : ''}</span>
-          </div>
-        )}
-
-        {/* Quick advance buttons (non-editing mode) */}
-        {!editing && !isRejected && current !== 'disbursed' && (
-          <div className="flex flex-wrap gap-2" data-testid="subsidy-quick-actions">
-            {currentIdx < STATUS_STEPS.length - 1 && (
-              <Button size="sm" onClick={() => advanceTo(STATUS_STEPS[currentIdx + 1].key)} disabled={saving} className="bg-emerald-600 hover:bg-emerald-700 text-white h-8 gap-1.5" data-testid="subsidy-advance-btn">
-                {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5" />}
-                Advance to {STATUS_STEPS[currentIdx + 1].label}
-              </Button>
-            )}
-            <Button size="sm" variant="outline" onClick={reject} disabled={saving} className="h-8 gap-1.5 text-rose-700 border-rose-200 hover:bg-rose-50" data-testid="subsidy-reject-btn">
-              <XCircle className="h-3.5 w-3.5" /> Mark Rejected
-            </Button>
-          </div>
-        )}
-
-        {/* Amounts + scheme summary (read-only) */}
-        {!editing && (
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            <div className="rounded-lg bg-slate-50 border border-slate-100 p-2.5">
-              <p className="text-[11px] text-slate-500">Scheme</p>
-              <p className="text-xs font-semibold text-slate-800 mt-0.5">{SCHEMES.find(s => s.value === (data?.scheme || 'pm_surya_ghar'))?.label.split(' (')[0] || data?.scheme || '—'}</p>
-            </div>
-            <div className="rounded-lg bg-slate-50 border border-slate-100 p-2.5">
-              <p className="text-[11px] text-slate-500">Eligible</p>
-              <p className="text-sm font-bold text-slate-900 mt-0.5">₹{(data?.eligible_amount || 0).toLocaleString('en-IN')}</p>
-            </div>
-            <div className="rounded-lg bg-slate-50 border border-slate-100 p-2.5">
-              <p className="text-[11px] text-slate-500">Approved</p>
-              <p className="text-sm font-bold text-slate-900 mt-0.5">₹{(data?.approved_amount || 0).toLocaleString('en-IN')}</p>
-            </div>
-            <div className="rounded-lg bg-emerald-50 border border-emerald-100 p-2.5">
-              <p className="text-[11px] text-emerald-700">Disbursed</p>
-              <p className="text-sm font-bold text-emerald-800 mt-0.5">₹{(data?.disbursed_amount || 0).toLocaleString('en-IN')}</p>
-            </div>
-          </div>
-        )}
-
-        {/* Dates strip */}
-        {!editing && (data?.application_date || data?.approval_date || data?.disbursement_date) && (
-          <div className="flex flex-wrap gap-3 text-xs pt-2 border-t border-slate-100" data-testid="subsidy-dates">
-            {data.application_date && <Badge variant="outline" className="gap-1"><FileCheck className="h-3 w-3" />Applied {data.application_date}</Badge>}
-            {data.approval_date && <Badge variant="outline" className="gap-1"><CheckCircle2 className="h-3 w-3 text-emerald-600" />Approved {data.approval_date}</Badge>}
-            {data.disbursement_date && <Badge variant="outline" className="gap-1"><IndianRupee className="h-3 w-3 text-emerald-600" />Disbursed {data.disbursement_date}</Badge>}
-            {data.days_to_disburse != null && (
-              <Badge className="bg-emerald-100 text-emerald-800 border-emerald-200">Cycle: {data.days_to_disburse} days</Badge>
-            )}
-            {data.application_number && <Badge variant="outline">App# {data.application_number}</Badge>}
-          </div>
-        )}
-
-        {/* Edit form */}
-        {editing && (
-          <div className="space-y-3 pt-2 border-t border-slate-100" data-testid="subsidy-edit-form">
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div className="space-y-1">
-                <Label className="text-xs">Scheme</Label>
-                <Select value={form.scheme} onValueChange={(v) => setForm(p => ({ ...p, scheme: v }))}>
-                  <SelectTrigger className="h-9" data-testid="subsidy-form-scheme"><SelectValue /></SelectTrigger>
-                  <SelectContent>{SCHEMES.map(s => <SelectItem key={s.value} value={s.value}>{s.label}</SelectItem>)}</SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-1">
-                <Label className="text-xs">Status</Label>
-                <Select value={form.status} onValueChange={(v) => setForm(p => ({ ...p, status: v }))}>
-                  <SelectTrigger className="h-9" data-testid="subsidy-form-status"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    {STATUS_STEPS.map(s => <SelectItem key={s.key} value={s.key}>{s.label}</SelectItem>)}
-                    <SelectItem value="rejected">Rejected</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-1">
-                <Label className="text-xs">Application #</Label>
-                <Input value={form.application_number} onChange={(e) => setForm(p => ({ ...p, application_number: e.target.value }))} className="h-9" placeholder="MNRE/2026/..." data-testid="subsidy-form-appno" />
-              </div>
-            </div>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-              <div className="space-y-1"><Label className="text-xs">Eligible ₹</Label><Input type="number" value={form.eligible_amount} onChange={(e) => setForm(p => ({ ...p, eligible_amount: parseFloat(e.target.value) || 0 }))} className="h-9" data-testid="subsidy-form-eligible" /></div>
-              <div className="space-y-1"><Label className="text-xs">Claimed ₹</Label><Input type="number" value={form.claimed_amount} onChange={(e) => setForm(p => ({ ...p, claimed_amount: parseFloat(e.target.value) || 0 }))} className="h-9" data-testid="subsidy-form-claimed" /></div>
-              <div className="space-y-1"><Label className="text-xs">Approved ₹</Label><Input type="number" value={form.approved_amount} onChange={(e) => setForm(p => ({ ...p, approved_amount: parseFloat(e.target.value) || 0 }))} className="h-9" data-testid="subsidy-form-approved" /></div>
-              <div className="space-y-1"><Label className="text-xs">Disbursed ₹</Label><Input type="number" value={form.disbursed_amount} onChange={(e) => setForm(p => ({ ...p, disbursed_amount: parseFloat(e.target.value) || 0 }))} className="h-9" data-testid="subsidy-form-disbursed" /></div>
-            </div>
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-              <div className="space-y-1"><Label className="text-xs">Application Date</Label><Input type="date" value={form.application_date} onChange={(e) => setForm(p => ({ ...p, application_date: e.target.value }))} className="h-9" data-testid="subsidy-form-appdate" /></div>
-              <div className="space-y-1"><Label className="text-xs">Approval Date</Label><Input type="date" value={form.approval_date} onChange={(e) => setForm(p => ({ ...p, approval_date: e.target.value }))} className="h-9" /></div>
-              <div className="space-y-1"><Label className="text-xs">Disbursement Date</Label><Input type="date" value={form.disbursement_date} onChange={(e) => setForm(p => ({ ...p, disbursement_date: e.target.value }))} className="h-9" data-testid="subsidy-form-disbdate" /></div>
-              <div className="space-y-1"><Label className="text-xs">DISCOM Inspection</Label><Input type="date" value={form.discom_inspection_date} onChange={(e) => setForm(p => ({ ...p, discom_inspection_date: e.target.value }))} className="h-9" /></div>
-              <div className="space-y-1"><Label className="text-xs">Net Meter Installed</Label><Input type="date" value={form.net_meter_installation_date} onChange={(e) => setForm(p => ({ ...p, net_meter_installation_date: e.target.value }))} className="h-9" /></div>
-            </div>
-            {form.status === 'rejected' && (
-              <div className="space-y-1"><Label className="text-xs">Rejection Reason</Label><Input value={form.rejection_reason} onChange={(e) => setForm(p => ({ ...p, rejection_reason: e.target.value }))} className="h-9" /></div>
-            )}
-            <div className="space-y-1"><Label className="text-xs">Notes</Label><Textarea value={form.notes} rows={2} onChange={(e) => setForm(p => ({ ...p, notes: e.target.value }))} className="min-h-[60px]" data-testid="subsidy-form-notes" /></div>
-            <div className="flex gap-2 justify-end">
-              <Button variant="ghost" size="sm" onClick={() => setEditing(false)} disabled={saving}>Cancel</Button>
-              <Button size="sm" onClick={save} disabled={saving} className="bg-emerald-600 hover:bg-emerald-700 text-white gap-1.5" data-testid="subsidy-save-btn">
-                {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />} Save
-              </Button>
-            </div>
-          </div>
-        )}
-
-        {data?.notes && !editing && (
-          <p className="text-xs text-slate-600 italic pt-2 border-t border-slate-100" data-testid="subsidy-notes-display">{data.notes}</p>
-        )}
-      </CardContent>
+      )}
     </Card>
   );
 }

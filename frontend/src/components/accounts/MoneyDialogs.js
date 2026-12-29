@@ -1,0 +1,206 @@
+/* The three things people enter in Accounts: money received, money paid out, and a count of the cash or the bank balance.
+ * ReceiveDialog is also used on the project, sale and maintenance-contract pages, so a payment is entered the same way everywhere. */
+import { useEffect, useMemo, useState } from 'react';
+import { ChevronRight, Loader2, Search } from 'lucide-react';
+import { toast } from 'sonner';
+import { accountsAPI, amcAPI, paymentsAPI, salesAPI, vendorsAPI } from '../../utils/api';
+import { Button } from '../ui/button';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../ui/dialog';
+import { Chip, Field, errText, inputCls, todayISO, box } from '../kit/PageBits';
+import { PAID_CHANNELS, channelKey } from '../../lib/channels';
+import { AmountInput, Choice, Group, IN_KINDS, MODES, money, num } from './bits';
+
+const Shell = ({ title, sub, children, footer, testid }) => (
+  <DialogContent className="flex max-h-[92dvh] max-w-md flex-col gap-0 p-0" data-testid={testid}>
+    <DialogHeader className="border-b border-slate-100 px-5 pb-3 pt-5 text-left">
+      <DialogTitle className="font-['Outfit'] text-lg">{title}</DialogTitle>
+      <DialogDescription className={sub ? 'text-xs text-slate-500' : 'sr-only'}>{sub || title}</DialogDescription>
+    </DialogHeader>
+    <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">{children}</div>
+    {footer && <DialogFooter className="flex-row justify-end gap-2 border-t border-slate-100 px-5 py-3">{footer}</DialogFooter>}
+  </DialogContent>
+);
+const SaveButton = ({ busy, onClick, children, testid }) => (
+  <Button onClick={onClick} disabled={busy} className="h-11 bg-emerald-600 px-5 text-white hover:bg-emerald-700" data-testid={testid}>{busy && <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />}{children}</Button>
+);
+
+/** What a due is for, in a few words. */
+export const dueWhat = (d) => [{ credit: d.from_sale ? 'Direct sale' : 'Due', sale: 'Direct sale', project: d.payer === 'subsidy' ? 'Subsidy' : 'Project', amc: 'Maintenance contract' }[d.type], d.ref].filter(Boolean).join(' ');
+
+/** On a sale, project or contract page the payment goes through that page's own right to take money; the Accounts page uses its own. */
+const OWN = {
+  sale: (id, p) => salesAPI.addPayment(id, { amount: p.amount, mode: p.mode, reference: p.reference, notes: p.notes, paid_on: p.paid_on }),
+  project: (id, p) => paymentsAPI.create({ project_id: id, amount: p.amount, payment_method: p.mode, reference: p.reference, notes: p.notes, paid_on: p.paid_on, payer: p.payer }),
+  amc: (id, p) => amcAPI.addPayment(id, { amount: p.amount, payment_method: p.mode, reference: p.reference, notes: p.notes, paid_on: p.paid_on }),
+};
+
+export function ReceiveDialog({ open, preset = null, own = false, onClose, onDone }) {
+  const [dues, setDues] = useState(null);
+  const [find, setFind] = useState('');
+  const [due, setDue] = useState(null);           // the bill it is for; { type: 'other' } for anything else
+  const [f, setF] = useState({});
+  const [busy, setBusy] = useState(false);
+  const set = (k) => (v) => setF((x) => ({ ...x, [k]: v?.target ? v.target.value : v }));
+  const pick = (d) => { setDue(d); setF({ amount: d.type === 'other' ? '' : String(Math.round((d.balance || 0) * 100) / 100 || ''), mode: 'cash', paid_on: todayISO(), reference: '', notes: '', category: 'advance' }); };
+  useEffect(() => {
+    if (!open) return;
+    setFind(''); setDue(null);
+    if (preset) pick(preset);
+    else { setDues(null); accountsAPI.dues().then((r) => setDues(r.data.rows)).catch((e) => { setDues([]); toast.error(errText(e, 'Could not load the dues')); }); }
+  }, [open, preset]);
+  const shown = useMemo(() => {
+    const q = find.trim().toLowerCase();
+    return (dues || []).filter((d) => !q || `${d.customer} ${d.phone} ${d.ref || ''}`.toLowerCase().includes(q)).slice(0, 40);
+  }, [dues, find]);
+  const save = async () => {
+    const amount = num(f.amount);
+    if (!(amount > 0)) { toast.error('Enter the amount received'); return; }
+    if (due.type === 'other' && !f.notes.trim()) { toast.error('Say who paid it or what it was for'); return; }
+    setBusy(true);
+    try {
+      const paid = { amount, mode: f.mode, paid_on: f.paid_on, reference: f.reference, notes: f.notes, payer: due.payer || 'customer' };
+      const r = own ? await OWN[due.type](due.id, paid) : await accountsAPI.receive({ ...paid, against: due.type, id: due.id, category: due.type === 'other' ? f.category : undefined });
+      toast.success((!own && r.data.message) || `${money(amount)} received`);
+      onDone?.(r.data); onClose();
+    } catch (e) { toast.error(errText(e, 'Could not save the payment')); } finally { setBusy(false); }
+  };
+  const left = due && due.type !== 'other' && due.balance != null ? Math.round((due.balance - (num(f.amount) || 0)) * 100) / 100 : null;
+  return (
+    <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
+      {!due ? (
+        <Shell title="Who paid?" sub="Pick the bill the money is for" testid="receive-pick">
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <input value={find} onChange={(e) => setFind(e.target.value)} placeholder="Name, phone, bill or project number" className={box('pl-9')} data-testid="receive-search" />
+          </div>
+          {!dues ? <div className="flex justify-center py-8"><Loader2 className="h-5 w-5 animate-spin text-emerald-600" /></div> : (
+            <ul className="-mx-2 divide-y divide-slate-100">
+              {shown.map((d) => (
+                <li key={`${d.type}-${d.id}-${d.payer || ''}`}>
+                  <button type="button" onClick={() => pick(d)} className="flex w-full items-center gap-3 rounded-md px-2 py-2.5 text-left hover:bg-slate-50" data-testid={`receive-due-${d.id}`}>
+                    <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium text-slate-900">{d.customer}</span><span className="block text-xs text-slate-500">{dueWhat(d)}{d.running ? ', in progress' : ''}</span></span>
+                    <span className="text-sm font-semibold tabular-nums text-slate-900">{money(d.balance)}</span><ChevronRight className="h-4 w-4 shrink-0 text-slate-300" />
+                  </button>
+                </li>
+              ))}
+              {!shown.length && <li className="px-2 py-4 text-sm text-slate-500">{find ? `Nobody called “${find}” owes anything.` : 'Nobody owes anything right now.'}</li>}
+            </ul>
+          )}
+          <button type="button" onClick={() => pick({ type: 'other' })} className="flex w-full items-center gap-3 rounded-lg border border-slate-200 px-3 py-3 text-left hover:border-emerald-300" data-testid="receive-other">
+            <span className="min-w-0 flex-1"><span className="block text-sm font-medium text-slate-900">Something else</span><span className="block text-xs text-slate-500">Interest, a loan, owner’s money, a refund, an advance with no bill yet</span></span><ChevronRight className="h-4 w-4 text-slate-300" />
+          </button>
+          <p className="text-xs text-slate-500">An advance on a quotation that isn’t approved yet is entered on that project’s page.</p>
+        </Shell>
+      ) : (
+        <Shell title={due.type === 'other' ? 'Money received' : `Payment from ${due.customer}`} sub={due.type === 'other' ? 'Not for a bill in the system' : `${dueWhat(due)}${due.balance != null ? `, ${money(due.balance)} due` : ''}`} testid="receive-form"
+          footer={<><Button variant="outline" className="h-11" onClick={() => (preset ? onClose() : setDue(null))}>{preset ? 'Cancel' : 'Back'}</Button><SaveButton busy={busy} onClick={save} testid="receive-save">Save payment</SaveButton></>}>
+          {due.type === 'other' && <Group label="What was it?"><Choice options={IN_KINDS} value={f.category} onChange={set('category')} testid="receive-kind" label="What was it" /></Group>}
+          <Field label="Amount received" hint={left == null ? undefined : left > 0.99 ? `${money(left)} will still be due` : left < -1 ? `That is ${money(-left)} more than is due` : 'Pays it in full'}><AmountInput value={f.amount} onChange={set('amount')} testid="receive-amount" autoFocus /></Field>
+          <Group label="How was it paid?"><Choice options={MODES} value={f.mode} onChange={set('mode')} testid="receive-mode" label="How was it paid" /></Group>
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Received on"><input type="date" max={todayISO()} value={f.paid_on} onChange={set('paid_on')} className={inputCls} data-testid="receive-date" /></Field>
+            <Field label="Reference"><input value={f.reference} onChange={set('reference')} placeholder="UPI or cheque no." className={inputCls} data-testid="receive-reference" /></Field>
+          </div>
+          <Field label={due.type === 'other' ? 'Who paid, and for what *' : 'Note'}><input value={f.notes} onChange={set('notes')} className={inputCls} data-testid="receive-notes" /></Field>
+        </Shell>
+      )}
+    </Dialog>
+  );
+}
+
+const OUT_KINDS = [['operational_expense', 'Running cost'], ['marketing_expense', 'Marketing'], ['vendor_payment', 'Supplier'], ['gst_payment', 'GST paid'], ['transfer', 'Cash ↔ bank'], ['other_payment', 'Other']];
+const OUT_HINT = {
+  operational_expense: 'Petrol, transport, rent, tools, office',
+  marketing_expense: 'Counts towards what a new customer costs',
+  vendor_payment: 'Pays a purchase order that is already entered. It isn’t counted as a cost again.',
+  gst_payment: 'What was paid to the government for a month’s return',
+  transfer: 'Cash put in the bank, or drawn from it. Neither a cost nor income.',
+  other_payment: 'A deposit, money taken by the owner. Not counted as a running cost.',
+};
+
+export function SpendDialog({ open, entry = null, kind = 'operational_expense', onClose, onDone }) {
+  const [f, setF] = useState({});
+  const [vendors, setVendors] = useState([]);
+  const [busy, setBusy] = useState(false);
+  const set = (k) => (v) => setF((x) => ({ ...x, [k]: v?.target ? v.target.value : v }));
+  useEffect(() => {
+    if (!open) return;
+    setF(entry ? { ...entry, amount: String(entry.amount), marketing_channel: channelKey(entry.marketing_channel) || 'google_ads', paid_by: entry.paid_by || 'cash' }
+      : { entry_type: kind, entry_date: todayISO(), amount: '', description: '', paid_by: kind === 'vendor_payment' || kind === 'gst_payment' ? 'bank' : 'cash', marketing_channel: 'google_ads', campaign_name: '', target_district: '', direction: 'cash_to_bank', vendor_name: '', po_number: '' });
+  }, [open, entry, kind]);
+  useEffect(() => { if (open && f.entry_type === 'vendor_payment' && !vendors.length) vendorsAPI.list().then((r) => setVendors((r.data?.vendors || r.data || []).map((v) => v.name).filter(Boolean))).catch(() => {}); }, [open, f.entry_type, vendors.length]);
+  const t = f.entry_type;
+  const type = (k) => setF((x) => ({ ...x, entry_type: k, paid_by: ['vendor_payment', 'gst_payment'].includes(k) ? 'bank' : x.paid_by || 'cash' }));
+  const save = async () => {
+    const amount = num(f.amount);
+    if (!(amount > 0)) { toast.error('Enter the amount'); return; }
+    if (t !== 'transfer' && !String(f.description || '').trim() && !(t === 'vendor_payment' && f.vendor_name.trim())) { toast.error(t === 'vendor_payment' ? 'Say which supplier was paid' : 'Say what it was for'); return; }
+    setBusy(true);
+    try {
+      const body = { entry_type: t, entry_date: f.entry_date, amount, description: f.description || '', paid_by: f.paid_by, ...(t === 'marketing_expense' ? { marketing_channel: f.marketing_channel, campaign_name: f.campaign_name || '', target_district: f.target_district || '' } : {}),
+        ...(t === 'transfer' ? { direction: f.direction } : {}), ...(t === 'vendor_payment' ? { vendor_name: f.vendor_name || '', po_number: f.po_number || '' } : {}) };
+      if (entry) await accountsAPI.update(entry.id, body); else await accountsAPI.create(body);
+      const wallet = t === 'transfer' ? null : f.paid_by === 'cash' ? 'cash' : null;
+      if (wallet) { const b = await accountsAPI.cashBook('cash').catch(() => null); toast.success(b ? `Saved. Cash in hand is now ${money(b.data.amount)}` : 'Saved'); } else toast.success('Saved');
+      onDone?.(); onClose();
+    } catch (e) { toast.error(errText(e, 'Could not save')); } finally { setBusy(false); }
+  };
+  return (
+    <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
+      <Shell title={entry ? 'Change this entry' : 'Money paid out'} testid="spend-form" footer={<><Button variant="outline" className="h-11" onClick={onClose}>Cancel</Button><SaveButton busy={busy} onClick={save} testid="spend-save">Save</SaveButton></>}>
+        {(!entry || t !== 'partner_payment') && <Group label="What was it?" hint={OUT_HINT[t]}><Choice options={OUT_KINDS} value={t} onChange={type} testid="spend-kind" label="What was it" /></Group>}
+        {t === 'transfer' && <Choice options={[['cash_to_bank', 'Cash put in the bank'], ['bank_to_cash', 'Cash drawn from the bank']]} value={f.direction} onChange={set('direction')} testid="spend-direction" label="Direction" />}
+        <Field label="Amount"><AmountInput value={f.amount ?? ''} onChange={set('amount')} testid="spend-amount" autoFocus /></Field>
+        {t === 'vendor_payment' && (
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Supplier *"><input list="spend-vendors" value={f.vendor_name || ''} onChange={set('vendor_name')} className={inputCls} data-testid="spend-vendor" /><datalist id="spend-vendors">{vendors.map((v) => <option key={v} value={v} />)}</datalist></Field>
+            <Field label="Purchase order"><input value={f.po_number || ''} onChange={set('po_number')} placeholder="PO-HO-0031" className={inputCls} /></Field>
+          </div>
+        )}
+        {t === 'marketing_expense' && (
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Where was it spent?" className="col-span-2"><select value={f.marketing_channel} onChange={set('marketing_channel')} className={inputCls} data-testid="spend-channel">{PAID_CHANNELS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></Field>
+            <Field label="Campaign"><input value={f.campaign_name || ''} onChange={set('campaign_name')} className={inputCls} /></Field>
+            <Field label="District"><input value={f.target_district || ''} onChange={set('target_district')} className={inputCls} /></Field>
+          </div>
+        )}
+        <Field label={t === 'transfer' || t === 'vendor_payment' ? 'Note' : 'What was it for? *'} hint={/salar|wage/i.test(f.description || '') ? 'A salary marked as paid in Payroll is already counted. Enter it here only if this person isn’t in Payroll.' : undefined}>
+          <input value={f.description || ''} onChange={set('description')} placeholder={{ operational_expense: 'Petrol for the van', marketing_expense: 'Diwali offer', gst_payment: 'GST for November' }[t] || ''} className={inputCls} data-testid="spend-what" />
+        </Field>
+        {t !== 'transfer' && <Group label="Paid by"><Choice options={MODES} value={f.paid_by} onChange={set('paid_by')} testid="spend-mode" label="Paid by" /></Group>}
+        <Field label="Date"><input type="date" max={todayISO()} value={f.entry_date || ''} onChange={set('entry_date')} className={inputCls} data-testid="spend-date" /></Field>
+      </Shell>
+    </Dialog>
+  );
+}
+
+/** "I counted the cash" / "the bank statement says": everything after it is added and taken off by itself. */
+export function CountDialog({ open, wallet = 'cash', now = null, onClose, onDone }) {
+  const [amount, setAmount] = useState('');
+  const [day, setDay] = useState(todayISO());
+  const [busy, setBusy] = useState(false);
+  const cash = wallet === 'cash';
+  useEffect(() => { if (open) { setAmount(''); setDay(todayISO()); } }, [open, wallet]);
+  const typed = num(amount);
+  const diff = now != null && Number.isFinite(typed) && day === todayISO() ? Math.round((typed - now) * 100) / 100 : null;
+  const save = async () => {
+    if (!Number.isFinite(typed)) { toast.error(cash ? 'Enter the cash you counted' : 'Enter the balance on the bank statement'); return; }
+    setBusy(true);
+    try {
+      await accountsAPI.create({ entry_type: cash ? 'cash_on_hand' : 'account_balance', entry_date: day, amount: typed, description: cash ? 'Cash counted' : 'Bank statement balance' });
+      toast.success(cash ? `Cash in hand starts from ${money(typed)}` : `Bank balance starts from ${money(typed)}`);
+      onDone?.(); onClose();
+    } catch (e) { toast.error(errText(e, 'Could not save')); } finally { setBusy(false); }
+  };
+  return (
+    <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
+      <Shell title={cash ? 'Count the cash' : 'Bank balance'} sub={cash ? 'All the notes and coins you have right now' : 'What the bank app or statement shows right now'} testid="count-form"
+        footer={<><Button variant="outline" className="h-11" onClick={onClose}>Cancel</Button><SaveButton busy={busy} onClick={save} testid="count-save">Save</SaveButton></>}>
+        <Field label={cash ? 'Cash counted' : 'Balance'}><AmountInput value={amount} onChange={setAmount} testid="count-amount" autoFocus /></Field>
+        {diff != null && <p className="flex flex-wrap items-center gap-2 text-sm text-slate-600">The entries say {money(now)}. {Math.abs(diff) < 1 ? <Chip tone="green">It matches</Chip> : <Chip tone="amber">{money(Math.abs(diff))} {diff < 0 ? 'short' : 'more'}</Chip>}</p>}
+        <Field label={cash ? 'Counted on' : 'Balance on'}><input type="date" max={todayISO()} value={day} onChange={(e) => setDay(e.target.value)} className={inputCls} /></Field>
+        <p className="text-xs text-slate-500">Money received isn’t typed here. Use “Money received”, and it is added by itself.</p>
+      </Shell>
+    </Dialog>
+  );
+}
