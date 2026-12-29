@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { ChevronDown, ExternalLink, FolderInput, Loader2, MessageCircle, Pencil, Phone, Plus, Search, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
-import { accountsAPI, creditsAPI, projectsAPI } from '../../utils/api';
+import { accountsAPI, creditsAPI, odooMatchAPI, projectsAPI } from '../../utils/api';
 import { useAuth } from '../../contexts/AuthContext';
 import Can from '../Can';
 import { Button } from '../ui/button';
@@ -109,9 +109,11 @@ function DueSheet({ due, onClose, onPay, onEdit, onMove, onChanged }) {
             {due.notes && <p className="mt-2 rounded-md bg-slate-50 px-3 py-2 text-sm text-slate-700">{due.notes}</p>}
           </div>
           <div className="flex flex-wrap gap-2">
-            <Can module="module_credits" action="create"><Button onClick={() => onPay(due)} className="h-11 bg-emerald-600 px-5 text-white hover:bg-emerald-700" data-testid="due-pay">Record payment</Button></Can>
+            <Can module="module_credits" action="create">{due.type === 'odoo' ? <Button onClick={() => run(() => odooMatchAPI.addDue(Number(due.id.slice(5)))).then((ok) => ok && onClose())} className="h-11 bg-emerald-600 px-5 text-white hover:bg-emerald-700" data-testid="due-take">Add it here as a due</Button>
+              : <Button onClick={() => onPay(due)} className="h-11 bg-emerald-600 px-5 text-white hover:bg-emerald-700" data-testid="due-pay">Record payment</Button>}</Can>
             {phone10(due.phone) && <><Button asChild variant="outline" className="h-11"><a href={remind(due)} target="_blank" rel="noreferrer" data-testid="due-remind"><MessageCircle className="mr-1.5 h-4 w-4" />Remind</a></Button><Button asChild variant="outline" className="h-11"><a href={`tel:+91${phone10(due.phone)}`}><Phone className="mr-1.5 h-4 w-4" />Call</a></Button></>}
           </div>
+          {due.type === 'odoo' && <p className="text-sm text-slate-600">This invoice is only in Odoo. Enter its payments there and they show here after the next sync, or add it here as a due and collect it here.</p>}
           {due.type === 'credit' ? <>
             <div>
               <p className="mb-1 text-sm font-semibold text-slate-900">Payments</p>
@@ -133,7 +135,7 @@ function DueSheet({ due, onClose, onPay, onEdit, onMove, onChanged }) {
               {!due.from_sale && !(due.paid > 0) && can('module_credits', 'delete') && <Button variant="ghost" size="sm" className="h-9 text-rose-700" onClick={remove}><Trash2 className="mr-1.5 h-4 w-4" />Delete</Button>}
               {due.from_sale && rate?.reference_id && <Button asChild variant="outline" size="sm" className="h-9"><Link to={`/dashboard/sales?sale=${rate.reference_id}`}><ExternalLink className="mr-1.5 h-4 w-4" />Open the sale</Link></Button>}
             </div>
-          </> : <Button asChild variant="outline" className="h-10"><Link to={due.link}><ExternalLink className="mr-1.5 h-4 w-4" />{due.type === 'project' ? 'Open the project' : due.type === 'amc' ? 'Open the contract' : 'Open the sale'}</Link></Button>}
+          </> : <Button asChild variant="outline" className="h-10"><Link to={due.link}><ExternalLink className="mr-1.5 h-4 w-4" />{due.type === 'project' ? 'Open the project' : due.type === 'amc' ? 'Open the contract' : due.type === 'odoo' ? 'Open Match with Odoo' : 'Open the sale'}</Link></Button>}
         </div>
       </SheetContent>
     </Sheet>
@@ -207,7 +209,7 @@ export default function Dues({ refresh, onChanged }) {
               <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium text-slate-900">{r.customer}</span><span className="block text-xs text-slate-500">{dueWhat(r)}{r.billed_on ? `, ${fmtDate(r.billed_on, D)}` : ''}</span></span>
               <span className="shrink-0 text-right"><span className="block text-sm font-semibold tabular-nums text-slate-900">{money(r.balance)}</span>{r.running ? <span className="text-xs text-slate-500">of {money(r.total)}</span> : r.overdue_days > 0 ? <Chip tone={r.overdue_days > 60 ? 'red' : 'amber'}>{r.overdue_days} days late</Chip> : <span className="text-xs text-slate-500">by {fmtDate(r.due_on, D)}</span>}</span>
             </button>
-            <Can module="module_credits" action="create"><Button variant="outline" size="sm" className="hidden h-9 shrink-0 sm:inline-flex" onClick={() => setPay(r)} data-testid={`pay-${r.id}`}>Record payment</Button></Can>
+            {r.type === 'odoo' ? <Chip tone="violet">Odoo</Chip> : <Can module="module_credits" action="create"><Button variant="outline" size="sm" className="hidden h-9 shrink-0 sm:inline-flex" onClick={() => setPay(r)} data-testid={`pay-${r.id}`}>Record payment</Button></Can>}
           </li>))}</ul></Card>
       )}
       <Closed refresh={refresh} />

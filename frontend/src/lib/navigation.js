@@ -13,7 +13,7 @@ import {
   CreditCard, AlertTriangle, BarChart3, MapPin, Building2, UserCog, Shield, Map, SlidersHorizontal, ScrollText,
   Layers, History, KeyRound, LockKeyhole, FileText, UserRound, Clock, Network, Gift, Landmark,
   LifeBuoy, CalendarDays, BadgeCheck, IdCard, HandCoins, Bot, Wallet, Banknote, MessageCircleQuestion, Globe, Contact, FileSpreadsheet, CloudDownload,
-  Sun, PieChart, SearchCheck,
+  Sun, PieChart, SearchCheck, GitCompareArrows,
 } from 'lucide-react';
 
 // Every page, with its help. The menu itself is NAV_SECTIONS below: the same pages grouped by the job they're for.
@@ -403,6 +403,19 @@ const RAW_SECTIONS = [
         },
       },
       {
+        href: '/dashboard/odoo-match', label: 'Match with Odoo', icon: GitCompareArrows, module: 'module_credits',
+        keywords: 'odoo reconcile reconciliation match invoices payments credit notes difference compare tally',
+        help: {
+          what: 'Odoo’s invoices, credit notes, supplier bills and payments beside the ones entered here. Whatever isn’t the same in both is listed until someone settles it.',
+          steps: ['Pick a kind at the top. The number beside it says how many are still to settle.',
+            '“Maybe the same” has only the amount in common: say if it is one or two.',
+            'A bill that is only in Odoo can be added here as a due. A payment that is only in Odoo can be recorded on the bill it pays.',
+            'Right as it is? “Leave it” with a word why, and it isn’t listed again.',
+            'Admins: “Count Odoo’s money in Accounts” adds what is only in Odoo to customer dues, money in and money out, each once.'],
+          tip: 'Nothing is ever changed in Odoo. Odoo’s own link opens the record there.',
+        },
+      },
+      {
         href: '/dashboard/loans', label: 'Loans', icon: HandCoins, module: 'module_loans',
         keywords: 'loan emi interest bank borrowing od cc working capital term vehicle',
         help: {
@@ -610,7 +623,7 @@ const GROUPS = [
     hrefs: ['/dashboard/inventory', '/dashboard/purchase-inbound', '/dashboard/delivery-outbound', '/dashboard/pricelist', '/dashboard/inventory/kits',
       '/dashboard/vendors', '/dashboard/brands', '/dashboard/returns'] },
   { id: 'money', label: 'Money', icon: Wallet, blurb: 'Cash, credits, expenses and loans',
-    hrefs: ['/dashboard/credits', '/dashboard/loans', '/dashboard/investors'] },
+    hrefs: ['/dashboard/credits', '/dashboard/odoo-match', '/dashboard/loans', '/dashboard/investors'] },
   { id: 'reports', label: 'Reports', icon: BarChart3, blurb: 'How the business is doing',
     hrefs: ['/dashboard/ceo-report', '/dashboard/reports', '/dashboard/alerts', '/dashboard/expansion', '/dashboard/data-check'] },
   { id: 'team', label: 'Team', icon: Users, blurb: 'People, pay, partners and tools',

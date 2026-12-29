@@ -26,7 +26,7 @@ const SaveButton = ({ busy, onClick, children, testid }) => (
 );
 
 /** What a due is for, in a few words. */
-export const dueWhat = (d) => [{ credit: d.from_sale ? 'Direct sale' : 'Due', sale: 'Direct sale', project: d.payer === 'subsidy' ? 'Subsidy' : 'Project', amc: 'Maintenance contract' }[d.type], d.ref].filter(Boolean).join(' ');
+export const dueWhat = (d) => [{ credit: d.from_sale ? 'Direct sale' : 'Due', sale: 'Direct sale', project: d.payer === 'subsidy' ? 'Subsidy' : 'Project', amc: 'Maintenance contract', odoo: 'Odoo invoice' }[d.type], d.ref].filter(Boolean).join(' ');
 
 /** On a sale, project or contract page the payment goes through that page's own right to take money; the Accounts page uses its own. */
 const OWN = {
@@ -43,7 +43,7 @@ export function ReceiveDialog({ open, preset = null, own = false, onClose, onDon
   const [f, setF] = useState({});
   const [busy, setBusy] = useState(false);
   const set = (k) => (v) => setF((x) => ({ ...x, [k]: v?.target ? v.target.value : v }));
-  const pick = (d) => { setDue(d); setF({ amount: d.type === 'other' ? '' : String(Math.round((d.balance || 0) * 100) / 100 || ''), mode: 'cash', paid_on: todayISO(), reference: '', notes: '', category: 'advance' }); };
+  const pick = (d) => { setDue(d); setF({ amount: d.type === 'other' ? '' : String(Math.round((d.suggest ?? d.balance ?? 0) * 100) / 100 || ''), mode: 'cash', paid_on: todayISO(), reference: '', notes: '', category: 'advance' }); };
   useEffect(() => {
     if (!open) return;
     setFind(''); setDue(null);
@@ -52,7 +52,7 @@ export function ReceiveDialog({ open, preset = null, own = false, onClose, onDon
   }, [open, preset]);
   const shown = useMemo(() => {
     const q = find.trim().toLowerCase();
-    return (dues || []).filter((d) => !q || `${d.customer} ${d.phone} ${d.ref || ''}`.toLowerCase().includes(q)).slice(0, 40);
+    return (dues || []).filter((d) => d.type !== 'odoo').filter((d) => !q || `${d.customer} ${d.phone} ${d.ref || ''}`.toLowerCase().includes(q)).slice(0, 40);
   }, [dues, find]);
   const save = async () => {
     const amount = num(f.amount);

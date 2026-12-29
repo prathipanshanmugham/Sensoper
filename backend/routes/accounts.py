@@ -9,6 +9,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
 import money
+import odoo_match
 import project_costs
 import twice
 from cash_book import cash_summary_card
@@ -288,10 +289,11 @@ async def accounts_overview(request: Request, location_id: Optional[str] = None)
     recent = sorted([{**r, "dir": "in"} for r in ins] + [{**r, "dir": "out"} for r in outs], key=lambda r: (r["day"], r["at"]), reverse=True)[:8]
     old = await _old_balance_entries()
     limits = await money.overdrafts(db) if user["role"] == "admin" or await check_module_permission(user, "module_loans", "view") else []
+    apart = (await odoo_match.last_run(db) or {}).get("open", 0) if user["role"] == "admin" else 0
     return {"cash": await money.book(db, "cash"), "bank": await money.book(db, "bank"), "overdrafts": limits, "owed": money.owed_summary(await money.dues(db, loc)),
             "month": {"label": today.strftime("%B"), "in": _total(mi), "out": _total(mo), "costs": _total([r for r in mo if r["cost"]]),
                       "by_in": _by(mi, "kind", lambda k: money.KIND_LABEL.get(k, k)), "by_out": _by(mo, "kind", lambda k: money.KIND_LABEL.get(k, k))},
-            "months": months, "recent": _seen_by(user, recent), "looks_like_receipts": len(old), "bank_counted": any(m["bank"] for m in [{"bank": await money.latest_count(db, "bank")}])}
+            "months": months, "recent": _seen_by(user, recent), "looks_like_receipts": len(old), "odoo_differs": apart, "bank_counted": any(m["bank"] for m in [{"bank": await money.latest_count(db, "bank")}])}
 
 
 async def _old_balance_entries() -> List[Dict[str, Any]]:

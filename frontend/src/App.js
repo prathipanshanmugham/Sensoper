@@ -61,6 +61,7 @@ import WebsitePage from "./pages/WebsitePage";
 import LeadsPage from "./pages/LeadsPage";
 import QuotationsPage from "./pages/QuotationsPage";
 import OdooSyncPage from "./pages/OdooSyncPage";
+import OdooMatchPage from "./pages/OdooMatchPage";
 import CeoReport from "./pages/CeoReport";
 import HealthScorePage from "./pages/HealthScorePage";
 import OdooDataPage from "./pages/OdooDataPage";
@@ -215,6 +216,7 @@ function AppRoutes() {
       <Route path="/dashboard/leads" element={<ProtectedRoute module="module_leads"><DashboardLayout><LeadsPage /></DashboardLayout></ProtectedRoute>} />
       <Route path="/dashboard/quotations" element={<ProtectedRoute module="module_material_quotes"><DashboardLayout><QuotationsPage /></DashboardLayout></ProtectedRoute>} />
       <Route path="/dashboard/quotations/:id" element={<ProtectedRoute module="module_material_quotes"><DashboardLayout><QuotationEditor /></DashboardLayout></ProtectedRoute>} />
+      <Route path="/dashboard/odoo-match" element={<ProtectedRoute module="module_credits"><DashboardLayout><OdooMatchPage /></DashboardLayout></ProtectedRoute>} />
       <Route path="/dashboard/odoo" element={<ProtectedRoute module="module_odoo_sync"><DashboardLayout><OdooSyncPage /></DashboardLayout></ProtectedRoute>} />
       <Route path="/dashboard/odoo/data/:key" element={<ProtectedRoute module="module_odoo_sync"><DashboardLayout><OdooDataPage /></DashboardLayout></ProtectedRoute>} />
       <Route path="/dashboard/investors" element={<ProtectedRoute allowedRoles={["admin"]} module="module_investors"><DashboardLayout><InvestorsPage /></DashboardLayout></ProtectedRoute>} />

@@ -163,8 +163,12 @@ async def _our_bills(db, since: str) -> List[Dict[str, Any]]:
 
 def _row(section: str, state: str, odoo: Optional[Dict[str, Any]], here: Optional[Dict[str, Any]], said: Said, diffs: Iterable[Dict[str, Any]] = (), **more) -> Dict[str, Any]:
     ok = said.fine.get(((odoo or {}).get("id") or "", (here or {}).get("id") or ""))
-    show = lambda x: {k: v for k, v in x.items() if k not in ("keys", "bills", "gstin")} if x else None  # noqa: E731
+    show = lambda x: {k: v for k, v in x.items() if k not in ("keys", "bills", "gstin", "order")} if x else None  # noqa: E731
     return {"section": section, "state": state, "odoo": show(odoo), "here": show(here), "diffs": list(diffs), "fine": {"by": ok.get("by"), "note": ok.get("note") or ""} if ok else None, **more}
+
+
+def _from(r: Dict[str, Any], start: str) -> bool:
+    return ((r["odoo"] or r["here"])["day"] or "") >= start or ((r["here"] or r["odoo"])["day"] or "") >= start
 
 
 def _compare(section: str, o: Dict[str, Any], h: Dict[str, Any], said: Said, paid: bool = True) -> Dict[str, Any]:
@@ -220,18 +224,22 @@ async def _sales(db, since: str, said: Said, start: str) -> Tuple[List[Dict[str,
             rows.append(_row("sales", "not_billed", None, here, said))
         elif got and abs(got - total) > OFF and day >= since:
             rows.append(_row("sales", "differs", {"id": f"billed:{s['_id']}", "label": "Billed in Odoo", "number": ", ".join(((s.get("odoo_bill") or {}).get("numbers") or [])[:4]), "who": here["who"], "day": day, "amount": round(got, 2), "location_id": s.get("location_id")}, here, said, [{"what": "order", "odoo": round(got, 2), "here": total}]))
-    return [r for r in rows if ((r["odoo"] or r["here"])["day"] or "") >= start or ((r["here"] or r["odoo"])["day"] or "") >= start], mine
+    return [r for r in rows if _from(r, start)], mine
 
 
-async def _payments(db, since: str, said: Said, start: str, way: str, rows_of: Callable, ours: Optional[List[Dict[str, Any]]] = None) -> List[Dict[str, Any]]:
+async def _payments(db, since: str, said: Said, start: str, way: str, rows_of: Callable, bills: Iterable[Dict[str, Any]] = ()) -> List[Dict[str, Any]]:
+    """`bills`: the rows of the bills they pay. A payment on the bill of an Odoo order is Odoo's own (order), nothing to settle here."""
     section, other = ("received", "customer") if way == "in" else ("paid", "supplier")
+    own = {r["odoo"]["odoo_id"] for r in bills if r["state"] == "order" and r["odoo"]}
     theirs = [_paid(p) async for p in db.odoo_payments.find({"way": way, "with": other, "done": True, "transfer": {"$ne": True}, "day": {"$gte": since}})]
-    ours = ours if ours is not None else await rows_of(db, since)
+    ours = await rows_of(db, since)
+    for o in theirs:
+        o["order"] = bool(o["bills"]) and all(b in own for b in o["bills"])          # never a "maybe" by its amount alone
     same, maybe = pair(theirs, ours, said, lambda o, h: True, NEAR, 3)
     rows = [_row(section, "differs" if abs(o["amount"] - h["amount"]) > OFF else "same", o, h, said, [{"what": "total", "odoo": o["amount"], "here": h["amount"]}] if abs(o["amount"] - h["amount"]) > OFF else []) for o, h in same]
     rows += [_row(section, "maybe", o, h, said) for o, h in maybe]
     a, b = {o["id"] for o, _ in same + maybe}, {h["id"] for _, h in same + maybe}
-    rows += [_row(section, "only_odoo", {**o, "bills": o["bills"]}, None, said, on=o["bills"]) for o in theirs if o["id"] not in a]
+    rows += [_row(section, "order" if o["order"] else "only_odoo", o, None, said, on=o["bills"]) for o in theirs if o["id"] not in a]
     rows += [_row(section, "only_here", None, h, said) for h in ours if h["id"] not in b]
     return [r for r in rows if (r["odoo"] or r["here"])["day"] >= start]
 
@@ -330,7 +338,7 @@ async def _purchases(db, since: str, said: Said, start: str) -> List[Dict[str, A
             rows.append(_row("purchases", "not_billed", None, h, said))
         elif got and abs(got - h["amount"]) > OFF and h["day"] >= since:
             rows.append(_row("purchases", "differs", {"id": f"billed:{p['_id']}", "label": "Billed in Odoo", "number": ", ".join(((p.get("odoo_bill") or {}).get("numbers") or [])[:4]), "who": h["who"], "day": h["day"], "amount": round(got, 2), "location_id": h["location_id"]}, h, said, [{"what": "order", "odoo": round(got, 2), "here": h["amount"]}]))
-    return [r for r in rows if (r["odoo"] or r["here"])["day"] >= start]
+    return [r for r in rows if _from(r, start)]
 
 
 async def _items(db, said: Said) -> List[Dict[str, Any]]:
@@ -363,20 +371,33 @@ async def compare(db, start: Optional[str] = None, sections: Iterable[str] = tup
     since = ((to_day(start) or today_ist()) - timedelta(days=BILL_NEAR)).isoformat()
     said, want, out = await _links(db), set(sections), {}
     mine: Dict[int, str] = {}
-    if {"sales", "returns"} & want and s["on"]["invoices"]:
-        rows, mine = await _sales(db, since, said, start)
-        out["sales"] = rows
+    if {"sales", "returns", "received"} & want and s["on"]["invoices"]:
+        out["sales"], mine = await _sales(db, since, said, since)
     if "received" in want and s["on"]["payments"]:
-        out["received"] = await _payments(db, since, said, start, "in", our_receipts)
+        out["received"] = await _payments(db, since, said, start, "in", our_receipts, out.get("sales") or ())
     if "returns" in want and s["on"]["invoices"]:
         out["returns"] = await _returns(db, since, said, start, mine)
-    if "purchases" in want and s["on"]["invoices"]:
-        out["purchases"] = await _purchases(db, since, said, start)
+    if {"purchases", "paid"} & want and s["on"]["invoices"]:
+        out["purchases"] = await _purchases(db, since, said, since)
     if "paid" in want and s["on"]["payments"]:
-        out["paid"] = await _payments(db, since, said, start, "out", our_supplier_payments)
+        out["paid"] = await _payments(db, since, said, start, "out", our_supplier_payments, out.get("purchases") or ())
+    for k in ("sales", "purchases"):          # the payments looked at the older bills too
+        if k in out:
+            out[k] = [r for r in out[k] if _from(r, start)]
     if "items" in want and s["on"]["products"]:
         out["items"] = await _items(db, said)
+    _payments_for_bills(out, mine)
     return {k: out[k] for k in SECTIONS if k in out and k in want}
+
+
+def _payments_for_bills(out: Dict[str, List[Dict[str, Any]]], mine: Dict[int, str]) -> None:
+    """A payment that is only in Odoo, on a bill that is here too: the bill's row and the payment's row both offer to record it."""
+    bills = {r["odoo"].get("odoo_id"): r for r in out.get("sales", []) if r["odoo"] and r["here"] and r["state"] in ("same", "differs")}
+    for r in out.get("received", []):
+        for b in r.get("on") or [] if r["state"] == "only_odoo" else []:
+            if b in mine and b in bills:
+                r["pays"] = {"here": mine[b], "number": bills[b]["here"]["number"], "label": bills[b]["here"]["label"]}
+                bills[b].setdefault("payments", []).append({"id": r["odoo"]["odoo_id"], "amount": r["odoo"]["amount"], "day": r["odoo"]["day"], "number": r["odoo"]["number"]})
 
 
 def summary(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
@@ -423,8 +444,9 @@ async def uncounted(db, since: Optional[str] = None) -> Dict[str, List[Dict[str,
     rows, _ = await _sales(db, since, said, since)
     skip = lambda r: r["fine"] is not None  # noqa: E731
     pick = lambda rs, states: [r["odoo"] for r in rs if r["state"] in states and r["odoo"] and not skip(r)]  # noqa: E731
-    return {"bills": [b for b in pick(rows, ("only_odoo", "order")) if _f(b.get("left")) >= 1], "received": pick(await _payments(db, since, said, since, "in", our_receipts), ("only_odoo",)),
-            "paid": pick(await _payments(db, since, said, since, "out", our_supplier_payments), ("only_odoo",))}
+    theirs = ("only_odoo", "order")
+    return {"bills": [b for b in pick(rows, theirs) if _f(b.get("left")) >= 1], "received": pick(await _payments(db, since, said, since, "in", our_receipts, rows), theirs),
+            "paid": pick(await _payments(db, since, said, since, "out", our_supplier_payments, await _purchases(db, since, said, since)), theirs)}
 
 
 # ───────────── after every sync ─────────────

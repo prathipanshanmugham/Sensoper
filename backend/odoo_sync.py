@@ -1400,7 +1400,7 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
             companies = [{"id": c["id"], "name": c.get("name")} for c in await o.search_read("res.company", [], await o.usable("res.company", ["name"]), limit=200)]
             ctx["branches"] = await odoo_books.branch_map(db, companies, s.get("company_map"))
             await db.odoo_settings.update_one({"_id": "main"}, {"$set": {"companies": [{**c, "location_id": ctx["branches"].get(c["id"])} for c in companies]}})
-        if name == "payments":
+        if name in ("invoices", "payments"):
             ctx["journals"] = {j["id"]: j for j in await o.search_read("account.journal", [], await o.usable("account.journal", ["name", "type"]), limit=500)} if await o.has_model("account.journal") else {}
         if name == "leads":
             ctx["users"] = {str(u["_id"]): u.get("name") or u.get("email") async for u in db.users.find({"active": {"$ne": False}}, {"name": 1, "email": 1})}
@@ -1475,6 +1475,18 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
             ctx["lines"] = {}
             for ln in lines:
                 ctx["lines"].setdefault(_m2o_id(ln.get("move_id")), []).append(ln)
+            # how the paid ones were paid: payments without a journal entry, and money matched on the bank statement
+            paid = [r for r in batch if r.get("state") == "posted" and r.get("payment_state") not in (None, False, "not_paid")]
+            ids = sorted({i for r in paid for i in (r.get("matched_payment_ids") or [])})
+            pays = await o.read("account.payment", ids, await o.usable("account.payment", ["amount", "state", "move_id"])) if ids and await o.has_model("account.payment") else []
+            ctx["loose"] = {p["id"]: _num(p.get("amount")) for p in pays if not p.get("move_id") and p.get("state") in odoo_books.PAYMENT_DONE}
+            ctx["banked"] = {}
+            if paid and "invoice_payments_widget" in await o.fields("account.move"):
+                try:
+                    rows = await o.read("account.move", [r["id"] for r in paid], ["invoice_payments_widget"])
+                    ctx["banked"] = {r["id"]: odoo_books.banked(r.get("invoice_payments_widget")) for r in rows}
+                except HTTPException as e:          # only a nicety: the bills come in without it
+                    logger.info("Odoo didn't say how its bills were paid: %s", e.detail)
 
     def _branch(rec: Dict[str, Any], ctx: Dict[str, Any]) -> Optional[str]:
         """The branch of a record: its Odoo company's, else the one set for everything from Odoo."""
@@ -1854,7 +1866,9 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
 
     async def apply_bill(rec, extra, ctx, s, dry):
         p, phone = _partner(rec, ctx)
-        doc = odoo_books.bill(rec, ctx["lines"].get(rec["id"], []), ctx["taxes"], p, _branch(rec, ctx), phone)
+        doc = odoo_books.bill(rec, ctx["lines"].get(rec["id"], []), ctx["taxes"], p, _branch(rec, ctx), phone, odoo_books.loose_paid(rec, ctx["loose"]))
+        if not dry:
+            await odoo_books.save_banked(db, doc, rec["id"], ctx["banked"].get(rec["id"], []), ctx["journals"], _iso())
         return await odoo_books.save(db, "odoo_bills", "account.move", rec, doc, extra, _iso(), _odoo_dt(rec.get("create_date")), dry)
 
     async def apply_payment(rec, extra, ctx, s, dry):

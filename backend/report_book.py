@@ -184,6 +184,27 @@ async def project_costs(a: Ask) -> Dict[str, Any]:
                 {k: sum(r[f] for r in done) for k, f in (("Material", "material"), ("Labour", "labour"), ("Transport", "transport"), ("Other costs", "other_costs"))})
 
 
+async def odoo_match(a: Ask) -> Dict[str, Any]:
+    """Odoo against what is entered here (Accounts → Match with Odoo): one tab for each kind of record, the open differences first."""
+    import odoo_match as match
+    from locations import location_allowed
+    say = {"same": "Same", "differs": "Differs", "maybe": "Maybe the same", "only_odoo": "Only in Odoo", "only_here": "Only here", "order": "Odoo order shown here", "not_billed": "No bill in Odoo"}
+    what = {"total": "total", "paid": "paid", "gst": "GST", "order": "order and bill", "gst_rate": "GST rate", "cost": "cost", "price": "selling price", "stock": "stock", "returned": "returned here", "cancelled": "cancelled here"}
+    got, tabs, count = await match.compare(a.db, a.start), {}, Counter()
+    for k, rows in got.items():
+        rows = [r for r in rows if all(location_allowed(a.user, (r[s] or {}).get("location_id")) for s in ("odoo", "here")) and (not a.end or ((r["odoo"] or r["here"]).get("day") or "") <= a.end)]
+        rows.sort(key=lambda r: (r["state"] in ("same", "order") or bool(r["fine"]), r["state"], (r["odoo"] or r["here"]).get("day") or ""))
+        count.update(say[r["state"]] for r in rows if r["state"] in match.OPEN and not r["fine"])
+        if k == "items":
+            tabs[k] = [{"item": r["here"]["who"], "code": r["here"]["number"], "result": say[r["state"]], "difference": "; ".join(f"{what[d['what']]} {d['odoo']:g} in Odoo, {d['here']:g} here" for d in r["diffs"])} for r in rows if r["diffs"]]
+        else:
+            tabs[k] = [{"date": (r["odoo"] or r["here"]).get("day"), "name": (r["odoo"] or r["here"]).get("who"), "result": "Left as it is" if r["fine"] and r["state"] in match.OPEN else say[r["state"]], "in_odoo": (r["odoo"] or {}).get("number") or "", "odoo_amount": (r["odoo"] or {}).get("amount"),
+                        "here": (r["here"] or {}).get("number") or (r["here"] or {}).get("label") or "", "our_amount": (r["here"] or {}).get("amount"), "difference": "; ".join(f"{what[d['what']]} {money.money(d['odoo'])} in Odoo, {money.money(d['here'])} here" for d in r["diffs"]) or (r["fine"] or {}).get("note", "")} for r in rows]
+    s = {k: match.summary(v) for k, v in got.items()}
+    return _out("Match with Odoo", {"still_to_settle_count": sum(x["open"] for x in s.values()), "same_count": sum(x["same"] + x["order"] for x in s.values()), "bills_only_in_odoo_value": (s.get("sales") or {}).get("only_odoo_total", 0), "bills_only_here_value": (s.get("sales") or {}).get("only_here_total", 0),
+                                    "payments_only_in_odoo_value": (s.get("received") or {}).get("only_odoo_total", 0), "payments_only_here_value": (s.get("received") or {}).get("only_here_total", 0)}, tabs or {"sales": []}, count)
+
+
 async def customer_credit(a: Ask) -> Dict[str, Any]:
     """Who owes what, from the same list as Accounts → Customer dues. (It used to list every draft and rejected quotation as money owed.)"""
     kind = {"credit": "Bill", "sale": "Direct sale", "project": "Solar project", "amc": "Maintenance contract"}
@@ -639,7 +660,7 @@ async def audit(a: Ask) -> Dict[str, Any]:
 
 
 REPORTS: Dict[str, Callable[[Ask], Awaitable[Dict[str, Any]]]] = {f.__name__: f for f in (
-    sales_revenue, profit_leakage, project_costs, project_execution, inventory_material, customer_credit, team_performance, compliance_tax, customer_satisfaction, inbound, outbound, audit, marketing, excess_material, amc, assets, tools,
+    sales_revenue, profit_leakage, project_costs, odoo_match, project_execution, inventory_material, customer_credit, team_performance, compliance_tax, customer_satisfaction, inbound, outbound, audit, marketing, excess_material, amc, assets, tools,
     expenses, operational_expense, reading_analysis, employee_performance, partner_performance, ecommerce, customer_support, brand_returns)}
 
 

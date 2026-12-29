@@ -17,8 +17,15 @@ import { qty } from '../stock/ItemPicker';
 import HardDeleteButton from '../HardDeleteButton';
 
 const D = { day: 'numeric', month: 'short', year: 'numeric' };
+/** An order confirmed in Odoo: how its invoice stands there (`odoo_bill`: null = looked, and there is none). */
+function odooBill(s) {
+  const b = s.odoo_bill;
+  if (b === undefined) return ['From Odoo', 'violet'];
+  if (!b) return ['No invoice in Odoo', 'amber'];
+  return b.left >= 1 ? [`${money(Math.round(b.left))} due in Odoo`, 'amber'] : ['Paid in Odoo', 'green'];
+}
 export function saleState(s) {
-  if (s.source === 'odoo') return ['From Odoo', 'violet'];
+  if (s.source === 'odoo') return odooBill(s);
   if (s.status === 'cancelled') return ['Cancelled', 'slate'];
   if (s.status === 'returned') return ['Returned', 'slate'];
   if ((s.balance_due || 0) >= 1) return [(s.amount_paid || 0) > 0 ? `${money(Math.round(s.balance_due))} due` : 'Not paid', (s.amount_paid || 0) > 0 ? 'amber' : 'red'];
@@ -119,7 +126,7 @@ export default function SaleSheet({ id, onClose, onEdit, onChanged }) {
               {live && <Button variant="ghost" className="h-10 text-rose-700" onClick={cancel} data-testid="sale-cancel"><XCircle className="mr-1.5 h-4 w-4" />Cancel sale</Button>}
               {!odoo && (isAdmin || isManager) && <HardDeleteButton type="sale" id={s.id} label="Delete for good" onDeleted={() => { onChanged(); onClose(); }} testid={`hard-delete-sale-${s.id}`} />}
             </div>
-            {odoo ? <p className="text-sm text-slate-600">This order was confirmed in Odoo. Its stock and payments are handled there.</p> : (
+            {odoo ? <p className="text-sm text-slate-600">This order was confirmed in Odoo. Its stock and payments are handled there.{s.odoo_bill ? ` Invoice ${s.odoo_bill.numbers.join(', ')}: ${money(s.odoo_bill.total)}, ${s.odoo_bill.left >= 1 ? `${money(s.odoo_bill.left)} still to be paid` : 'paid in full'}.` : s.odoo_bill === null ? ' No invoice was made for it there yet.' : ''}</p> : (
               <div>
                 <p className="mb-1 text-sm font-semibold">Payments</p>
                 {!(s.payments || []).length && !(s.refunds || []).length ? <p className="text-sm text-slate-500">None yet.</p> : <ul className="divide-y divide-slate-100 text-sm">

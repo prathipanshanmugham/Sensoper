@@ -142,7 +142,7 @@ def test_customer_bills_are_matched(w):
 def test_payments_are_matched_by_reference_and_customer(w):
     got = rows(w, "received")
     assert next(r for r in got if r["odoo"] and r["odoo"]["odoo_id"] == 1)["state"] == "same"
-    assert {r["odoo"]["odoo_id"] for r in got if r["state"] == "only_odoo"} == {2, 4}
+    assert {r["odoo"]["odoo_id"] for r in got if r["state"] == "only_odoo"} == {2} and [r["odoo"]["odoo_id"] for r in got if r["state"] == "order"] == [4]          # 4 pays the bill of an Odoo order
     assert [r["state"] for r in rows(w, "paid")] == ["same"]
 
 
@@ -170,11 +170,13 @@ def test_what_people_decide_stays(w):
 
 
 def test_same_amount_alone_is_only_a_maybe(w):
-    w.post("/accounts/receive", {"against": "other", "category": "advance", "amount": 179084.8, "mode": "bank", "paid_on": day(1), "notes": "Somebody"})
-    r = next(r for r in rows(w, "received") if r["odoo"] and r["odoo"]["odoo_id"] == 4)
+    w.post("/accounts/receive", {"against": "other", "category": "advance", "amount": 2100, "mode": "cash", "paid_on": day(5), "notes": "Somebody"})
+    w.post("/accounts/receive", {"against": "other", "category": "advance", "amount": 179084.8, "mode": "bank", "paid_on": day(1), "notes": "An advance"})
+    assert next(r for r in rows(w, "received") if r["odoo"] and r["odoo"]["odoo_id"] == 4)["state"] == "order"
+    r = next(r for r in rows(w, "received") if r["odoo"] and r["odoo"]["odoo_id"] == 2)
     assert r["state"] == "maybe" and r["here"]["who"] == "Somebody"
     w.post("/odoo-match/decide", {"odoo": r["odoo"]["id"], "here": r["here"]["id"], "say": "not_same"})
-    assert next(r for r in rows(w, "received") if r["odoo"] and r["odoo"]["odoo_id"] == 4)["state"] == "only_odoo"
+    assert next(r for r in rows(w, "received") if r["odoo"] and r["odoo"]["odoo_id"] == 2)["state"] == "only_odoo"
 
 
 def test_an_odoo_invoice_and_payment_can_be_taken_over(w):
@@ -211,6 +213,28 @@ def test_counting_odoos_money_counts_each_thing_once(w):
     assert w.run(money.book(db, "cash"))["cash_in"] >= 2100
     w.put("/odoo-match/settings", {"count": False})
     assert w.get("/accounts/dues")["summary"]["total"] == before["total"]
+
+
+def test_money_matched_on_the_bank_statement_counts_too(w):
+    """Odoo can show a bill as paid without any payment record (matched on the statement), or with one that has no journal entry."""
+    line = lambda n, amount, **x: {"partial_id": n, "amount": amount, "date": day(1), "journal_name": "Bank", "name": f"NEFT {n}", "account_payment_id": False, "is_refund": False, "is_exchange": False, **x}  # noqa: E731
+    w.fake.data["account.move"][850] = move(3, "out_invoice", "INV/2026/00060", KALA, 9000.0, 0.0, 2000.0, payment_state="partial", invoice_payments_widget={"title": "Less Payment", "content": [line(71, 6000.0), line(72, 1000.0, is_refund=True)]})
+    w.fake.data["account.move"][851] = move(3, "out_invoice", "INV/2026/00061", KALA, 4000.0, 0.0, 4000.0, payment_state="in_payment", matched_payment_ids=[8])
+    w.fake.data["account.payment"][8] = pay(2, "in", KALA, 4000.0, "UPI 998877665544", move_id=False, invoice_ids=[851])
+    for i in (850, 851):
+        w.fake.touch("account.move", i)
+    w.fake.touch("account.payment", 8)
+    sync(w)
+    bills = {b["number"]: b for b in w.run(db.odoo_bills.find({}).to_list(None))}
+    assert (bills["INV/2026/00061"]["left"], bills["INV/2026/00061"]["paid"]) == (0, 4000) and bills["INV/2026/00060"]["left"] == 2000
+    got = [r["odoo"] for r in rows(w, "received", state="only_odoo")]
+    assert {(o["odoo_id"], o["amount"], o["day"]) for o in got if o["who"] == "Kala Devi"} >= {(-71, 6000.0, day(1)), (8, 4000.0, day(2))} and not any(o["amount"] == 1000 for o in got)
+    w.fake.data["account.move"][850]["state"] = "cancel"          # the bill goes, and its money with it
+    sync(w)
+    assert not w.run(db.odoo_payments.find_one({"odoo.id": -71}))
+    w.fake.data["account.move"][851]["state"] = "cancel"
+    w.fake.data["account.payment"].pop(8)
+    sync(w)
 
 
 def test_credit_notes_and_returns(w):

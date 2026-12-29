@@ -36,6 +36,15 @@ export const projectCostsAPI = {
   settings: (data) => api.put('/project-costs/settings', data)
 };
 
+// Odoo against what is entered here (backend/odoo_match.py)
+export const odooMatchAPI = {
+  look: (params) => api.get('/odoo-match', { params }),
+  decide: (data) => api.post('/odoo-match/decide', data),
+  addDue: (bill) => api.post('/odoo-match/add-due', { bill }),
+  recordPayment: (payment, here) => api.post('/odoo-match/record-payment', { payment, here }),
+  settings: (data) => api.put('/odoo-match/settings', data)
+};
+
 export const syncAPI = { version: () => api.get('/sync/version') };
 
 // Auth API

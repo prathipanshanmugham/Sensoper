@@ -1,7 +1,7 @@
 /* Accounts → Overview: what is in hand, in the bank and still to come; this month and the last six; the latest movements. */
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowDownLeft, ArrowUpRight, Banknote, ChevronRight, Landmark, Trash2, Users, Wallet } from 'lucide-react';
+import { ArrowDownLeft, ArrowUpRight, Banknote, ChevronRight, GitCompareArrows, Landmark, Trash2, Users, Wallet } from 'lucide-react';
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { toast } from 'sonner';
 import { accountsAPI } from '../../utils/api';
@@ -131,6 +131,7 @@ export default function Overview({ refresh, onCount, goto }) {
           <span className="flex-1">{d.looks_like_receipts === 1 ? 'One older entry was' : `${d.looks_like_receipts} older entries were`} typed as a balance but {d.looks_like_receipts === 1 ? 'looks' : 'look'} like money received, so the cash and bank figures are off. Put {d.looks_like_receipts === 1 ? 'it' : 'them'} right on Data check.</span><ChevronRight className="h-4 w-4 shrink-0" />
         </Link>
       )}
+      {d.odoo_differs > 0 && <Link to="/dashboard/odoo-match" className="flex items-center gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-800 hover:border-slate-300" data-testid="odoo-differs"><GitCompareArrows className="h-4 w-4 shrink-0 text-amber-700" /><span className="flex-1">Odoo and Sensoper differ in {d.odoo_differs} {d.odoo_differs === 1 ? 'place' : 'places'}</span><ChevronRight className="h-4 w-4 shrink-0 text-slate-400" /></Link>}
       <div className={`grid gap-3 ${overdrafts.length ? 'md:grid-cols-2 xl:grid-cols-4' : 'lg:grid-cols-3'}`}>
         <WalletCard icon={Wallet} title="Cash in hand" b={cash} onCount={() => onCount('cash', cash.amount)} onOpen={() => setBook('cash')} testid="wallet-cash" />
         <WalletCard icon={Banknote} title="Bank balance" b={bank} onCount={() => onCount('bank', bank.amount)} onOpen={() => setBook('bank')} testid="wallet-bank" />
