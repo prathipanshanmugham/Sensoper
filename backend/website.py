@@ -693,6 +693,8 @@ def create_router(db, get_current_user, require_role, create_audit_log, jwt_secr
         doc["_id"] = res.inserted_id
         await follow_ups.give_day(db, doc, "New from the website")
         await _tell_staff(doc)
+        from wa_reminders import thank
+        await thank(db, doc)
         return doc
 
     def _lead_out(l: Dict[str, Any]) -> Dict[str, Any]:

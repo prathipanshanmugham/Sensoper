@@ -10,6 +10,7 @@ import { generateKitQuotationPDF } from '../../utils/kitQuotationPDF';
 import { generateKitExplainerPDF } from '../../utils/kitExplainerPDF';
 import { priceParts } from '../../utils/priceParts';
 import { money } from '../accounts/bits';
+import { openWhatsApp } from '../../lib/whatsapp';
 
 const API = process.env.REACT_APP_BACKEND_URL;
 const CATEGORY = { solar_panels: 'Solar panels', inverters: 'Inverters', batteries: 'Batteries', mounting_structures: 'Mounting structures', cables_accessories: 'Cables & accessories' };
@@ -36,7 +37,7 @@ export default function DocumentsMenu({ project, received, companyProfile, terms
     const p = priceParts(project), phone = String(project.customer?.phone || '').replace(/\D/g, '').slice(-10);
     const lines = [`*Solar quotation ${project.reference_number || ''}*`, project.customer?.name, [project.cost_estimation?.system_size_kw && `${project.cost_estimation.system_size_kw} kW`, project.solar_system?.system_type].filter(Boolean).join(' '), `Price: ${money(p.payUs)} with GST`,
       p.subsidy > 0 && (p.subsidyToUs ? `The government pays the other ${money(p.subsidy)}` : `Subsidy of ${money(p.subsidy)} comes to your bank account, so it costs you ${money(p.net)} in the end`), '', companyProfile?.company_name || 'Sensoper Controls & Renewables'].filter((x) => x !== false && x != null && x !== '');
-    window.open(`https://wa.me/${phone.length === 10 ? `91${phone}` : ''}?text=${encodeURIComponent(lines.join('\n'))}`, '_blank');
+    openWhatsApp(`https://wa.me/${phone.length === 10 ? `91${phone}` : ''}?text=${encodeURIComponent(lines.join('\n'))}`);
   };
   return (
     <DropdownMenu>

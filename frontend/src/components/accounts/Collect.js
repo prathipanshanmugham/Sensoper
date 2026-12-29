@@ -12,6 +12,7 @@ import { Card, Chip, Empty, Field, errText, fmtDate, inputCls, todayISO } from '
 import { FormDialog } from '../kit/FormDialog';
 import { confirmAction } from '../kit/confirm';
 import { followUpChoices } from '../crm/leadBits';
+import { openWhatsApp } from '../../lib/whatsapp';
 import { AmountInput, Choice, Group, money, num } from './bits';
 import { dueWhat } from './MoneyDialogs';
 
@@ -91,9 +92,8 @@ export function CustomerSheet({ row, onClose, onPay, onBill, onChanged }) {
   if (!row) return null;
   const tel = phone10(row.phone), may = can('module_credits', 'create'), subsidy = row.state === 'subsidy', running = Math.round(row.running);
   const undo = (id) => collectAPI.remove(id).then(() => { load(); onChanged(); }).catch((e) => toast.error(errText(e)));
-  const remind = async () => {          // WhatsApp opens with the words ready; that they were asked is kept by itself
-    window.open(`https://wa.me/91${tel}?text=${encodeURIComponent(d.reminder)}`, '_blank', 'noopener');
-    if (!may) return;
+  const remind = async () => {          // WhatsApp opens with the words ready; that they were asked is kept by itself (from the chat here: once it is sent)
+    if (openWhatsApp(`https://wa.me/91${tel}?text=${encodeURIComponent(d.reminder)}`, { due: key }) || !may) return;
     try { const r = await collectAPI.said({ key, how: 'message', said: 'reminded' }); toast.success(r.data.message, { action: { label: 'Not sent', onClick: () => undo(r.data.id) } }); load(); onChanged(); } catch (e) { if (e?.response?.status !== 409) toast.error(errText(e)); }
   };
   const remove = async (c) => { if (await confirmAction({ title: 'Take this note off?', message: 'For a note entered by mistake.', confirmLabel: 'Take off', tone: 'danger' })) undo(c.id); };

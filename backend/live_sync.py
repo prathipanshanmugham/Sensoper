@@ -31,7 +31,7 @@ LINKED = {
     "hard-delete": ("money", "inventory", "sales", "purchases", "deliveries"), "approvals": ("money", "projects", "sales", "purchases", "inventory", "deliveries", "returns"),
     "action-requests": ("approvals", "money", "sales", "inventory", "deliveries", "returns"), "inbound-action-requests": ("approvals", "money", "purchases", "inventory"), "agent-approvals": ("approvals",),
     "material-quotes": ("money", "sales", "inventory", "crm"), "ecommerce": ("money", "inventory"), "amc": ("money",), "assets": ("money",), "partners": ("money",), "payroll": ("money",), "loans": ("money",), "investors": ("money",),
-    "odoo": ("money", "projects", "inventory", "purchases", "sales", "material-quotes", "crm", "vendors"), "data-check": ("money", "projects", "inventory", "purchases", "sales"), "public": ("crm",), "website": ("crm",),
+    "odoo": ("money", "projects", "inventory", "purchases", "sales", "material-quotes", "crm", "vendors"), "data-check": ("money", "projects", "inventory", "purchases", "sales"), "public": ("crm",), "website": ("crm",), "whatsapp": ("crm",),
 }
 SKIP_PATHS = ("/api/amc/quotes/preview",)
 
@@ -40,6 +40,8 @@ def topic_for(method: str, path: str) -> Optional[str]:
     """Pure: which area a request changes, or None."""
     if method not in ("POST", "PUT", "PATCH", "DELETE") or not path.startswith("/api/") or path.startswith(SKIP_PATHS):
         return None
+    if path.startswith("/api/public/whatsapp/"):          # a message somebody just wrote
+        return "whatsapp"
     seg = path[5:].split("/", 1)[0].strip().lower()
     if not seg or seg in SKIP:
         return None

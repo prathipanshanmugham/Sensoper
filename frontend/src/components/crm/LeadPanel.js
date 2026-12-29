@@ -16,6 +16,7 @@ import { useAuth } from '../../contexts/AuthContext';
 import { useHotkeys, MOD } from '../../lib/hotkeys';
 import FromOdoo from '../odoo/FromOdoo';
 import { STAGE_TONE, HEAT_TONE, OPEN_STAGES, waLink, telLink, firstName, ago, whenLabel, followUpChoices, loadMeta, leadsChanged, inrPlain } from './leadBits';
+import { openWhatsApp } from '../../lib/whatsapp';
 
 const LOG_TYPES = [['call', 'Call'], ['whatsapp', 'WhatsApp'], ['visit', 'Visit'], ['note', 'Note']];
 const OUTCOMES = [['answered', 'Talked'], ['no_answer', 'No answer'], ['busy', 'Busy'], ['call_back', 'Call back later'], ['interested', 'Interested'], ['not_interested', 'Not interested']];
@@ -152,7 +153,7 @@ export default function LeadPanel({ id, onClose, onNext, onPrev, onChanged }) {
   };
   const whatsapp = () => {
     if (!l) return;
-    window.open(waLink(l.phone, `Hi ${firstName(l.name)}, this is Sensoper. `), '_blank', 'noopener');
+    openWhatsApp(waLink(l.phone, `Hi ${firstName(l.name)}, this is Sensoper. `));
   };
   const newQuote = () => navigate(`/dashboard/quotations/new?lead=${id}`);
 

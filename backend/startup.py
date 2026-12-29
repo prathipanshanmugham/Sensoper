@@ -7,6 +7,8 @@ import access_policy
 import collect
 import follow_ups
 import paperwork
+import wa_inbox
+import wa_reminders
 from amc_sales import remove_joint_venture as _remove_joint_venture
 from companies import OWN_LOGO
 from kit_categories import ensure_seed as _seed_kit_categories
@@ -104,6 +106,7 @@ async def startup_event() -> None:
     await _odoo_indexes(db)
     import serials  # noqa: E402
     await serials.ensure_indexes(db)
+    await wa_inbox.ensure_indexes(db)
     await db.offer_interests.create_index([("offer_id", 1), ("project_id", 1)], unique=True)
     # What3words was removed (Oct 2026): clear its cache and the saved (encrypted) API key
     await db.w3w_cache.drop()
@@ -262,7 +265,8 @@ async def startup_event() -> None:
                                                     ("passwords", features.vault.sync_rotation_alerts), ("activity log", features.log_archive.run_due),
                                                     ("late follow-ups", lambda: follow_ups.remind(db, get_permissions)),
                                                     ("money to ask for", lambda: collect.remind(db, get_permissions)),
-                                                    ("subsidy and net meter papers", lambda: paperwork.remind(db, get_permissions))])
+                                                    ("subsidy and net meter papers", lambda: paperwork.remind(db, get_permissions))],
+                                             timed=[("whatsapp reminders", lambda: wa_reminders.hour(db), lambda: wa_reminders.send_now(db))])
     except Exception as e:
         logger.warning(f"The daily jobs were not started: {e}")
     try:

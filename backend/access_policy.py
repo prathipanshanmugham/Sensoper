@@ -72,6 +72,8 @@ SECTIONS: List[Dict[str, Any]] = [
         _page("module_leads", "Leads", "Every enquiry in one place: calls, walk-ins, WhatsApp, referrals and the website, with follow-ups and owners.",
               staff=(V, C, E), manager=(V, C, E, D, X),
               options=[_opt("can_see_all_leads", "See everyone's leads", "Without it, people see the leads given to them, the ones they added and the ones nobody has taken.")]),
+        _page("module_whatsapp", "WhatsApp", "Every chat of the company’s WhatsApp number, also what is written on the phone, and the reminders that go by themselves. Edit = switch reminders on and off. Linking the number is for admins.",
+              actions=(V, C, E), manager=(V, C, E)),
         _page("module_material_quotes", "Material quotations", "Itemised price quotes for panels, inverters, cables and other material, with a PDF and a one-click sale.",
               staff=(V, C, E), manager=(V, C, E, D, X),
               options=[_opt("can_see_all_quotes", "See everyone's quotations", "Without it, people see the quotations they made and the ones for their leads.")]),
@@ -458,6 +460,14 @@ for m, pat in [("GET", "/api/inventory/items*"), ("GET", "/api/inventory/alerts"
 
 # pages
 rule("PUT", "/api/odoo-match/settings", None)          # admins only (the code checks)
+rule("*", "/api/whatsapp/connection*", None)          # admins only (the code checks)
+rule("GET", "/api/whatsapp/state", None)
+rule("POST", "/api/whatsapp/chats/{phone}/seen", page("module_whatsapp", V))
+rule("POST", "/api/whatsapp/chats/{phone}/lead", page("module_whatsapp", V))          # adding a lead is asked for in the code
+rule("PUT", "/api/whatsapp/chats/{phone}", page("module_whatsapp", C))
+rule("POST", "/api/whatsapp/reminders/send", page("module_whatsapp", E))
+rule("PUT", "/api/whatsapp/reminders", page("module_whatsapp", E))
+rule("*", "/api/whatsapp*", page("module_whatsapp"))
 rule("*", "/api/serials*", None)          # numbers are entered on purchases, deliveries, sales and projects: the code asks for that page's right
 rule("*", "/api/odoo-match*", page("module_credits"))
 rule("GET", "/api/dashboard/ceo", page("module_ceo_dashboard", V))

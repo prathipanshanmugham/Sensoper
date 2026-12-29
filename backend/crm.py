@@ -175,6 +175,11 @@ def month_start_utc() -> str:
     return t.replace(day=1, hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc).isoformat()
 
 
+async def next_lead_number(db) -> str:
+    doc = await db.counters.find_one_and_update({"_id": "crm_lead"}, {"$inc": {"seq": 1}}, upsert=True, return_document=ReturnDocument.AFTER)
+    return f"L-{int(doc['seq']):04d}"
+
+
 async def plan_follow_up(db, lead: Dict[str, Any]) -> None:
     """Plan the owner's bell note for the next follow-up (or clear it when there is none / the lead is closed).
     Also used by the Odoo sync for leads it brings in."""
@@ -408,9 +413,7 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
                           link=f"/dashboard/leads?lead={lead['_id']}", tag=f"assigned-{_iso()[:16]}")
 
     async def _next_number() -> str:
-        doc = await db.counters.find_one_and_update({"_id": "crm_lead"}, {"$inc": {"seq": 1}}, upsert=True,
-                                                    return_document=ReturnDocument.AFTER)
-        return f"L-{int(doc['seq']):04d}"
+        return await next_lead_number(db)
 
     def _choice(v: Optional[str], allowed: Dict[str, str], label: str, default: Optional[str] = None) -> Optional[str]:
         if v in (None, ""):

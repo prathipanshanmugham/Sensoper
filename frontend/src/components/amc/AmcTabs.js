@@ -12,6 +12,7 @@ import { money } from '../accounts/bits';
 import { plantOf } from './amcCommon';
 import { PlanCards } from './QuoteBuilder';
 import { amcQuoteMessage, generateAmcQuotePDF } from '../../utils/amcPdf';
+import { openWhatsApp } from '../../lib/whatsapp';
 
 const QUOTE = { draft: ['Not sent', 'slate'], sent: ['Sent', 'blue'], accepted: ['Accepted', 'green'], declined: ['Said no', 'red'] };
 
@@ -56,7 +57,7 @@ export function QuotesTab({ brand, canEdit, onChanged, onOpen, reloadKey }) {
     setBusy(q.id);
     try { let cp = { company_name: brand?.company_name }; try { cp = (await amcAPI.brand()).data || cp; } catch { /* the name is enough */ } await generateAmcQuotePDF({ quote: q, companyProfile: cp }); } catch (e) { console.error(e); toast.error('Could not make the PDF'); } finally { setBusy(''); }
   };
-  const share = (q) => { const phone = String(q.phone || '').replace(/\D/g, ''); window.open(`https://wa.me/${phone.length === 10 ? `91${phone}` : phone}?text=${encodeURIComponent(amcQuoteMessage(q, brand?.company_name))}`, '_blank', 'noopener'); };
+  const share = (q) => { const phone = String(q.phone || '').replace(/\D/g, ''); openWhatsApp(`https://wa.me/${phone.length === 10 ? `91${phone}` : phone}?text=${encodeURIComponent(amcQuoteMessage(q, brand?.company_name))}`); };
   const mark = async (q, s) => { try { await amcAPI.quoteStatus(q.id, s); toast.success(s === 'sent' ? 'Marked as sent' : 'Noted'); load(); onChanged?.(); } catch (e) { toast.error(errText(e, 'Could not save')); } };
   const accept = async () => {
     setBusy('yes');

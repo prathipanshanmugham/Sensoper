@@ -64,6 +64,8 @@ async def get_dashboard_stats(request: Request):
         stats["leads_due"] = await db.website_leads.count_documents({"status": {"$in": _open}, "$or": [
             {"assigned_to": user["id"], "follow_up_on": {"$lte": today.isoformat(), "$nin": [None, ""]}},
             {"status": "new", "$or": [{"assigned_to": {"$in": [None, ""]}}, {"assigned_to": {"$exists": False}}]}]})
+    if user["role"] == "admin" or await check_module_permission(user, "module_whatsapp", "view"):
+        stats["wa_unread"] = await db.wa_chats.count_documents({"unread": {"$gt": 0}})
     # Customers to ask for money today, for whoever records payments
     if user["role"] == "admin" or await check_module_permission(user, "module_credits", "create"):
         ask = (await collect.customers(db, loc))["summary"]

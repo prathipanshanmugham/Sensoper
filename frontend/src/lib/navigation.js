@@ -8,6 +8,7 @@
  *  help    — { what, steps[], tip }  shown in the Help panel
  */
 import {
+  MessageCircle,
   Home, CalendarCheck, NotebookPen, Activity, ClipboardList, FolderPlus, FolderKanban, ClipboardCheck, ShoppingCart,
   ShoppingBag, RefreshCw, Package, Boxes, PackageOpen, Truck, Undo2, Store, Tags, HardHat, Users, Wrench,
   CreditCard, AlertTriangle, BarChart3, MapPin, Building2, UserCog, Shield, Map, SlidersHorizontal, ScrollText,
@@ -120,6 +121,17 @@ const RAW_SECTIONS = [
             'Move it along: Called → Site visit → Quote sent → Won or Lost (with the reason). The board view lets you drag.',
             'From a lead, make a material quotation or start a project. Their details fill in by themselves.'],
           tip: 'Follow-ups ring in your bell at the time you set. Press ? to see every keyboard shortcut.',
+        },
+      },
+      {
+        href: '/dashboard/whatsapp', label: 'WhatsApp', icon: MessageCircle, module: 'module_whatsapp', badge: 'wa_unread',
+        keywords: 'whatsapp chat message inbox reminder template coexistence business number customer reply',
+        help: {
+          what: 'Every chat of the company’s WhatsApp number, with the lead or customer it belongs to. WhatsApp on the phone goes on as before; what is written there shows here too.',
+          steps: ['Tap a chat to read and answer it. Their project, sale or dues are one tap away at the top.', 'A new number that writes becomes a lead by itself, with a day to call.',
+            'More than 24 hours after their last message, WhatsApp allows only approved messages from here. From the phone you can always write.',
+            'Reminders: switch on what should go by itself. Late payments, promised days, maintenance visits, contracts that end, thanks for an enquiry.'],
+          tip: 'Admins link the number once under Connection.',
         },
       },
       {
@@ -638,7 +650,7 @@ const GROUPS = [
   { id: 'myday', label: 'My day', icon: Sun, blurb: 'Attendance, your daily report, calendar and pay',
     hrefs: ['/dashboard/attendance', '/dashboard/daily-report', '/dashboard/calendar', '/dashboard/my-pay', '/dashboard/help-desk'] },
   { id: 'sell', label: 'Sell', icon: ShoppingCart, blurb: 'From enquiry to bill',
-    hrefs: ['/dashboard/leads', '/dashboard/quotations', '/dashboard/sales', '/dashboard/ecommerce', '/dashboard/customer-offers', '/dashboard/website'] },
+    hrefs: ['/dashboard/leads', '/dashboard/whatsapp', '/dashboard/quotations', '/dashboard/sales', '/dashboard/ecommerce', '/dashboard/customer-offers', '/dashboard/website'] },
   { id: 'projects', label: 'Projects & sites', icon: FolderKanban, blurb: 'Solar installations, start to handover',
     hrefs: ['/dashboard/projects/new', '/dashboard/projects', '/dashboard/subsidy', '/dashboard/approvals', '/dashboard/site-diary', '/dashboard/readings', '/dashboard/audits'] },
   { id: 'service', label: 'After-sales service', icon: RefreshCw, blurb: 'AMC visits and customer complaints',

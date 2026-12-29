@@ -118,6 +118,7 @@ _hard("POST", "/api/audit-logs/archives/**", "never", "Archiving and clearing th
 _hard("PUT", "/api/vault/config", "never", "Company logins settings are for an admin.")
 _hard("GET", "/api/audit-logs/archives/{}/download", "never", "Activity log archives hold old values, passwords included. An admin downloads them.")
 _hard("*", "/api/agent-approvals/**", "never", "Only a person signed in to Sensoper can approve what an AI agent asks to do.")
+_hard("*", "/api/whatsapp/connection/**", "never", "Linking WhatsApp, with its key, is for an admin on the WhatsApp page.")
 # logins, roles, permissions and login security
 _hard("*", "/api/security/**", "manage_access", LOGINS_MSG)
 _hard("POST,PUT,PATCH,DELETE", "/api/users/**", "manage_access", LOGINS_MSG)
@@ -178,6 +179,10 @@ _confirm("DELETE", "/api/website/leads/**", "Deletes this record.")
 _confirm("PUT,PATCH", "/api/website/leads/**", None)                  # a lead's own follow-up is everyday work, not public
 _confirm("POST,PUT,PATCH,DELETE", "/api/website/**", "Changes what the public website or shop shows (products, prices, testimonials, stores).")
 _confirm("POST,PUT,PATCH,DELETE", "/api/customer-offers/**", "Changes offers that customers see on their dashboards.")
+_confirm("POST", "/api/whatsapp/chats/{}/send", "Sends this WhatsApp message to the customer.")
+_confirm("POST", "/api/whatsapp/chats/{}/file", "Sends this file to the customer on WhatsApp.")
+_confirm("POST", "/api/whatsapp/reminders/send", "Sends today's WhatsApp reminders to customers.")
+_confirm("PUT", "/api/whatsapp/reminders", "Changes which WhatsApp reminders go to customers by themselves.")
 _confirm("POST", "/api/tneb/fetch", "Sends this customer's details to the bill-fetch service outside Sensoper.")
 _confirm("POST", "/api/amc/contracts/{}/schedule", "Schedules visit reminders that go to the customer.")
 # company, bank and pay details, and settings that decide who sees what
@@ -212,7 +217,7 @@ for _p in ("/api/inventory/import", "/api/ecommerce/orders/import-commit", "/api
     _confirm("POST", _p, "Imports many records from a file at once.")
 for _p in ("/api/pricelist/bulk", "/api/pricelist/normalise-categories", "/api/payroll/extras/bulk", "/api/payroll/extras/approve-all",
            "/api/amc/contracts/bulk-renew", "/api/ecommerce/listings/bulk-status", "/api/catalogue/seed", "/api/calculate/seed-defaults",
-           "/api/projects/backfill-locations", "/api/projects/location-review/auto-resolve", "/api/hr/roster/copy"):
+           "/api/crm/follow-ups/spread", "/api/projects/backfill-locations", "/api/projects/location-review/auto-resolve", "/api/hr/roster/copy"):
     _confirm("POST", _p, "Changes many records at once.")
 _confirm("DELETE", "/api/**", "Deletes this record.")
 

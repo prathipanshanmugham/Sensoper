@@ -562,6 +562,28 @@ export const collectAPI = {
   remove: (id) => api.delete(`/accounts/collect/said/${id}`)
 };
 
+// WhatsApp: the chats of the company's number, the reminders that go by themselves, and the link (admins)
+export const whatsappAPI = {
+  state: () => api.get('/whatsapp/state'),
+  chats: (params = {}) => api.get('/whatsapp/chats', { params }),
+  chat: (phone, before) => api.get(`/whatsapp/chats/${phone}`, { params: before ? { before } : {} }),
+  seen: (phone) => api.post(`/whatsapp/chats/${phone}/seen`),
+  send: (phone, data) => api.post(`/whatsapp/chats/${phone}/send`, data),               // { text, due_key } or { template, language, params }
+  sendFile: (phone, file, caption = '') => { const f = new FormData(); f.append('file', file); f.append('caption', caption); return api.post(`/whatsapp/chats/${phone}/file`, f, { headers: { 'Content-Type': 'multipart/form-data' } }); },
+  change: (phone, data) => api.put(`/whatsapp/chats/${phone}`, data),
+  makeLead: (phone) => api.post(`/whatsapp/chats/${phone}/lead`),
+  fileUrl: (id) => `${API_URL}/api/whatsapp/file?id=${encodeURIComponent(id)}`,
+  messages: () => api.get('/whatsapp/messages'),
+  reminders: () => api.get('/whatsapp/reminders'),
+  setReminders: (data) => api.put('/whatsapp/reminders', data),
+  sendReminders: () => api.post('/whatsapp/reminders/send'),
+  connection: () => api.get('/whatsapp/connection'),
+  link: (data) => api.put('/whatsapp/connection', data),
+  unlink: () => api.delete('/whatsapp/connection'),
+  oldChats: () => api.post('/whatsapp/connection/old-chats'),
+  askApproval: () => api.post('/whatsapp/connection/approval')
+};
+
 // Data check (admins): older records that make the figures wrong
 export const dataCheckAPI = {
   run: () => api.get('/data-check'),

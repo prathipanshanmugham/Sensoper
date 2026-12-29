@@ -816,6 +816,8 @@ def create_router(db, get_current_user, require_role, create_audit_log, user_out
     async def base_url(request: Request) -> str:
         return (await base_url_and_source(request))[0]
 
+    router.base_url = base_url          # also where WhatsApp brings new messages
+
     def rate_ok(agent_id: str) -> bool:
         dq = _hits.setdefault(agent_id, deque())
         now = time.monotonic()

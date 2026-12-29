@@ -62,6 +62,7 @@ import LeadsPage from "./pages/LeadsPage";
 import QuotationsPage from "./pages/QuotationsPage";
 import SubsidyPage from "./pages/SubsidyPage";
 import SerialsPage from "./pages/SerialsPage";
+import WhatsAppPage from "./pages/WhatsAppPage";
 import OdooSyncPage from "./pages/OdooSyncPage";
 import OdooMatchPage from "./pages/OdooMatchPage";
 import CeoReport from "./pages/CeoReport";
@@ -219,6 +220,7 @@ function AppRoutes() {
       <Route path="/dashboard/quotations" element={<ProtectedRoute module="module_material_quotes"><DashboardLayout><QuotationsPage /></DashboardLayout></ProtectedRoute>} />
       <Route path="/dashboard/quotations/:id" element={<ProtectedRoute module="module_material_quotes"><DashboardLayout><QuotationEditor /></DashboardLayout></ProtectedRoute>} />
       <Route path="/dashboard/subsidy" element={<ProtectedRoute module="module_projects"><DashboardLayout><SubsidyPage /></DashboardLayout></ProtectedRoute>} />
+      <Route path="/dashboard/whatsapp" element={<ProtectedRoute module="module_whatsapp"><DashboardLayout><WhatsAppPage /></DashboardLayout></ProtectedRoute>} />
       <Route path="/dashboard/serials" element={<ProtectedRoute module="module_inventory"><DashboardLayout><SerialsPage /></DashboardLayout></ProtectedRoute>} />
       <Route path="/dashboard/odoo-match" element={<ProtectedRoute module="module_credits"><DashboardLayout><OdooMatchPage /></DashboardLayout></ProtectedRoute>} />
       <Route path="/dashboard/odoo" element={<ProtectedRoute module="module_odoo_sync"><DashboardLayout><OdooSyncPage /></DashboardLayout></ProtectedRoute>} />
