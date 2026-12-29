@@ -5,6 +5,7 @@ import pytest
 from bson import ObjectId
 from inproc import World, db
 
+import agent_rules
 import daily_jobs
 import daily_summary
 import locations
@@ -147,6 +148,7 @@ def test_it_is_kept_every_evening(w):
     assert w.run(daily_summary.hour(db)) == "20:30"
     s = w.put("/daily-summary/settings", {"hour": "21:15", "phones": ["94430 00000", "9443000000"]})
     assert s == {"on": True, "hour": "21:15", "phones": ["919443000000"]}
+    assert "figures of the day" in agent_rules.confirm_reason("/api/daily-summary/settings", "PUT", {"phones": []})          # an AI connection needs a person's yes
     w.put("/daily-summary/settings", {"hour": "7:00"}, want=400); w.put("/daily-summary/settings", {"phones": ["12"]}, want=400)
     w.run(daily_summary.run(db, get_permissions))
     kept, note = w.run(db.daily_summaries.find_one({"_id": T.isoformat()})), w.run(db.notifications.find_one({"kind": "daily_summary"}))

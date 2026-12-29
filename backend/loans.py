@@ -22,7 +22,6 @@ from pydantic import BaseModel, Field
 import money
 import notify
 import twice
-from dates import ist_day
 from guard import not_twice
 
 LOAN_TYPES = ("term_loan", "working_capital", "od_cc", "vehicle", "equipment", "business", "property", "other")

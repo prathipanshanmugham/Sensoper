@@ -183,6 +183,8 @@ _confirm("POST", "/api/whatsapp/chats/{}/send", "Sends this WhatsApp message to 
 _confirm("POST", "/api/whatsapp/chats/{}/file", "Sends this file to the customer on WhatsApp.")
 _confirm("POST", "/api/whatsapp/reminders/send", "Sends today's WhatsApp reminders to customers.")
 _confirm("PUT", "/api/whatsapp/reminders", "Changes which WhatsApp reminders go to customers by themselves.")
+_confirm("PUT", "/api/daily-summary/settings", "Changes who is sent the company's figures of the day on WhatsApp.")
+_confirm("PUT", "/api/odoo-match/settings", "Changes whether Odoo's money counts in Sensoper's accounts.")
 _confirm("POST", "/api/tneb/fetch", "Sends this customer's details to the bill-fetch service outside Sensoper.")
 _confirm("POST", "/api/amc/contracts/{}/schedule", "Schedules visit reminders that go to the customer.")
 # company, bank and pay details, and settings that decide who sees what
