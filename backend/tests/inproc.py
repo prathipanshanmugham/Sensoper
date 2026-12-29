@@ -44,6 +44,8 @@ class World:
     def __enter__(self):
         asyncio.set_event_loop(self.loop)          # a real MongoDB's client asks for it (the in-memory one doesn't)
         self.run(server.app.router.startup())
+        self.run(db.role_permissions.delete_many({}))          # the rights a new system has, whatever an earlier file switched on
+        core._PERM_CACHE.clear()
         self.admin = self.run(self.login(os.environ["ADMIN_EMAIL"], os.environ["ADMIN_PASSWORD"]))
         return self
 
