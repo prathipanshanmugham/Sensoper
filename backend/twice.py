@@ -4,7 +4,7 @@ Before saving, each of these looks for one that is the same and refuses with wha
 it and ask; when it really is another one they send the request again with `anyway`. A supplier's bill is the exception: one bill
 number of one supplier is never entered twice.
 
-`among` finds the ones that are in already, for Settings → Data check. A record saved with `anyway` carries `repeat_ok` and isn't
+`among` finds the ones that are in already, for Reports → Data check. A record saved with `anyway` carries `repeat_ok` and isn't
 listed again.
 """
 from __future__ import annotations

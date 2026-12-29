@@ -27,7 +27,7 @@ its Odoo company and finds its items. This happens with the next hourly sync, or
 3. **Leads → Give them days:** older open leads get a day to call, spread over the coming days.
 4. **Money → Match with Odoo:** go through what differs. When it is settled, switch on **Count Odoo's money in Accounts**.
 5. **Settings → Users:** give each person their branch. **Settings → Branches:** the district of each.
-6. **Settings → Data check:** items that are here twice (ours and Odoo's), records without a branch, doubles, GST rates, site costs that
+6. **Reports → Data check:** items that are here twice (ours and Odoo's), records without a branch, doubles, GST rates, site costs that
    aren't on their project.
 7. **Inventory:** on panels, DCR or NDCR and the warranty years; the same years on inverters and batteries.
 8. **Subsidy & meter → Days and person:** who looks after the papers.
@@ -68,7 +68,7 @@ order was won, the full price on saved quotations, one word for unpaid dues, ite
 addresses, and the logo, which was still fetched from another company's server. No customer's price changes.
 
 ### Do once after deploying (as admin)
-1. **Settings → Data check.** Older records that make the figures wrong, each with a button to put it right: receipts typed as a
+1. **Reports → Data check.** Older records that make the figures wrong, each with a button to put it right: receipts typed as a
    balance, payments that don't say how they were paid, the same purchase in Odoo and here, costs typed with GST in them, items
    sold below cost, the company's PAN. Nothing changes until you tap.
 2. **Money → Accounts & cash.** Enter today's balance of the bank and the overdraft, and count the cash. From then on they follow every

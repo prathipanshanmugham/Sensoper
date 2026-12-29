@@ -41,7 +41,7 @@ page and an Excel file ask the same function, so they can't disagree. Before add
 | Which company a paper goes out under | `companies.py` |
 
 `report_book.py` holds the reports, `ceo_report.py` the CEO report, `data_check.py` the list of records that need a person to
-look at them (Settings → Data check).
+look at them (Reports → Data check).
 
 ## Other rules the code keeps
 
