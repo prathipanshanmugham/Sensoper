@@ -4,10 +4,11 @@ import os
 from datetime import datetime, timezone
 
 import access_policy
+import follow_ups
 from amc_sales import remove_joint_venture as _remove_joint_venture
 from companies import OWN_LOGO
 from kit_categories import ensure_seed as _seed_kit_categories
-from core import _PERM_CACHE, _delete_stored_file, client, db, features, hash_password, init_storage, logger
+from core import _PERM_CACHE, _delete_stored_file, client, db, features, get_permissions, hash_password, init_storage, logger
 
 
 # ================== STARTUP EVENTS ==================
@@ -253,7 +254,8 @@ async def startup_event() -> None:
         import daily_jobs
         features.odoo_task = features.odoo.start_scheduler()
         features.daily_jobs = daily_jobs.start(db, [("leavers", features.hr.close_due_exits), ("event reminders", features.calendar.remind_repeating),
-                                                    ("passwords", features.vault.sync_rotation_alerts), ("activity log", features.log_archive.run_due)])
+                                                    ("passwords", features.vault.sync_rotation_alerts), ("activity log", features.log_archive.run_due),
+                                                    ("late follow-ups", lambda: follow_ups.remind(db, get_permissions))])
     except Exception as e:
         logger.warning(f"The daily jobs were not started: {e}")
     try:

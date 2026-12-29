@@ -187,7 +187,7 @@ def test_unowned_website_lead_is_visible_and_taken_by_whoever_calls(app, loop, w
         assert note and note["link"] == f"/dashboard/leads?lead={lid}"
         for who in ("ravi", "anu"):
             assert lid in [x["id"] for x in (await world[who].get("/api/crm/leads", params={"view": "new"})).json()["items"]]
-        r = await world["anu"].post(f"/api/crm/leads/{lid}/activity", json={"type": "call", "outcome": "no_answer"})
+        r = await world["anu"].post(f"/api/crm/leads/{lid}/activity", json={"type": "call", "outcome": "no_answer", "follow_up_on": crm.today_ist()})
         assert r.status_code == 200 and r.json()["assigned_to"] == world["ids"]["anu"] and r.json()["status"] == "contacted"
         # now it's Anu's: Ravi no longer sees it
         assert (await world["ravi"].get(f"/api/crm/leads/{lid}")).status_code == 404

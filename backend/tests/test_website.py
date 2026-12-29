@@ -137,7 +137,7 @@ def test_a_lead_from_the_website_reaches_staff(app, loop, world):
         r = await pub.post("/api/public/leads", json={"name": "Meena R", "phone": "9876543210", "kind": "battery", "message": "Also battery?"})
         assert r.json()["number"] == first
         lead = await server.db.website_leads.find_one({"number": first})
-        assert lead["submissions"] == 2 and lead["kind"] == "battery" and len(lead["activity"]) == 2 and "Also battery?" in lead["activity"][-1]["text"]
+        assert lead["submissions"] == 2 and lead["kind"] == "battery" and len(lead["activity"]) == 3 and "Also battery?" in lead["activity"][-1]["text"]
 
         # one address can't flood the inbox
         spam = client(app, "10.9.9.9")

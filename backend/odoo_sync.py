@@ -39,7 +39,9 @@ from pydantic import BaseModel, Field
 from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 
+import follow_ups
 from categories import canonical, guess as guess_category
+from dates import to_day
 from vault import decrypt_secret, encrypt_secret
 from website import mobile
 from sales import upsert_odoo_sale, backfill_odoo_sales
@@ -1279,6 +1281,11 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
         await _reconcile(o, model, await _domain(o, name, cfg["options"]), TARGETS[name], res, run, name, dry, full, PRESETS[name]["label"].lower())
         if not dry and name == "orders":
             await backfill_odoo_sales(db)   # orders that came in before Direct sales showed them
+        if ctx.get("new_leads") and not dry:          # the ones Odoo has no activity for get their first call here, so many a day
+            rules = await follow_ups.settings(db)
+            rows = await db.website_leads.find({"_id": {"$in": ctx["new_leads"]}, "status": {"$in": list(follow_ups.OPEN)}, **follow_ups.NO_DAY}).to_list(None) if rules["required"] else []
+            if rows:
+                await follow_ups.spread(db, rows, rules["per_day"], to_day(await follow_ups.first_day(db)), {"name": "Odoo sync"})
         if not dry:
             extra_labels = {f: have[f].get("string") or f for f in extra}
             await db.odoo_settings.update_one({"_id": "main"}, {"$set": {f"syncs.{name}.last_run": {**res, "at": _iso()},
@@ -1610,6 +1617,7 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
             await db.website_leads.update_one({"_id": doc["_id"]}, {"$set": {"number": f"L-{int(seq['seq']):04d}"}})
             if doc.get("follow_up_on") and doc["follow_up_on"] >= crm.today_ist():
                 await crm.plan_follow_up(db, doc)
+            ctx.setdefault("new_leads", []).append(doc["_id"])
 
         async def changed(doc, upd):
             lines = []
@@ -1624,7 +1632,10 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
             if lines:
                 await db.website_leads.update_one({"_id": doc["_id"]}, {"$push": {"activity": {"$each": [{"at": _iso(), "by": "Odoo sync", "type": "odoo", "text": t} for t in lines]}}})
             if {"follow_up_on", "status", "assigned_to"} & set(upd):
-                await crm.plan_follow_up(db, await db.website_leads.find_one({"_id": doc["_id"]}))
+                fresh = await db.website_leads.find_one({"_id": doc["_id"]})
+                await crm.plan_follow_up(db, fresh)
+                if "status" in upd:          # open again in Odoo: it needs a day like any other
+                    await follow_ups.give_day(db, fresh, "Open again in Odoo")
         return await _upsert(db.website_leads, [{"odoo.model": "crm.lead", "odoo.id": rec["id"]}], new, create_extra, ref, name or title, dry,
                              on_create=numbered, on_update=changed)
 

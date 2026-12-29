@@ -68,7 +68,7 @@ export default function NewLeadDialog({ open, onOpenChange, onCreated, initial }
       <DialogContent className="max-h-[92dvh] max-w-lg overflow-y-auto" onKeyDown={onKeyDown} data-testid="new-lead-dialog">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2"><UserPlus className="h-5 w-5 text-emerald-700" />New lead</DialogTitle>
-          <DialogDescription>The number is enough to start. Add when to call back so it shows on the right day.</DialogDescription>
+          <DialogDescription>The number is enough to start. Whoever handles it is reminded on the day you pick.</DialogDescription>
         </DialogHeader>
 
         {dup ? (
@@ -113,11 +113,12 @@ export default function NewLeadDialog({ open, onOpenChange, onCreated, initial }
             <div>
               <p className="mb-1.5 text-xs font-medium text-slate-700">Call back</p>
               <div className="flex flex-wrap items-center gap-1.5">
-                {[...choices, { key: '', label: 'No date' }].map((c) => (
+                {[...choices, ...(meta?.follow_up?.required === false ? [{ key: '', label: 'No date' }] : [])].map((c) => (
                   <button key={c.key || 'none'} type="button" onClick={() => set('fu')(c.key)} aria-pressed={f.fu === c.key}
                     className={`rounded-full border px-3 py-1.5 text-sm ${f.fu === c.key ? 'border-slate-900 bg-slate-900 text-white' : 'border-slate-300 bg-white text-slate-700 hover:border-slate-400'}`}
                     data-testid={`new-lead-fu-${c.key || 'none'}`}>{c.label}</button>
                 ))}
+                <input type="date" min={choices[0].day} value={/^\d{4}-/.test(f.fu) ? f.fu : ''} onChange={(e) => set('fu')(e.target.value || 'tomorrow')} aria-label="Another day" className={`h-9 rounded-full border px-3 text-sm ${/^\d{4}-/.test(f.fu) ? 'border-slate-900 bg-slate-900 text-white [color-scheme:dark]' : 'border-slate-300 bg-white text-slate-700'}`} data-testid="new-lead-fu-date" />
                 {f.fu && <input type="time" className="h-9 rounded-md border border-slate-300 px-2 text-sm" value={f.follow_up_at} onChange={set('follow_up_at')} aria-label="Time (optional)" />}
               </div>
             </div>

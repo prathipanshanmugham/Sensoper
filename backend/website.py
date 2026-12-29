@@ -55,6 +55,7 @@ try:   # python-multipart ≥ 0.0.13 names its module python_multipart; older on
 except ImportError:  # pragma: no cover
     from multipart.multipart import MultipartParser, parse_options_header
 
+import follow_ups
 import notify
 from brands import shown_on_website
 from customer_portal import TicketIn, company_info, offer_interest_for, project_dashboard, raise_ticket_for
@@ -683,12 +684,14 @@ def create_router(db, get_current_user, require_role, create_audit_log, jwt_secr
                 entry["text"] += f" (typed a different {'; '.join(differs)})"
             await db.website_leads.update_one({"_id": existing["_id"]}, {"$set": upd, "$inc": {"submissions": 1}, "$push": {"activity": entry}})
             lead = await db.website_leads.find_one({"_id": existing["_id"]})
+            await follow_ups.give_day(db, lead, "Asked again on the website", sooner=True)
             await _tell_staff(lead, again=bool(existing.get("name")))
             return lead
         doc = {**fields, "number": await _next_number(), "channel": "website", "status": "new", "needs_attention": True, "submissions": 1, "ip": ip,
                "created_at": now, "updated_at": now, "last_submitted_at": now, "activity": [entry]}
         res = await db.website_leads.insert_one(doc)
         doc["_id"] = res.inserted_id
+        await follow_ups.give_day(db, doc, "New from the website")
         await _tell_staff(doc)
         return doc
 
@@ -922,6 +925,7 @@ def create_router(db, get_current_user, require_role, create_audit_log, jwt_secr
                              "text": f"Order request: {len(lines)} item(s), {inr(total)}" + (f". Pick up at {store['name']}" if store else "")}]}
         res = await db.website_leads.insert_one(doc)
         doc["_id"] = res.inserted_id
+        await follow_ups.give_day(db, doc, "New order from the shop")
         await _tell_staff(doc)
         return {"ok": True, "number": doc["number"], "total": round(total, 2), "lines": lines, "unavailable": gone}
 
@@ -1110,6 +1114,8 @@ def create_router(db, get_current_user, require_role, create_audit_log, jwt_secr
             d = str(body.follow_up_on)[:10]
             if d and not re.match(r"^\d{4}-\d{2}-\d{2}$", d):
                 raise HTTPException(status_code=400, detail="Follow-up date should look like 2026-11-20")
+            if not d and l.get("status") in OPEN_STATUSES and (await follow_ups.settings(db))["required"]:
+                raise HTTPException(status_code=400, detail="Pick the day of the next follow-up, or close the lead")
             upd["follow_up_on"] = d or None
             if d:
                 log.append({"at": now, "by": user.get("name", ""), "type": "follow_up", "text": f"Call back on {d}"})
