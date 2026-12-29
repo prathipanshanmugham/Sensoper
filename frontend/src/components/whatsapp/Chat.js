@@ -39,7 +39,7 @@ function Approved({ d, draft, onSent, admin }) {
   const [pick, setPick] = useState('');
   const [parts, setParts] = useState([]);
   const [busy, setBusy] = useState(false);
-  useEffect(() => { whatsappAPI.messages().then((r) => setList(r.data.rows)).catch(() => setList([])); }, []);
+  useEffect(() => { whatsappAPI.messages().then((r) => setList(r.data.rows.filter((m) => m.key !== 'day'))).catch(() => setList([])); }, []);
   const t = (list || []).find((x) => `${x.name}:${x.language}` === pick);
   const last = d.messages.filter((m) => m.dir === 'in').slice(-1)[0];
   const choose = (v) => { setPick(v); const x = list.find((y) => `${y.name}:${y.language}` === v); setParts((x?.parts || []).map((p) => (p === 'Name' ? (/^[\d+ ]+$/.test(d.name) ? '' : d.name) : ''))); };
