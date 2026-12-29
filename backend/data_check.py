@@ -17,6 +17,7 @@ import branch_profit
 import categories
 import money
 import gst_check
+import odoo_items
 import project_costs
 import serials
 import twice
@@ -343,6 +344,27 @@ async def project_size_missing(db) -> List[Dict[str, Any]]:
             async for p in db.projects.find({"status": {"$in": list(WON)}, "deleted_at": {"$exists": False}}, FIELDS) if project_kw(p) <= 0]
 
 
+async def same_item(db) -> List[Dict[str, Any]]:
+    """An item of ours and the one the Odoo sync made for the same thing."""
+    out = []
+    for r in await odoo_items.twice(db):
+        i, best = r["item"], r["near"][0][1]
+        busy = await odoo_items.used_here(db, r["id"])
+        count = lambda x: f"{_f(x.get('quantity')):g} in stock"  # noqa: E731
+        out.append({"id": r["id"], "title": f"{i.get('name')} ({i.get('sku_code')})", "detail": f"From Odoo, {count(i)}. Ours: {best.get('name')}, {count(best)}" + (". People have worked with both, so one has to be cleared by hand" if busy else ""),
+                    "options": odoo_items.options(r), **({"open_only": True, "link": "/dashboard/inventory"} if busy else {})})
+    return out
+
+
+async def _fix_same_item(db, user, ids, body) -> int:
+    known, n = {r["id"]: odoo_items.options(r) for r in await odoo_items.twice(db)}, 0
+    for i in map(str, ids):
+        want = str(body.get("value") or "") or (known[i][0]["id"] if i in known else "")
+        if i in known and any(o["id"] == want for o in known[i]):
+            n += await odoo_items.join(db, user, i, want)
+    return n
+
+
 async def category(db) -> List[Dict[str, Any]]:
     out = []
     async for i in db.inventory_items.find({"active": {"$ne": False}}, {"name": 1, "category": 1}):
@@ -438,6 +460,7 @@ CHECKS = [
     Check("project_price", "projects", "Won projects without a full price or GST", "Their GST invoice can't be made and the sales figures are too low.", project_price_missing),
     Check("ndcr_subsidy", "projects", "NDCR panels where a subsidy was promised", "PM Surya Ghar and PM-KUSUM pay only for DCR panels. Mark the panels right, or take the subsidy out.", ndcr_subsidy),
     Check("project_size", "projects", "Won projects without a system size", "The kW figures leave them out.", project_size_missing),
+    Check("same_item", "stock", "The same item, ours and Odoo’s", "Its stock, cost and sales are split over two. Joined, ours stays with its stock and cost, and Odoo’s orders point to it.", same_item, _fix_same_item, {"kind": "option", "label": "It is this one"}),
     Check("category", "stock", "Items without a proper category", "The calculator and kits look for panels, inverters and batteries in their own category.", category, _fix_category, {"kind": "button", "label": "Move", "all": True}),
     Check("low_level", "stock", "Low-stock warnings still at the old 10", "Every new item used to warn at 10, so real shortages were hard to see.", low_level, _fix_level, {"kind": "number", "label": "Set", "hint": "Warn at (0 = never)", "all": True}),
     Check("no_branch", "company", "Records without a branch", "Branch profit leaves them out. What every branch shares can stay without one: tap “It’s right”.", branch_profit.without_branch, branch_profit.give_branch, {"kind": "option", "label": "Give this branch", "many": "Give the branches suggested", "all": True}, plain_ids=True),

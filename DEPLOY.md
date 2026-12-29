@@ -17,8 +17,9 @@ It deploys only when the copy was made. If `mongodump` isn't there: `apt install
 To go back: press Revert on the pull request in GitHub, put the copy back with
 `mongorestore --uri="$URL" --gzip --drop --archive=/root/sensoper-before-books.gz`, and deploy again.
 
-At its first start it switches on two more parts of the Odoo sync, invoices and payments, and reads orders again once so each goes to the
-branch of its Odoo company. This happens with the next hourly sync, or at once with **Settings → Odoo sync → Sync everything now**.
+At its first start it switches on two more parts of the Odoo sync, invoices and payments. Products are read again once, because those that
+share a code in Odoo had folded into one item here: expect more items in stock. Orders are read again too, so each goes to the branch of
+its Odoo company and finds its items. This happens with the next hourly sync, or at once with **Settings → Odoo sync → Sync everything now**.
 
 ### Do once after deploying (as admin)
 1. **Sync everything now**, then check **Odoo companies and our branches** on the same page.
@@ -26,7 +27,8 @@ branch of its Odoo company. This happens with the next hourly sync, or at once w
 3. **Leads → Give them days:** older open leads get a day to call, spread over the coming days.
 4. **Money → Match with Odoo:** go through what differs. When it is settled, switch on **Count Odoo's money in Accounts**.
 5. **Settings → Users:** give each person their branch. **Settings → Branches:** the district of each.
-6. **Settings → Data check:** records without a branch, doubles, GST rates, site costs that aren't on their project.
+6. **Settings → Data check:** items that are here twice (ours and Odoo's), records without a branch, doubles, GST rates, site costs that
+   aren't on their project.
 7. **Inventory:** on panels, DCR or NDCR and the warranty years; the same years on inverters and batteries.
 8. **Subsidy & meter → Days and person:** who looks after the papers.
 9. **Reports → Daily summary → Every evening:** the hour, and who gets it on WhatsApp.

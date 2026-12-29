@@ -6,6 +6,8 @@
 - **Match with Odoo** (Money). Invoices, credit notes, supplier bills and payments come in from Odoo by branch, and every one is
   put beside what is entered here: the same, different, only there, only here. One tap settles each. A switch counts Odoo's money
   in Accounts, each once. Also as a report.
+- Products that share a code in Odoo no longer fold into one item here, so their orders find the right cost. Items that are here twice,
+  ours and Odoo's, are listed on Data check and made one with a tap.
 - **Overdraft.** Limit, used and left to use, each on its own, kept up to date by the payments that go through it.
 - **Nothing twice.** A payment, bill or purchase that looks like one already in (the same UTR, or the same name and amount within a
   few days) is asked about first. The same bill of a supplier is refused. Older doubles are on Data check.

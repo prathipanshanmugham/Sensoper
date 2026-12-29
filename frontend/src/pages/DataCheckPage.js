@@ -96,7 +96,7 @@ function CheckCard({ check, open, onToggle, onChanged }) {
                 {many && !r.open_only && <input type="checkbox" aria-label={r.title} className="mt-1 h-4 w-4 shrink-0 accent-emerald-600" checked={picked.includes(r.id)} onChange={(e) => setPicked((p) => (e.target.checked ? [...p, r.id] : p.filter((x) => x !== r.id)))} />}
                 <div className="min-w-0 flex-1 space-y-2">
                   <div className="flex items-start gap-3"><div className="min-w-0 flex-1"><p className="text-sm font-medium text-slate-900">{r.title}{r.sure && <Chip tone="green" className="ml-2">Checked against Odoo</Chip>}</p><p className="text-sm text-slate-500">{r.detail}</p></div>
-                    {check.key !== 'bank_today' && <button type="button" onClick={() => ok([r.id])} className="flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs text-slate-500 hover:bg-slate-100 hover:text-slate-800" data-testid={`ok-${r.id}`}><Check className="h-3.5 w-3.5" />{check.key === 'same_purchase' ? 'Two purchases' : check.key === 'entered_twice' ? 'Two different ones' : 'It’s right'}</button>}</div>
+                    {check.key !== 'bank_today' && <button type="button" onClick={() => ok([r.id])} className="flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs text-slate-500 hover:bg-slate-100 hover:text-slate-800" data-testid={`ok-${r.id}`}><Check className="h-3.5 w-3.5" />{check.key === 'same_purchase' ? 'Two purchases' : ['entered_twice', 'same_item'].includes(check.key) ? 'Two different ones' : 'It’s right'}</button>}</div>
                   {action?.kind === 'receipt' ? <ReceiptFix row={r} onDone={onChanged} /> : <RowFix check={check} row={r} fix={fix} />}
                 </div>
               </li>

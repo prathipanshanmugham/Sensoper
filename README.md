@@ -29,6 +29,7 @@ page and an Excel file ask the same function, so they can't disagree. Before add
 | Which panel is where: serial numbers, DCR, warranty | `serials.py` |
 | Who owes, since when, what they promised, who to ask today | `collect.py` |
 | Does it agree with Odoo | `odoo_books.py` (their copies), `odoo_match.py` (the comparison) |
+| Which of our items is which product in Odoo | `odoo_items.py` |
 | Is it already entered | `twice.py` |
 | When a lead is called next | `follow_ups.py` |
 | Subsidy and net meter: the step, whose turn, how late | `paperwork.py` |

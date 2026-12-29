@@ -125,14 +125,15 @@ async def _calc_table(db) -> Dict[str, int]:
 
 
 async def _odoo_books(db) -> Dict[str, int]:
-    """Where Odoo is connected already, its bills and payments start coming in with the next sync, and its leads, orders and purchases
-    are read once more so that each gets the branch of its Odoo company."""
+    """Where Odoo is connected already, its bills and payments start coming in with the next sync. Its products are read once more,
+    because those that share a code used to fold into one item; its leads, orders and purchases too, so that each gets the branch of
+    its Odoo company and its own items."""
     s = await db.odoo_settings.find_one({"_id": "main", "key_enc": {"$nin": [None, ""]}}, {"syncs": 1})
     if not s:
         return {"syncs": 0}
     syncs = s.get("syncs") or {}
     upd = {f"syncs.{k}.enabled": True for k in ("invoices", "payments") if "enabled" not in (syncs.get(k) or {})}
-    upd |= {f"syncs.{k}.cursor": None for k in ("leads", "orders", "purchases") if (syncs.get(k) or {}).get("enabled")}
+    upd |= {f"syncs.{k}.cursor": None for k in ("products", "leads", "orders", "purchases") if (syncs.get(k) or {}).get("enabled")}
     if upd:
         await db.odoo_settings.update_one({"_id": "main"}, {"$set": upd})
     return {"syncs": len(upd)}

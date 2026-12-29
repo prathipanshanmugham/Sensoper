@@ -41,6 +41,7 @@ from pymongo.errors import DuplicateKeyError
 
 import follow_ups
 import odoo_books
+import odoo_items
 from categories import canonical, guess as guess_category
 from dates import to_day
 from vault import decrypt_secret, encrypt_secret
@@ -1598,7 +1599,7 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
         name = re.sub(r"^\[[^\]]*\]\s*", "", _str(rec.get("display_name") or rec.get("name"), 200))
         if not name:
             return {"action": "skipped"}
-        sku = _str(rec.get("default_code"), 60) or f"ODOO-{rec['id']}"
+        ours, sku = await odoo_items.find(db, rec["id"], _str(rec.get("default_code"), 60) or f"ODOO-{rec['id']}", name)
         cost = _num(rec.get("standard_price")) or 0.0
         price = _num(rec.get("lst_price") if rec.get("lst_price") not in (None, False) else rec.get("list_price"))
         margin = round((price / cost - 1) * 100, 2) if cost and price else None
@@ -1633,7 +1634,7 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
         create_extra = {"quantity": qty or 0, "gst_percentage": gst if gst is not None else 18, "reorder_level": 0, "supplier": "", "zone": "", "aisle": "",
                         "shelf": "", "rack": "", "bin_location": "", "photos": [], "specs": {}, "location_id": ctx.get("location_id"),
                         "created_at": _odoo_dt(rec.get("create_date"))}
-        return await _upsert(db.inventory_items, [{"odoo.model": "product.product", "odoo.id": rec["id"]}, {"sku_code": sku}], new, create_extra, ref, name, dry,
+        return await _upsert(db.inventory_items, [{"_id": ours["_id"]}] if ours else [], new, create_extra, ref, name, dry,
                              create_only=() if ctx["opts"].get("update_stock") else ("quantity",), on_create=created, on_update=updated,
                              force=("quantity",) if ctx["opts"].get("update_stock") else ())
 
