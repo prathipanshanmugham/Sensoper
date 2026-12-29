@@ -137,7 +137,7 @@ def seed() -> Dict[str, Dict[int, Dict[str, Any]]]:
                  "state_id": tn, "vat": "33ABCDE9999F1Z2", "customer_rank": 0, "supplier_rank": 3, "active": True, "x_studio_customer_code": False,
                  "write_date": _ts(290), "create_date": _ts(9000)},
             12: {"name": "Kala Devi", "display_name": "Kala Devi", "is_company": False, "parent_id": False, "email": False, "phone": False,
-                 "mobile": "98420 99999", "street": "4, Gandhi Street", "street2": "Bhavani", "city": "Erode", "zip": "638301", "state_id": tn, "vat": False,
+                 "mobile": "90000 99999", "street": "4, Gandhi Street", "street2": "Bhavani", "city": "Erode", "zip": "638301", "state_id": tn, "vat": False,
                  "customer_rank": 1, "supplier_rank": 0, "active": True, "x_studio_customer_code": "C-102", "write_date": _ts(280), "create_date": _ts(9000)},
             13: {"name": "Website visitor", "display_name": "Website visitor", "is_company": False, "parent_id": False, "email": "x@y.z", "phone": False,
                  "mobile": False, "street": False, "street2": False, "city": False, "zip": False, "state_id": False, "vat": False, "customer_rank": 0,
