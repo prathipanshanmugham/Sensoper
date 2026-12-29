@@ -52,7 +52,7 @@ async def add_return(user: Dict[str, Any], ret: BrandReturnCreate, extra: Option
         "project_id": ret.project_id, "supplier_name": ret.supplier_name.strip(),
         "item_name": ret.item_name.strip(), "quantity": ret.quantity, "inventory_item_id": ret.inventory_item_id or None,
         "reason": ret.reason, "notes": ret.notes, "stock_taken": bool(need),
-        "location_id": (project or {}).get("location_id") or user.get("default_location_id"),
+        "location_id": (project or {}).get("location_id") or user.get("branch_id"),
         "status": "pending", "created_by": user["id"], "created_by_name": user["name"],
         "created_at": now_iso(), **(extra or {})
     }

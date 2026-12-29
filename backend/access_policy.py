@@ -461,6 +461,10 @@ for m, pat in [("GET", "/api/inventory/items*"), ("GET", "/api/inventory/alerts"
 # pages
 rule("PUT", "/api/odoo-match/settings", None)          # admins only (the code checks)
 rule("*", "/api/whatsapp/connection*", None)          # admins only (the code checks)
+rule("GET", "/api/branch-profit", page("module_ceo_dashboard", V))
+rule("GET", "/api/performance", page("module_reports", V))
+rule("GET", "/api/performance/{user_id}", None)          # everyone may see their own; the code asks for the rest
+rule("*", "/api/daily-summary*", None)          # the code asks: owners and managers of the whole company
 rule("GET", "/api/whatsapp/state", None)
 rule("POST", "/api/whatsapp/chats/{phone}/seen", page("module_whatsapp", V))
 rule("POST", "/api/whatsapp/chats/{phone}/lead", page("module_whatsapp", V))          # adding a lead is asked for in the code

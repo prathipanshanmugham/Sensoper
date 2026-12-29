@@ -41,6 +41,9 @@ MESSAGES: Dict[str, Dict[str, Any]] = {
     "talk": {"name": "sensoper_please_reply", "what": "To start a chat", "parts": ["Name", "About"], "example": ["Kumar", "your quotation"],
              "en": "Hello {{1}}, this is {co} about {{2}}. Please reply to this message, so that we can send you the details here.",
              "ta": "வணக்கம் {{1}}, {{2}} தொடர்பாக {co} நிறுவனத்திலிருந்து எழுதுகிறோம். விவரங்களை இங்கே அனுப்ப, இந்தச் செய்திக்கு பதில் அனுப்பவும்."},
+    "day": {"name": "sensoper_day_summary", "what": "Summary of the day, for the owner", "parts": ["Day", "Sales", "Received", "Spent", "Profit", "In hand", "To look at"], "example": ["29 Dec", "₹1,20,000", "₹45,000", "₹8,500", "₹21,000", "cash ₹12,000, bank ₹2,10,000", "2 follow-ups are late"],
+            "en": "Summary of {{1}} for {co}: sales {{2}}, received {{3}}, spent {{4}}, profit {{5}}. In hand: {{6}}. To look at: {{7}}. Open the Sensoper app for the details.",
+            "ta": "{co} நிறுவனத்தின் {{1}} நாள் சுருக்கம்: விற்பனை {{2}}, வரவு {{3}}, செலவு {{4}}, லாபம் {{5}}. கையிருப்பு: {{6}}. கவனிக்க வேண்டியவை: {{7}}. விவரங்களுக்கு Sensoper செயலியைத் திறக்கவும்."},
 }
 AUTO = ("due", "promise", "visit", "renewal", "enquiry")
 DEFAULTS = {"due": {"on": False, "every": 7, "most": 4}, "promise": {"on": False}, "visit": {"on": False}, "renewal": {"on": False}, "enquiry": {"on": False}}

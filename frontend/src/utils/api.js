@@ -879,6 +879,16 @@ export const calendarAPI = {
   remove: (id) => api.delete(`/calendar/events/${id}`)
 };
 
+// The owner's pages: each branch, each person, each day (backend/routes/owner_reports.py)
+export const ownerAPI = {
+  branches: (params = {}) => api.get('/branch-profit', { params }),
+  team: (params = {}) => api.get('/performance', { params }),
+  person: (id, params = {}) => api.get(`/performance/${id}`, { params }),
+  day: (date) => api.get('/daily-summary', { params: date ? { date } : {} }),
+  dayAgain: (date) => api.post(`/daily-summary/${date}/again`),
+  daySettings: (data) => api.put('/daily-summary/settings', data)
+};
+
 // Employee Performance manual scores (Iter 44 Batch C)
 export const employeeScoresAPI = {
   list: (params = {}) => api.get('/employee-scores', { params }),

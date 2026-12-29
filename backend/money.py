@@ -263,12 +263,12 @@ async def outflows(db, loc: Optional[Dict[str, Any]] = None, start: Optional[str
             rows.append(_refund(s, day, s.get("returned_at"), back, _known(s.get("return_refund_mode"), "cash"), None))
     if not loc:       # company-wide only: salaries, loans and investors aren't kept by branch
         async for r in db.payroll_runs.find({"status": "paid"}, {"paid_on": 1, "paid_mode": 1, "totals": 1, "month": 1, "paid_by": 1, "updated_at": 1, "released": 1, "lines.user_id": 1, "lines.net": 1, "lines.hold": 1, "lines.pay_mode": 1}):
-            for day, mode, amt, who in _salaries(r):
+            for day, mode, amt, who, people in _salaries(r):
                 if amt > 0 and between(day, start, end):
-                    rows.append(_line("salary", day, r.get("updated_at"), amt, mode, who, None, "/dashboard/hr?tab=pay", None, r.get("paid_by"), r["_id"], cost=True))
+                    rows.append(_line("salary", day, r.get("updated_at"), amt, mode, who, None, "/dashboard/hr?tab=pay", None, r.get("paid_by"), r["_id"], cost=True, people=people))
         # an advance is pay given early: the salary later is that much less (cash in hand never showed it)
         async for a in db.pay_advances.find({"paid_by": {"$nin": [None, ""]}, **_date_q("given_on", start, end)}):
-            rows.append(_line("advance", str(a.get("given_on"))[:10], a.get("created_at"), _f(a.get("amount")), mode_of(a.get("paid_by")), f"Salary advance, {a.get('user_name') or ''}", None, "/dashboard/hr?tab=pay", None, a.get("created_by"), a["_id"], cost=True))
+            rows.append(_line("advance", str(a.get("given_on"))[:10], a.get("created_at"), _f(a.get("amount")), mode_of(a.get("paid_by")), f"Salary advance, {a.get('user_name') or ''}", None, "/dashboard/hr?tab=pay", None, a.get("created_by"), a["_id"], cost=True, people={str(a.get("user_id") or ""): _f(a.get("amount"))}))
         rows += await _loan_rows(db, start, end)
         async for p in db.investor_ledger.find({"type": {"$in": ["payout", "capital_return"]}, **_date_q("date", start, end)}):
             rows.append(_line("payout", str(p.get("date"))[:10], p.get("created_at"), _f(p.get("amount")), _known(p.get("mode")),
@@ -281,18 +281,20 @@ async def outflows(db, loc: Optional[Dict[str, Any]] = None, start: Optional[str
 
 
 def _salaries(r: Dict[str, Any]) -> List[tuple]:
-    """(day, way of paying, amount, what) of one month's pay. Whoever is paid in cash comes out of the cash, even when the others
+    """(day, way of paying, amount, what, {person: amount}) of one month's pay. Whoever is paid in cash comes out of the cash, even when the others
     were paid from the bank; a salary held back counts on the day it was paid after all."""
     day, usual, month, late = ist_day(r.get("paid_on")), _known(r.get("paid_mode")), f"Salaries {r.get('month')}", r.get("released") or []
     lines, by_mode = [l for l in r.get("lines") or [] if not l.get("hold") and l.get("user_id") not in {x.get("user_id") for x in late}], {}
+    people: Dict[str, Dict[str, float]] = {}
     for l in lines:
         own = str(l.get("pay_mode") or "bank")
         mode = usual if own == "bank" else mode_of(own)
         by_mode[mode] = by_mode.get(mode, 0.0) + max(0.0, _f(l.get("net")))
+        people.setdefault(mode, {})[str(l.get("user_id") or "")] = max(0.0, _f(l.get("net")))
     if not r.get("lines"):
         t = r.get("totals") or {}
         by_mode = {usual: _f(t.get("to_pay") if t.get("to_pay") is not None else t.get("net"))}
-    return [(day, m, round(a, 2), month) for m, a in by_mode.items()] + [(ist_day(x.get("paid_on")), mode_of(x.get("mode")), _f(x.get("amount")), f"Salary {r.get('month')}, {x.get('name') or ''}") for x in late]
+    return [(day, m, round(a, 2), month, people.get(m) or {}) for m, a in by_mode.items()] + [(ist_day(x.get("paid_on")), mode_of(x.get("mode")), _f(x.get("amount")), f"Salary {r.get('month')}, {x.get('name') or ''}", {str(x.get("user_id") or ""): _f(x.get("amount"))}) for x in late]
 
 
 async def _loan_rows(db, start, end) -> List[Dict[str, Any]]:

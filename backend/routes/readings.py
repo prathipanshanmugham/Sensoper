@@ -125,7 +125,7 @@ async def create_reading(reading: ReadingCreate, request: Request):
     if to_day(reading.start_date) is None:
         raise HTTPException(status_code=400, detail="Enter the day it starts")
     doc = reading.model_dump()
-    doc["location_id"] = user.get("default_location_id")
+    doc["location_id"] = user.get("branch_id")
     if reading.project_id:
         p = await project_in_scope(user, reading.project_id)
         if await db.readings.find_one({"project_id": reading.project_id, "status": {"$ne": "completed"}}, {"_id": 1}):

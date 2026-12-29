@@ -84,7 +84,7 @@ export default function Dashboard() {
   const { user, isAdmin, isManager, perms, can } = useAuth();
   const [sp, setSp] = useSearchParams();
   const ceo = can('module_ceo_dashboard'), tab = ceo && sp.get('tab') === 'health' ? 'health' : 'overview';
-  const menu = NAV_SECTIONS.flatMap((s) => s.items).filter((i) => canSee(i, user?.role, perms || {})).map((i) => i.href);
+  const menu = NAV_SECTIONS.flatMap((s) => s.items).filter((i) => canSee(i, user?.role, perms || {}, user?.location_ids)).map((i) => i.href);
   return (
     <div className="mx-auto max-w-6xl space-y-5 px-4 py-5 sm:px-6">
       <div><p className="text-sm text-slate-500">{new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' })}</p><h1 className="font-['Outfit'] text-2xl font-semibold tracking-tight text-slate-900" data-testid="home-greeting">{greeting()}, {user?.name?.split(' ')[0]}</h1></div>

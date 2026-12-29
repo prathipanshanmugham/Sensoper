@@ -45,7 +45,7 @@ async def _next_po_number(code: str) -> str:
 async def preview_po_number(request: Request, location_id: Optional[str] = None):
     """The number the next order will get (without using it up)."""
     user = await get_current_user(request)
-    code = await _branch_code(location_id or user.get("default_location_id"))
+    code = await _branch_code(location_id or user.get("branch_id"))
     n = int((await db.counters.find_one({"_id": f"po_number_{code}"}) or {}).get("seq", 0)) + 1
     while await db.purchase_orders.find_one({"po_number": f"PO-{code}-{n:04d}"}, {"_id": 1}):
         n += 1
@@ -109,7 +109,7 @@ async def insert_purchase_order(user: dict, *, supplier_name: str, supplier_cont
                                 notes: str, location_id: Optional[str], po_number: Optional[str] = None, extra: Optional[dict] = None) -> dict:
     """Number and save a purchase order (status pending → normal approval). Used by New PO and by a chosen vendor quote."""
     items = _check_po_items(items)
-    location_id = location_id or user.get("default_location_id")
+    location_id = location_id or user.get("branch_id")
     manual = await _free_number(po_number, supplier_name)
     amounts = _amounts(items)
     async with not_twice(db, f"po:{user['id']}:{(extra or {}).get('rfq_id') or supplier_name}:{amounts['grand_total']}:{manual}", "This purchase order", again=bool((extra or {}).get("repeat_ok") or (extra or {}).get("same_as_po_id"))):

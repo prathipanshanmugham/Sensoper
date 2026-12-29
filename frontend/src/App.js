@@ -62,6 +62,9 @@ import LeadsPage from "./pages/LeadsPage";
 import QuotationsPage from "./pages/QuotationsPage";
 import SubsidyPage from "./pages/SubsidyPage";
 import SerialsPage from "./pages/SerialsPage";
+import BranchProfitPage from "./pages/BranchProfitPage";
+import PerformancePage from "./pages/PerformancePage";
+import DailySummaryPage from "./pages/DailySummaryPage";
 import WhatsAppPage from "./pages/WhatsAppPage";
 import OdooSyncPage from "./pages/OdooSyncPage";
 import OdooMatchPage from "./pages/OdooMatchPage";
@@ -165,6 +168,9 @@ function AppRoutes() {
       <Route path="/dashboard/form-tabs" element={<ProtectedRoute module="module_form_builder"><DashboardLayout><FormTabsManager /></DashboardLayout></ProtectedRoute>} />
       <Route path="/dashboard/ceo" element={<Navigate to="/dashboard/ceo-report" replace />} />
       <Route path="/dashboard/ceo-report" element={<ProtectedRoute module="module_ceo_dashboard"><DashboardLayout><CeoReport /></DashboardLayout></ProtectedRoute>} />
+      <Route path="/dashboard/daily-summary" element={<ProtectedRoute module="module_ceo_dashboard"><DashboardLayout><DailySummaryPage /></DashboardLayout></ProtectedRoute>} />
+      <Route path="/dashboard/branch-profit" element={<ProtectedRoute module="module_ceo_dashboard"><DashboardLayout><BranchProfitPage /></DashboardLayout></ProtectedRoute>} />
+      <Route path="/dashboard/performance" element={<ProtectedRoute module="module_reports"><DashboardLayout><PerformancePage /></DashboardLayout></ProtectedRoute>} />
       <Route path="/dashboard/health-score" element={<ProtectedRoute module="module_ceo_dashboard"><DashboardLayout><HealthScorePage /></DashboardLayout></ProtectedRoute>} />
       <Route path="/dashboard/data-check" element={<ProtectedRoute module="admin_only"><DashboardLayout><DataCheckPage /></DashboardLayout></ProtectedRoute>} />
       <Route path="/dashboard/reports" element={<ProtectedRoute module="module_reports"><DashboardLayout><ReportsPage /></DashboardLayout></ProtectedRoute>} />

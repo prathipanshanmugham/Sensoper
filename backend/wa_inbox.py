@@ -309,7 +309,7 @@ async def make_lead(db, phone: str, name: Optional[str], text: str, by: Optional
     now, who = now_iso(), (by or {}).get("name") or "WhatsApp"
     name = str(name or "").strip()[:80]
     doc = {"number": await next_lead_number(db), "name": name, "phone": ten(phone), "email": "", "kind": "other", "channel": "whatsapp", "source": "whatsapp", "message": text[:2000], "status": "new", "needs_attention": True, "submissions": 1, "heat": "warm",
-           "assigned_to": (by or {}).get("id"), "assigned_to_name": (by or {}).get("name"), "created_by": (by or {}).get("id"), "created_by_name": who, "location_id": (by or {}).get("default_location_id"), "created_at": now, "updated_at": now, "last_submitted_at": now,
+           "assigned_to": (by or {}).get("id"), "assigned_to_name": (by or {}).get("name"), "created_by": (by or {}).get("id"), "created_by_name": who, "location_id": (by or {}).get("branch_id"), "created_at": now, "updated_at": now, "last_submitted_at": now,
            "contact_count": 0, "quote_count": 0, "activity": [{"at": now, "day": today_ist().isoformat(), "by": who, "type": "wa_in", "text": f"Wrote on WhatsApp: {text[:160]}"}]}
     doc["_id"] = (await db.website_leads.insert_one(doc)).inserted_id
     await follow_ups.give_day(db, doc, "New on WhatsApp")

@@ -49,7 +49,7 @@ async def create_credit(credit: CustomerCreditCreate, request: Request):
         "invoice_ref": credit.invoice_ref.strip(), "total_amount": total,
         "amount_paid": 0, "balance": total,
         "bill_date": clean_day(credit.bill_date, "The bill date"), "due_date": _due_date(credit.due_date), "status": "open", "notes": credit.notes,
-        "location_id": user.get("default_location_id"),
+        "location_id": user.get("branch_id"),
         "created_by": user["id"], "created_by_name": user["name"],
         "created_at": now_iso()
     }

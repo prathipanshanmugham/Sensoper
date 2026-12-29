@@ -1777,6 +1777,7 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
         ref = _odoo_ref("sale.order", rec, extra)
         ref["state"] = rec.get("state")
         doc = await db.material_quotes.find_one({"odoo.model": "sale.order", "odoo.id": rec["id"]})
+        new["location_id"] = new["location_id"] or (doc or {}).get("location_id")          # a branch given here stays when Odoo has none
         title = f"{name}: {cust_name}"
         if dry:
             if not doc:
@@ -1841,6 +1842,7 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
         ref = {**_odoo_ref("purchase.order", rec, extra), "state": rec.get("state"), "receipt_status": rec.get("receipt_status"),
                "invoice_status": rec.get("invoice_status")}
         doc = await db.purchase_orders.find_one({"odoo.model": "purchase.order", "odoo.id": rec["id"]})
+        new["location_id"] = new["location_id"] or (doc or {}).get("location_id")
         title = f"{name}: {vendor_name}"
         if dry:
             if not doc:

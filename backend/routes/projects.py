@@ -13,7 +13,7 @@ import project_status
 from dates import now_iso
 from gst_state import clean_gstin
 from guard import oid
-from locations import location_scope_filter
+from locations import all_branches, branch_at, location_allowed, location_scope_filter
 from money import paid_by_project
 from project_numbers import WON, price_of, price_problems, project_kw, project_net_cost, project_price, subsidy_paid_to_us, won_day
 from site_photos import normalise_for_save as _normalise_site_photos, summarise as _site_photos_summary
@@ -212,6 +212,12 @@ def _check_customer(c) -> None:
         raise HTTPException(status_code=400, detail=str(e))
 
 
+async def _branch_of(user: Dict[str, Any], place) -> Optional[str]:
+    """The branch in the site's own district, when this person works there too; else their own."""
+    near = branch_at(await all_branches(db), place.district, place.address)
+    return near if near and location_allowed(user, near) else user.get("branch_id")
+
+
 @router.post("/projects")
 async def create_project(project: ProjectCreate, request: Request):
     user = await get_current_user(request)
@@ -247,7 +253,7 @@ async def create_project(project: ProjectCreate, request: Request):
         "notes_history": [],
         "project_date": _project_date(project.project_date) or datetime.now(IST).date().isoformat(),
         "status": "draft",
-        "location_id": user.get("default_location_id"),
+        "location_id": await _branch_of(user, project.location),
         "created_by": user["id"],
         "created_by_name": user["name"],
         "created_at": datetime.now(timezone.utc).isoformat(),
@@ -626,7 +632,7 @@ async def get_project(project_id: str, request: Request):
 # what can still change after handover (documents, dates and notes — never the price or the scope)
 _ALWAYS = {"notes"}
 _PAPERS = {"terms_id", "invoice_terms_id"}
-_AFTER_HANDOVER = _ALWAYS | _PAPERS | {"installation_date", "commissioning_date", "site_photos", "site_images", "drive_folder_name", "drive_folder_link", "drive_folder_id", "subsidy_paid_to"}
+_AFTER_HANDOVER = _ALWAYS | _PAPERS | {"installation_date", "commissioning_date", "site_photos", "site_images", "drive_folder_name", "drive_folder_link", "drive_folder_id", "subsidy_paid_to", "location_id"}
 
 
 @router.put("/projects/{project_id}")
@@ -657,6 +663,10 @@ async def update_project(project_id: str, updates: ProjectUpdate, request: Reque
         raise HTTPException(status_code=400, detail=f"A project that is {st.replace('_', ' ')} can't be edited")
 
     update_data: Dict[str, Any] = {"updated_at": now_iso()}
+    if updates.location_id and updates.location_id != project.get("location_id"):
+        if user["role"] == "staff" or not location_allowed(user, updates.location_id) or not await db.locations.find_one({"_id": oid(updates.location_id, "Branch"), "active": {"$ne": False}}, {"_id": 1}):
+            raise HTTPException(status_code=403, detail="Only a manager moves a project to another of their branches")
+        update_data["location_id"] = updates.location_id
     for part in ("customer", "location", "electrical", "solar_system", "mounting", "additional"):
         if getattr(updates, part):
             update_data[part] = getattr(updates, part).model_dump()
@@ -703,6 +713,8 @@ async def update_project(project_id: str, updates: ProjectUpdate, request: Reque
                            {"changed": changes or sorted(given), **({"price": project_price({**project, **update_data})} if changes else {})})
     if update_data.get("site_photos_pending"):
         features.drive_sync.schedule(project_id)
+    if "location_id" in update_data:          # what was spent for its site goes along
+        await db.account_entries.update_many({"project_id": project_id}, {"$set": {"location_id": update_data["location_id"]}})
     return {"message": "Saved. The change needs approval again" if update_data.get("status") == "submitted" else "Project updated successfully", "status": update_data.get("status", st), "changes": changes}
 
 

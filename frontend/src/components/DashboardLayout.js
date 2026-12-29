@@ -304,8 +304,8 @@ export default function DashboardLayout({ children }) {
   }, []);
 
   const sections = useMemo(() => NAV_SECTIONS
-    .map((s) => ({ ...s, items: s.items.filter((i) => canSee(i, user?.role, perms)) }))
-    .filter((s) => s.items.length > 0), [user?.role, perms]);
+    .map((s) => ({ ...s, items: s.items.filter((i) => canSee(i, user?.role, perms, user?.location_ids)) }))
+    .filter((s) => s.items.length > 0), [user?.role, user?.location_ids, perms]);
   const visible = useMemo(() => sections.flatMap((s) => s.items), [sections]);
   const active = activeHref(location.pathname, visible);
   const info = routeInfo(location.pathname);

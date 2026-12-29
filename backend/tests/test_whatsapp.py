@@ -135,7 +135,7 @@ def test_old_chats_and_the_address_book(w):
 def test_approved_messages(w):
     w.post("/whatsapp/chats/919555512345/send", {"template": "sensoper_please_reply", "params": ["Selvi", "your quotation"]}, want=409)
     v = w.post("/whatsapp/connection/approval")
-    assert v["asked"] == 6 and {m["status"] for m in v["messages"]} <= {"submitted", "pending"} and w.post("/whatsapp/connection/approval")["asked"] == 0
+    assert v["asked"] == 7 and {m["status"] for m in v["messages"]} <= {"submitted", "pending"} and w.post("/whatsapp/connection/approval")["asked"] == 0
     assert "Sensoper" in w.fake.templates[0]["components"][0]["text"] and "{co}" not in json.dumps(w.fake.templates)
     for t in w.fake.templates:          # WhatsApp's own rules
         words, n = t["components"][0]["text"], len(t["components"][0]["example"]["body_text"][0])
@@ -144,7 +144,7 @@ def test_approved_messages(w):
         assert not m["ta"].startswith("{{") and not m["ta"].endswith("}}") and "}} {{" not in m["ta"] and all("{{%d}}" % (i + 1) in m["ta"] for i in range(len(m["parts"]))) and len(m["example"]) == len(m["parts"])
     w.fake.approve()
     w.post("/whatsapp/connection/approval")
-    assert len(w.get("/whatsapp/messages")["rows"]) == 6
+    assert len(w.get("/whatsapp/messages")["rows"]) == 7
     m = w.post("/whatsapp/chats/919555512345/send", {"template": "sensoper_please_reply", "params": ["Selvi", "your\nquotation"]})
     assert m["text"].startswith("Hello Selvi, this is Sensoper") and "your quotation" in m["text"] and w.fake.sent[-1]["template"]["components"][0]["parameters"][1]["text"] == "your quotation"
     w.post("/whatsapp/chats/919555512345/send", {"template": "sensoper_please_reply", "params": ["Selvi"]}, want=400)

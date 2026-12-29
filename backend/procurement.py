@@ -261,7 +261,7 @@ def create_router(db, get_current_user, require_role, create_audit_log, require_
         seq = await _seq()
         title = (body.title or "").strip() or (lines[0]["name"] + (f" + {len(lines) - 1} more" if len(lines) > 1 else ""))
         doc = {"number": f"PR-{seq:04d}", "title": title[:120], "lines": lines, "needed_by": body.needed_by, "project_id": body.project_id,
-               "location_id": body.location_id or user.get("default_location_id"), "notes": (body.notes or "").strip() or None, "status": "open", "quotes": [],
+               "location_id": body.location_id or user.get("branch_id"), "notes": (body.notes or "").strip() or None, "status": "open", "quotes": [],
                "created_by": user["id"], "created_by_name": user["name"], "created_at": _now().isoformat(),
                "history": [{"status": "open", "at": _now().isoformat(), "by": user["name"]}]}
         res = await db.purchase_requests.insert_one(doc)

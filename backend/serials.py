@@ -166,7 +166,7 @@ async def enter(db, user: Dict[str, Any], raw: Any, place: str, doc: Optional[Di
     to = {"po": {"at": "store", "po_id": ref, "supplier": (doc or {}).get("supplier_name"), "in_on": ist_day(((doc or {}).get("receipts") or [{}])[-1].get("at") or (doc or {}).get("completed_at")) or po_day(doc or {}) or today}, "store": {"at": "store", "in_on": today},
           "delivery": {"at": "project" if project else "sale", "project_id": str(project["_id"]) if project else None, "delivery_id": ref, "out_on": out_on, "customer": None if project else (doc or {}).get("customer_name")},
           "sale": {"at": "sale", "sale_id": ref, "out_on": out_on}, "project": {"at": "project", "project_id": ref, "out_on": out_on}}[place]
-    where = (doc or {}).get("location_id") or (item or {}).get("location_id") or user.get("default_location_id") or None
+    where = (doc or {}).get("location_id") or (item or {}).get("location_id") or user.get("branch_id") or None
     saved, moved, same, docs, ndcr = 0, 0, 0, [], False
     for s in good:
         old = known.get(key(s))

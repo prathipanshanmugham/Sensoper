@@ -460,7 +460,7 @@ async def make_sale(db, user: dict, payload: "SaleCreate", company_profile_fn=No
     # Compute lines (stock cost first, so the margin is real)
     lines = _price_lines(await _with_costs(db, raw_lines), payload.discount_amount or 0)
 
-    location_id = payload.location_id or user.get("default_location_id")
+    location_id = payload.location_id or user.get("branch_id")
     if not location_allowed(user, location_id):
         raise HTTPException(403, "You can only record sales for your own branch")
 
@@ -635,6 +635,7 @@ async def upsert_odoo_sale(db, quote: dict) -> Optional[str]:
         "source": "odoo", "odoo": {"model": "sale.order", "id": oid, "state": odoo.get("state")}, "updated_at": now,
     }
     if existing:
+        doc["location_id"] = doc["location_id"] or existing.get("location_id")          # a branch given here stays when Odoo has none
         same = all(existing.get(k) == v for k, v in doc.items() if k != "updated_at")
         if not same:
             await db.sales.update_one({"_id": existing["_id"]}, {"$set": doc})

@@ -443,7 +443,7 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
     @router.post("/material-quotes")
     async def create_quote(body: QuoteIn, request: Request):
         user = await get_current_user(request)
-        location_id = body.location_id or user.get("default_location_id")
+        location_id = body.location_id or user.get("branch_id")
         if location_id and not location_allowed(user, location_id):
             raise HTTPException(status_code=403, detail="You can only make quotations for your own branch")
         body.location_id = location_id

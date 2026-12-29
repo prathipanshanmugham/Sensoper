@@ -21,7 +21,7 @@ from motor.motor_asyncio import AsyncIOMotorClient  # noqa: E402
 
 import access_policy  # noqa: E402
 import agents as _agents  # noqa: E402
-from locations import location_allowed  # noqa: E402
+from locations import home_branch, location_allowed  # noqa: E402
 
 # Configure logging
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
@@ -155,6 +155,7 @@ async def get_current_user(request: Request) -> dict:
     if auth.startswith("Bearer " + _agents.PREFIX):
         # An AI agent (Settings → AI agents): works as its chosen login, within the access the admin gave it.
         out = await features.agents.authenticate(request, auth[7:].strip())
+        out["branch_id"] = await home_branch(db, out)
         await _policy_gate(request, out)
         return out
     token = request.cookies.get("access_token")
@@ -174,7 +175,7 @@ async def get_current_user(request: Request) -> dict:
         if user.get("access_until") and _today_ist() > str(user["access_until"])[:10]:
             raise HTTPException(status_code=401, detail="Your last working day has passed, so this login is closed")
         check_session(payload, user)
-        out = _user_out(user)
+        out = {**_user_out(user), "branch_id": await home_branch(db, user)}
     except jwt.ExpiredSignatureError:
         raise HTTPException(status_code=401, detail="Token expired")
     except jwt.InvalidTokenError:

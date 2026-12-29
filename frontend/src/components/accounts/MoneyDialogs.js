@@ -9,7 +9,8 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Chip, Field, errText, inputCls, todayISO, box } from '../kit/PageBits';
 import { confirmAction } from '../kit/confirm';
 import { PAID_CHANNELS, channelKey } from '../../lib/channels';
-import { AmountInput, Choice, Group, IN_KINDS, money, num, useCostTypes, usePayModes } from './bits';
+import { AmountInput, Choice, Group, IN_KINDS, money, num, useBranches, useCostTypes, usePayModes } from './bits';
+import { useAuth } from '../../contexts/AuthContext';
 
 const Shell = ({ title, sub, children, footer, testid }) => (
   <DialogContent className="flex max-h-[92dvh] max-w-md flex-col gap-0 p-0" data-testid={testid}>
@@ -136,6 +137,8 @@ export function SpendDialog({ open, entry = null, kind = 'operational_expense', 
   const modes = usePayModes();
   const types = useCostTypes(open);
   const projects = useSiteProjects(open && !project);
+  const { user } = useAuth();
+  const branches = useBranches(open);
   const accounts = modes.some(([k]) => k === 'od') ? ACCOUNTS : ACCOUNTS.slice(0, 2);
   const [f, setF] = useState({});
   const [vendors, setVendors] = useState([]);
@@ -143,11 +146,11 @@ export function SpendDialog({ open, entry = null, kind = 'operational_expense', 
   const set = (k) => (v) => setF((x) => ({ ...x, [k]: v?.target ? v.target.value : v }));
   useEffect(() => {
     if (!open) return;
-    setF(entry ? { ...entry, amount: String(entry.amount), marketing_channel: channelKey(entry.marketing_channel) || 'google_ads', paid_by: entry.paid_by || 'cash' }
-      : { entry_type: kind, entry_date: todayISO(), amount: '', description: '', paid_by: kind === 'vendor_payment' || kind === 'gst_payment' ? 'bank' : 'cash', marketing_channel: 'google_ads', campaign_name: '', target_district: '', direction: 'cash_to_bank', vendor_name: '', po_number: '', project_id: project?.id || '', cost_type: project ? 'transport' : '' });
+    setF(entry ? { ...entry, location_id: entry.location_id || 'all', amount: String(entry.amount), marketing_channel: channelKey(entry.marketing_channel) || 'google_ads', paid_by: entry.paid_by || 'cash' }
+      : { entry_type: kind, entry_date: todayISO(), amount: '', description: '', paid_by: kind === 'vendor_payment' || kind === 'gst_payment' ? 'bank' : 'cash', marketing_channel: 'google_ads', campaign_name: '', target_district: '', direction: 'cash_to_bank', vendor_name: '', po_number: '', project_id: project?.id || '', cost_type: project ? 'transport' : '', location_id: user?.branch_id || 'all' });
   }, [open, entry, kind, project?.id]);          // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (open && f.entry_type === 'vendor_payment' && !vendors.length) vendorsAPI.list().then((r) => setVendors((r.data?.vendors || r.data || []).map((v) => v.name).filter(Boolean))).catch(() => {}); }, [open, f.entry_type, vendors.length]);
-  const t = f.entry_type;
+  const t = f.entry_type, ofBranch = branches.length > 1 && ['operational_expense', 'marketing_expense', 'partner_payment'].includes(t) && !project && !f.project_id;          // a project's cost belongs to the project's branch
   const move = (n, v) => setF((x) => {        // from and to are never the same account: picking one that is taken swaps them
     const was = (x.direction || 'cash_to_bank').split('_to_'), now = [...was];
     now[n] = v; if (now[0] === now[1]) now[1 - n] = was[n];
@@ -162,7 +165,7 @@ export function SpendDialog({ open, entry = null, kind = 'operational_expense', 
     try {
       const body = { entry_type: t, entry_date: f.entry_date, amount, description: f.description || '', paid_by: f.paid_by, ...(t === 'marketing_expense' ? { marketing_channel: f.marketing_channel, campaign_name: f.campaign_name || '', target_district: f.target_district || '' } : {}),
         ...(['operational_expense', 'partner_payment'].includes(t) ? { project_id: f.project_id || '', cost_type: f.project_id ? f.cost_type || null : null } : {}),
-        ...(t === 'transfer' ? { direction: f.direction } : {}), ...(t === 'vendor_payment' ? { vendor_name: f.vendor_name || '', po_number: f.po_number || '' } : {}) };
+        ...(ofBranch ? { location_id: f.location_id || 'all' } : {}), ...(t === 'transfer' ? { direction: f.direction } : {}), ...(t === 'vendor_payment' ? { vendor_name: f.vendor_name || '', po_number: f.po_number || '' } : {}) };
       if (entry) await accountsAPI.update(entry.id, body); else await accountsAPI.create(body);
       const wallet = t === 'transfer' ? null : f.paid_by === 'cash' ? 'cash' : null;
       if (wallet) { const b = await accountsAPI.cashBook('cash').catch(() => null); toast.success(b ? `Saved. Cash in hand is now ${money(b.data.amount)}` : 'Saved'); } else toast.success('Saved');
@@ -201,6 +204,7 @@ export function SpendDialog({ open, entry = null, kind = 'operational_expense', 
         <Field label={t === 'transfer' || t === 'vendor_payment' ? 'Note' : 'What was it for? *'} hint={/salar|wage/i.test(f.description || '') ? 'A salary marked as paid in Payroll is already counted. Enter it here only if this person isn’t in Payroll.' : undefined}>
           <input value={f.description || ''} onChange={set('description')} placeholder={{ operational_expense: f.project_id ? 'Lorry from the store to the site' : 'Petrol for the van', marketing_expense: 'Diwali offer', gst_payment: 'GST for November' }[t] || ''} className={inputCls} data-testid="spend-what" />
         </Field>
+        {ofBranch && <Field label="Which branch is it for?" hint={f.location_id === 'all' ? 'Not taken off any one branch’s profit.' : undefined}><select value={f.location_id || 'all'} onChange={set('location_id')} className={inputCls} data-testid="spend-branch">{branches.map((b) => <option key={b.id} value={b.id}>{b.short}</option>)}<option value="all">All branches share it</option></select></Field>}
         {t !== 'transfer' && <Group label="Paid by"><Choice options={modes} value={f.paid_by} onChange={set('paid_by')} testid="spend-mode" label="Paid by" /></Group>}
         <Field label="Date"><input type="date" max={todayISO()} value={f.entry_date || ''} onChange={set('entry_date')} className={inputCls} data-testid="spend-date" /></Field>
       </Shell>

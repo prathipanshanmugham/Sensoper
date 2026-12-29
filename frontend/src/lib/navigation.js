@@ -5,6 +5,7 @@
  *            role may "view" it (admins see everything)
  *  action  — an extra action the item needs (New project needs "create")
  *  badge   — key in /dashboard/stats used for the red count bubble
+ *  whole   — only for people who see the whole company, not some branches
  *  help    — { what, steps[], tip }  shown in the Help panel
  */
 import {
@@ -14,7 +15,7 @@ import {
   CreditCard, AlertTriangle, BarChart3, MapPin, Building2, UserCog, Shield, Map, SlidersHorizontal, ScrollText,
   Layers, History, KeyRound, LockKeyhole, FileText, UserRound, Clock, Network, Gift, Landmark,
   LifeBuoy, CalendarDays, BadgeCheck, IdCard, HandCoins, Bot, Wallet, Banknote, MessageCircleQuestion, Globe, Contact, FileSpreadsheet, CloudDownload,
-  Sun, PieChart, SearchCheck, GitCompareArrows, Barcode, Plug,
+  Sun, PieChart, SearchCheck, GitCompareArrows, Barcode, Plug, Sunset, Trophy,
 } from 'lucide-react';
 
 // Every page, with its help. The menu itself is NAV_SECTIONS below: the same pages grouped by the job they're for.
@@ -482,6 +483,41 @@ const RAW_SECTIONS = [
         },
       },
       {
+        href: '/dashboard/daily-summary', label: 'Daily summary', icon: Sunset, module: 'module_ceo_dashboard', whole: true,
+        keywords: 'daily report ceo day today evening revenue expenses collections profit whatsapp automatic',
+        help: {
+          what: 'One day on one page: sales, money received, spending and profit, what is in hand, and what needs a look.',
+          steps: ['It opens on today, worked out from what is entered so far. The arrows go to other days.',
+            'Every evening the day is kept as it stood, and you get a note in the bell with the figures.',
+            '“Share” sends it as a message.',
+            'Admins choose the hour under “Every evening”, and the phone numbers that get it on WhatsApp.'],
+          tip: 'Something entered late? Open that day and tap “Work it out again”.',
+        },
+      },
+      {
+        href: '/dashboard/branch-profit', label: 'Branch profit', icon: Store, module: 'module_ceo_dashboard',
+        keywords: 'branch wise profitability erode salem karur namakkal tiruppur coimbatore profit loss location',
+        help: {
+          what: 'What each branch sold, what that cost, what the branch spent to run, and what is left.',
+          steps: ['Pick the period. The best branch is at the top; red means its costs were more than its profit.',
+            'Tap a branch to see how the figure comes about, sale by sale and cost by cost.',
+            'Costs that belong to no branch can be shared out by sales with the switch above the list.',
+            'Sales or costs without a branch are listed at the top. Give them one on Data check.'],
+          tip: 'Set each person’s branch under Users: their salary and what they enter then go to the right one.',
+        },
+      },
+      {
+        href: '/dashboard/performance', label: 'Team performance', icon: Trophy, module: 'module_reports',
+        keywords: 'employee performance dashboard staff sales visits installations calls marks kpi',
+        help: {
+          what: 'What each person sold, whom they visited and called, the installations they were part of, and their daily reports.',
+          steps: ['Pick the period, and what to order by: sales, visits, installations, calls or daily reports.',
+            'Tap a person for their last six months and a list of everything they did.',
+            'Managers give a mark once a month, with a note.'],
+          tip: 'Nothing is typed for this page. It counts what people enter in their work.',
+        },
+      },
+      {
         href: '/dashboard/investors', label: 'Investors', icon: Landmark, module: 'module_investors',
         keywords: 'investor investors capital payout share dashboard charts business',
         help: {
@@ -661,7 +697,7 @@ const GROUPS = [
   { id: 'money', label: 'Money', icon: Wallet, blurb: 'Cash, credits, expenses and loans',
     hrefs: ['/dashboard/credits', '/dashboard/odoo-match', '/dashboard/loans', '/dashboard/investors'] },
   { id: 'reports', label: 'Reports', icon: BarChart3, blurb: 'How the business is doing',
-    hrefs: ['/dashboard/ceo-report', '/dashboard/reports', '/dashboard/alerts', '/dashboard/expansion', '/dashboard/data-check'] },
+    hrefs: ['/dashboard/ceo-report', '/dashboard/daily-summary', '/dashboard/branch-profit', '/dashboard/performance', '/dashboard/reports', '/dashboard/alerts', '/dashboard/expansion', '/dashboard/data-check'] },
   { id: 'team', label: 'Team', icon: Users, blurb: 'People, pay, partners and tools',
     hrefs: ['/dashboard/hr', '/dashboard/hr?tab=pay', '/dashboard/org-structure', '/dashboard/teams', '/dashboard/partners', '/dashboard/assets'] },
   { id: 'settings', label: 'Settings', icon: SlidersHorizontal, blurb: 'Company, people’s access and connections',
@@ -712,10 +748,11 @@ const EXTRA_ROUTES = [
 
 export const ALL_ITEMS = NAV_SECTIONS.flatMap((s) => s.items.map((i) => ({ ...i, section: s.label, sectionId: s.id })));
 
-/** Is this menu item visible? Settings → Permissions decides (admins see everything). */
-export function canSee(item, role, perms) {
+/** Is this menu item visible? Settings → Permissions decides (admins see everything). `whole` pages are about the whole company, so
+ *  not for someone who works for some branches only. */
+export function canSee(item, role, perms, branches) {
   if (role === 'admin') return true;
-  if (!perms) return false;
+  if (!perms || (item.whole && branches?.length)) return false;
   if (!item.module) return true;
   const m = perms[item.module];
   return !!(m && typeof m === 'object' && m.view && (!item.action || m[item.action]));

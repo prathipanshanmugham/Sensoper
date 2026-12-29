@@ -129,7 +129,7 @@ export default function ProjectDetails() {
         </div>
       </div>}
 
-      {tab === 'site' && <SiteTab project={p} mayPin={boss || mine} onSaved={load} />}
+      {tab === 'site' && <SiteTab project={p} mayPin={boss || mine} mayMove={boss} onSaved={load} />}
 
       {tab === 'work' && <div className="space-y-4">
         {p.status !== 'draft' && p.status !== 'rejected' && <Button asChild variant="outline" className="h-10"><Link to={`/dashboard/site-diary?project=${id}`} data-testid="open-site-diary-btn"><NotebookPen className="mr-1.5 h-4 w-4" />Open the site diary</Link></Button>}

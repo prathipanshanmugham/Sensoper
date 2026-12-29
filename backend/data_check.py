@@ -13,6 +13,7 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional
 from bson import ObjectId
 from fastapi import HTTPException
 
+import branch_profit
 import categories
 import money
 import gst_check
@@ -439,6 +440,7 @@ CHECKS = [
     Check("project_size", "projects", "Won projects without a system size", "The kW figures leave them out.", project_size_missing),
     Check("category", "stock", "Items without a proper category", "The calculator and kits look for panels, inverters and batteries in their own category.", category, _fix_category, {"kind": "button", "label": "Move", "all": True}),
     Check("low_level", "stock", "Low-stock warnings still at the old 10", "Every new item used to warn at 10, so real shortages were hard to see.", low_level, _fix_level, {"kind": "number", "label": "Set", "hint": "Warn at (0 = never)", "all": True}),
+    Check("no_branch", "company", "Records without a branch", "Branch profit leaves them out. What every branch shares can stay without one: tap “It’s right”.", branch_profit.without_branch, branch_profit.give_branch, {"kind": "option", "label": "Give this branch", "many": "Give the branches suggested", "all": True}, plain_ids=True),
     Check("company", "company", "Company details", "These are printed on every invoice and quotation.", company_details, _fix_company, {"kind": "button", "label": "Use the PAN in the GSTIN"}),
     Check("same_person", "people", "One person, two logins", "Their sales, reports and attendance are split.", same_person),
 ]

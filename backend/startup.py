@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 
 import access_policy
 import collect
+import daily_summary
 import follow_ups
 import paperwork
 import wa_inbox
@@ -266,7 +267,8 @@ async def startup_event() -> None:
                                                     ("late follow-ups", lambda: follow_ups.remind(db, get_permissions)),
                                                     ("money to ask for", lambda: collect.remind(db, get_permissions)),
                                                     ("subsidy and net meter papers", lambda: paperwork.remind(db, get_permissions))],
-                                             timed=[("whatsapp reminders", lambda: wa_reminders.hour(db), lambda: wa_reminders.send_now(db))])
+                                             timed=[("whatsapp reminders", lambda: wa_reminders.hour(db), lambda: wa_reminders.send_now(db)),
+                                                    ("summary of the day", lambda: daily_summary.hour(db), lambda: daily_summary.run(db, get_permissions))])
     except Exception as e:
         logger.warning(f"The daily jobs were not started: {e}")
     try:

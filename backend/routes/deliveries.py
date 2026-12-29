@@ -93,7 +93,7 @@ async def create_delivery(delivery: DeliveryOutboundCreate, request: Request):
         "vehicle_number": delivery.vehicle_number, "driver_contact": delivery.driver_contact,
         "dispatch_date": delivery.dispatch_date or today_ist().isoformat(), "delivery_date": delivery.delivery_date,
         "distance_km": max(delivery.distance_km, 0), "notes": delivery.notes,
-        "location_id": (project or {}).get("location_id") or user.get("default_location_id"),
+        "location_id": (project or {}).get("location_id") or user.get("branch_id"),
         "status": "dispatched", "created_by": user["id"], "created_by_name": user["name"], "created_at": now_iso()
     }
     async with not_twice(db, f"delivery:{user['id']}:{pid or doc['customer_name']}:{sorted((i['name'], i['qty']) for i in items)}", "This delivery"):

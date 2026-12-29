@@ -46,7 +46,7 @@ export default function SaleForm({ open, sale = null, quote = null, items, locat
     setLines((from?.lines || []).map(lineOf));
     setOff(String((sale ? sale.header_discount ?? '' : quote?.discount_amount) || ''));
     setPaid(''); setAmount(''); setMode('cash'); setPaidOn(todayISO()); setReason(''); setShowMore(false);
-    setMore({ sale_type: sale?.sale_type || (c.gstin ? 'b2b' : 'counter'), lead_source: sale?.lead_source || '', location_id: from?.location_id || user?.default_location_id || '', notes: sale?.notes || '', warranty_months: sale?.warranty_months || '' });
+    setMore({ sale_type: sale?.sale_type || (c.gstin ? 'b2b' : 'counter'), lead_source: sale?.lead_source || '', location_id: from?.location_id || user?.branch_id || '', notes: sale?.notes || '', warranty_months: sale?.warranty_months || '' });
   }, [open, sale, quote, user]);
 
   const inter = isInterState('Tamil Nadu', companyGstin, customer.state, customer.gstin);

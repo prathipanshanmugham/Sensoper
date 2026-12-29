@@ -13,12 +13,14 @@ from typing import Any, Awaitable, Callable, Dict, Iterable, List, Optional
 
 from bson import ObjectId
 
+import branch_profit as branches
 import channels
 import collect
 import consumption
 import money
+import performance
 from audit_rules import is_done, late_points, open_points
-from business_numbers import DEAD_ORDER, DEAD_SALE, STREAMS, by_person, is_stock_item, low_level, low_stock, online_line, person_key, sale_day, sale_net, sold, summary, total, win_rate
+from business_numbers import DEAD_ORDER, DEAD_SALE, STREAMS, by_person, is_stock_item, low_level, low_stock, online_line, sale_day, sale_net, sold, summary, total, win_rate
 from buying import bought, is_rfq, pair_duplicates, po_day, po_net, po_total
 from dates import between, days_between, fy_start, ist_day, months_back, to_day, today_ist
 from project_numbers import FIELDS, WON, _f, installed_day, is_won, margin_pct, project_kw, project_price, project_system_type, won_day
@@ -332,62 +334,39 @@ async def customer_satisfaction(a: Ask) -> Dict[str, Any]:
                 {"projects": rows, "support_ratings": stars}, {"With feedback": said, "Not asked yet": len(ps) - said})
 
 
-async def _people(a: Ask) -> Dict[str, Dict[str, Any]]:
-    """{person: figures} for the period — one row for one person, even when they have two logins."""
-    out: Dict[str, Dict[str, Any]] = {}
-
-    def row(name):
-        return out.setdefault(person_key(name), {"name": str(name).strip(), "quotes": 0, "won": 0, "lost": 0, "finished": 0, "sales": 0, "revenue": 0.0, "profit": 0.0, "leads": 0, "reports": 0})
-    async for u in a.db.users.find({"active": {"$ne": False}, "role": {"$ne": "customer"}}, {"name": 1}):
-        if person_key(u.get("name")):
-            row(u["name"])
-    for p in await a.projects():
-        if not person_key(p.get("created_by_name")):
-            continue
-        r = row(p["created_by_name"])
-        r["quotes"] += a.has(p.get("created_at"))
-        r["finished"] += p.get("status") == "completed" and a.has(installed_day(p))
-        r["lost"] += p.get("status") == "rejected" and a.has(p.get("rejected_at") or p.get("updated_at"))
-    for s in await a.sold():
-        if person_key(s["who"]):
-            r = row(s["who"])
-            r["sales"] += 1
-            r["won"] += s["stream"] == "projects"
-            r["revenue"] += s["value"]
-            r["profit"] += s["profit"]
-    names = {str(u["_id"]): u.get("name") async for u in a.db.users.find({}, {"name": 1})}
-    async for x in a.db.website_leads.find({**a.loc, "merged_into": {"$exists": False}}, {"assigned_to": 1, "created_by": 1, "created_at": 1}):
-        n = names.get(str(x.get("assigned_to") or x.get("created_by") or ""))
-        if person_key(n) and a.has(x.get("created_at")):
-            row(n)["leads"] += 1
-    async for d in a.db.daily_reports.find(a.dated("date"), {"user_id": 1}):
-        n = names.get(str(d.get("user_id")))
-        if person_key(n):
-            row(n)["reports"] += 1
-    return out
+async def _people(a: Ask) -> List[Dict[str, Any]]:
+    return await performance.people(a.db, a.loc, a.start or "2000-01-01", a.end or today_ist().isoformat())
 
 
 async def team_performance(a: Ask) -> Dict[str, Any]:
-    ps = [p for p in (await _people(a)).values() if p["quotes"] or p["sales"] or p["leads"] or p["finished"]]
-    rows = [{"staff": p["name"], "leads": p["leads"], "quotations": p["quotes"], "projects_won": p["won"], "win_rate_pct": win_rate(p["won"], p["lost"]), "projects_finished": p["finished"], "sales": p["sales"], "revenue": round(p["revenue"]),
-             "profit": round(p["profit"])} for p in sorted(ps, key=lambda p: -p["revenue"])]
+    rows = [{"staff": p["name"], "leads": p["leads"], "leads_won": p["leads_won"], "calls": p["calls"], "visits": p["visits"], "quotations": p["quotes"], "projects_won": p["won"], "win_rate_pct": p["win_rate"], "installations_finished": p["installs"], "installed_kw": p["installs_kw"], "sales": p["sales"],
+             "revenue": round(p["sales_value"]), "profit": round(p["profit"])} for p in await _people(a) if p["quotes"] or p["sales"] or p["leads"] or p["installs"] or p["visits"] or p["calls"]]
     return _out("Team Performance Report", {"staff_count": len(rows), "revenue": sum(r["revenue"] for r in rows), "average_revenue": round(sum(r["revenue"] for r in rows) / len(rows)) if rows else 0,
                                             "best_seller": rows[0]["staff"] if rows and rows[0]["revenue"] else "—"}, rows, {r["staff"]: r["revenue"] for r in rows})
 
 
 async def employee_performance(a: Ask) -> Dict[str, Any]:
-    people = await _people(a)
-    score: Dict[str, Dict[str, Any]] = {}
-    names = {str(u["_id"]): u async for u in a.db.users.find({"active": {"$ne": False}, "role": {"$ne": "customer"}}, {"name": 1, "role": 1})}
+    marks: Dict[str, Dict[str, Any]] = {}
     async for s in a.db.employee_scores.find({}).sort([("period", 1), ("created_at", 1)]):
-        n = (names.get(str(s.get("user_id"))) or {}).get("name")
-        if n:
-            score[person_key(n)] = s
-    role = {person_key(u.get("name")): u.get("role") for u in names.values()}
-    rows = [{"staff": p["name"], "role": role.get(k) or "left", "leads": p["leads"], "quotations": p["quotes"], "projects_finished": p["finished"], "sales": p["sales"], "revenue": round(p["revenue"]), "daily_reports_sent": p["reports"],
-             "manual_score": (score.get(k) or {}).get("score"), "score_period": (score.get(k) or {}).get("period") or "", "notes": (score.get(k) or {}).get("notes") or ""} for k, p in sorted(people.items(), key=lambda x: -x[1]["revenue"])]
+        marks[str(s.get("user_id"))] = s
+    people = await _people(a)
+    rows = [{"staff": p["name"], "role": p["role"], "leads": p["leads"], "calls": p["calls"], "visits": p["visits"], "quotations": p["quotes"], "installations_finished": p["installs"], "sales": p["sales"], "revenue": round(p["sales_value"]), "daily_reports_sent": p["reports"], "daily_reports_due": p["reports_due"],
+             "present_days": p["present"], "manual_score": (marks.get(p["id"]) or {}).get("score"), "score_period": (marks.get(p["id"]) or {}).get("period") or "", "notes": (marks.get(p["id"]) or {}).get("notes") or ""} for p in people]
     return _out("Employee Performance Report", {"staff_count": len(rows), "scored_staff_count": sum(1 for r in rows if r["manual_score"] is not None), "daily_reports_count": sum(r["daily_reports_sent"] for r in rows),
                                                 "quotations_per_person_count": _avg(r["quotations"] for r in rows) or 0}, rows, {r["staff"]: r["revenue"] for r in rows})
+
+
+async def branch_profit(a: Ask) -> Dict[str, Any]:
+    """What each branch earned, and what was left after what it cost to run (branch_profit.py)."""
+    mine = None if a.user.get("role") == "admin" else [str(x) for x in a.user.get("location_ids") or []] or None
+    d = await branches.work_out(a.db, a.start, a.end, [a.loc["location_id"]] if a.loc.get("location_id") else mine)
+    busy = lambda b: bool(b and (b["count"] or b["costs"] or b["collected"]))  # noqa: E731
+    shown = [*d["branches"], *([d["none"]] if busy(d["none"]) else [])] if any(busy(b) for b in [*d["branches"], d["none"]]) else []
+    rows = [{"branch": b["name"], "number_of_sales": b["count"], "sales_value": round(b["sales"]), "before_gst": round(b["net"]), "gross_profit": round(b["gross"]), "cost_not_known": round(b["unknown"]) or None, "running_costs_amount": round(b["costs"]), "left_over_amount": round(b["result"]), "left_over_pct": b["result_pct"],
+             "part_of_shared_costs_amount": round(b.get("share") or 0), "after_shared_costs_amount": round(b.get("after_share", b["result"])), "installed_kw": b["kw"], "received_amount": round(b["collected"]), "customers_owe_amount": round(b["owed"])} for b in shown]
+    t = d["total"]
+    return _out("Branch Profit Report", {"sales_value": round(t["sales"]), "gross_profit": round(t["gross"]), "running_costs_amount": round(t["costs"]), "left_over_amount": round(t["result"]), "without_a_branch_value": round((d["none"] or {}).get("sales", 0))},
+                {"branches": rows, "costs": [{"branch": b["name"], "what": k["label"], "amount": round(k["value"])} for b in shown for k in b["kinds"]]}, {r["branch"]: r["left_over_amount"] for r in rows if r["left_over_amount"]})
 
 
 async def partner_performance(a: Ask) -> Dict[str, Any]:
@@ -686,7 +665,7 @@ async def audit(a: Ask) -> Dict[str, Any]:
 
 
 REPORTS: Dict[str, Callable[[Ask], Awaitable[Dict[str, Any]]]] = {f.__name__: f for f in (
-    sales_revenue, profit_leakage, project_costs, odoo_match, serial_numbers, subsidy_papers, project_execution, inventory_material, customer_credit, team_performance, compliance_tax, customer_satisfaction, inbound, outbound, audit, marketing, excess_material, amc, assets, tools,
+    sales_revenue, profit_leakage, project_costs, odoo_match, serial_numbers, subsidy_papers, project_execution, inventory_material, customer_credit, branch_profit, team_performance, compliance_tax, customer_satisfaction, inbound, outbound, audit, marketing, excess_material, amc, assets, tools,
     expenses, operational_expense, reading_analysis, employee_performance, partner_performance, ecommerce, customer_support, brand_returns)}
 
 

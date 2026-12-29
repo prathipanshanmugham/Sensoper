@@ -610,7 +610,7 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
         if not phone:
             raise HTTPException(status_code=400, detail="Enter a 10-digit mobile number")
         name = _clean(body.name, 80)
-        location_id = body.location_id or user.get("default_location_id")
+        location_id = body.location_id or user.get("branch_id")
         if location_id and not location_allowed(user, location_id):
             raise HTTPException(status_code=403, detail="You can only add leads for your own branch")
         if not body.allow_duplicate:

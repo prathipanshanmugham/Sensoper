@@ -7,11 +7,12 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { toast } from 'sonner';
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, AreaChart, Area, ReferenceDot } from 'recharts';
-import { Download, Loader2, ArrowUpRight, ArrowDownRight, Minus, Table2, LineChart as LineIcon, PieChart, ChevronRight } from 'lucide-react';
+import { Download, Loader2, ArrowUpRight, ArrowDownRight, Minus, Table2, LineChart as LineIcon, PieChart, ChevronRight, Sunset } from 'lucide-react';
 import { Button } from '../components/ui/button';
 import { errText } from '../components/kit/PageBits';
 import { statusLabel } from '../components/project/bits';
 import { reportsAPI, companyAPI } from '../utils/api';
+import { useAuth } from '../contexts/AuthContext';
 import { useLocationScope, LocationScopeSelect } from '../components/LocationScope';
 import { generateCeoSummaryPDF } from '../utils/ceoSummaryPDF';
 
@@ -135,6 +136,8 @@ function EndLabel({ viewBox, value, name, color, offset = 0 }) {   // direct lab
 }
 
 export default function CeoReport({ embedded = false }) {
+  const { user, isAdmin, can } = useAuth();
+  const whole = isAdmin || !user?.location_ids?.length;          // the daily summary is about the whole company
   const scope = useLocationScope('ceo_location_scope');
   const [period, setPeriod] = useState(() => { try { return localStorage.getItem('sensoper.ceo.period') || 'this_month'; } catch { return 'this_month'; } });
   const [range, setRange] = useState({ start: '', end: '' });
@@ -198,6 +201,7 @@ export default function CeoReport({ embedded = false }) {
             </span>
           )}
           <div className="w-full sm:w-56"><LocationScopeSelect scope={scope} testIdPrefix="ceo-location" /></div>
+          {whole && <Button asChild variant="outline" className="h-9 gap-1.5"><Link to="/dashboard/daily-summary" data-testid="ceo-day"><Sunset className="h-4 w-4" />Daily summary</Link></Button>}
           <Button variant="outline" className="h-9 gap-1.5" onClick={pdf} disabled={!data || pdfBusy} data-testid="ceo-pdf">{pdfBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}PDF</Button>
         </div>
       </div>
@@ -359,12 +363,12 @@ export default function CeoReport({ embedded = false }) {
             </Card>
 
             {data.consolidated && data.branches.length > 0 && (
-              <Card title="Branches" sub={`Revenue, ${data.period.label}`} testid="ceo-branches">
+              <Card title="Branches" sub={`Revenue, ${data.period.label}`} to="/dashboard/branch-profit" testid="ceo-branches">
                 <Bars rows={data.branches.map((b) => ({ key: b.id || 'none', label: b.name, value: b.revenue }))} colors={VIZ.s1} />
               </Card>
             )}
 
-            <Card title="Who sold the most" sub={`Direct sales and projects won, ${data.period.label}`} testid="ceo-people">
+            <Card title="Who sold the most" sub={`Direct sales and projects won, ${data.period.label}`} to={can('module_reports') ? '/dashboard/performance' : undefined} testid="ceo-people">
               {data.people.length ? <Bars rows={data.people.map((p) => ({ label: p.name, value: p.revenue }))} colors={VIZ.s1} /> : <p className="py-4 text-center text-sm text-slate-500">No sales in this period yet.</p>}
             </Card>
 

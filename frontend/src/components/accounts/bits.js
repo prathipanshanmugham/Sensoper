@@ -1,6 +1,6 @@
 /* Small shared pieces of the Accounts screens: ways of paying, amounts, and the row of a movement. */
 import { useEffect, useMemo, useState } from 'react';
-import { accountsAPI } from '../../utils/api';
+import { accountsAPI, locationsAPI } from '../../utils/api';
 import { todayISO, box } from '../kit/PageBits';
 
 export const MODES = [['cash', 'Cash'], ['upi', 'UPI'], ['bank', 'Bank transfer'], ['cheque', 'Cheque'], ['card', 'Card']];
@@ -13,6 +13,13 @@ export const forgetOverdraft = () => { overdraft = null; };
 export function useCostTypes(on = true) {
   const [list, setList] = useState(costTypes || []);
   useEffect(() => { if (on && !costTypes) accountsAPI.ways().then((r) => { costTypes = (r.data.cost_types || []).map((x) => [x.key, x.label]); setList(costTypes); }).catch(() => {}); }, [on]);
+  return list;
+}
+/** The branches this person works for, asked for once: [{id, short}]. With one or none there is nothing to choose. */
+let branchList = null;
+export function useBranches(on = true) {
+  const [list, setList] = useState(branchList || []);
+  useEffect(() => { if (on && !branchList) locationsAPI.list().then((r) => { branchList = (r.data || []).filter((b) => b.type !== 'warehouse').map((b) => ({ id: b.id, short: b.short || b.name })); setList(branchList); }).catch(() => {}); }, [on]);
   return list;
 }
 /** The ways of paying to offer: the overdraft account only when the company has one. */

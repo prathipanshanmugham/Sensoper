@@ -43,6 +43,7 @@ class AccountEntryCreate(BaseModel):
     po_number: Optional[str] = None
     project_id: Optional[str] = None              # a running cost that was for one project's site
     cost_type: Optional[str] = None               # what it was: see project_costs.COST_TYPES (worked out from the words when left out)
+    location_id: Optional[str] = None             # the branch it is for; "all" = shared by every branch; left out = the branch of who enters it
     anyway: bool = False                          # it looks like one that is entered already, and it is another one
 
 
@@ -61,6 +62,7 @@ class AccountEntryUpdate(BaseModel):
     po_number: Optional[str] = None
     project_id: Optional[str] = None              # "" takes it off the project
     cost_type: Optional[str] = None
+    location_id: Optional[str] = None
 
 
 class ReceiveIn(BaseModel):
@@ -138,6 +140,17 @@ def _entry(values: Dict[str, Any]) -> Dict[str, Any]:
     return out
 
 
+async def _its_branch(user: Dict[str, Any], doc: Dict[str, Any], asked: Optional[str]) -> None:
+    if asked is None:
+        return
+    if asked in ("", "all"):
+        doc["location_id"] = None
+        return
+    if not location_allowed(user, asked) or not await db.locations.find_one({"_id": oid(asked, "Branch"), "active": {"$ne": False}}, {"_id": 1}):
+        raise HTTPException(status_code=400, detail="Pick one of your branches")
+    doc["location_id"] = asked
+
+
 async def _its_project(user: Dict[str, Any], doc: Dict[str, Any]) -> None:
     """A cost entered for a project belongs to that project's branch."""
     if doc.get("project_id"):
@@ -148,7 +161,7 @@ async def _its_project(user: Dict[str, Any], doc: Dict[str, Any]) -> None:
 
 
 def _out(d: Dict[str, Any]) -> Dict[str, Any]:
-    keys = ("entry_type", "entry_date", "amount", "description", "marketing_channel", "campaign_name", "target_district", "paid_by", "category", "direction", "vendor_name", "po_number", "project_id", "cost_type",
+    keys = ("entry_type", "entry_date", "amount", "description", "marketing_channel", "campaign_name", "target_district", "paid_by", "category", "direction", "vendor_name", "po_number", "project_id", "cost_type", "location_id",
             "entered_by_id", "entered_by", "created_at", "partner_id", "reference_id")
     return {"id": str(d["_id"]), "label": money.ENTRY_LABEL.get(d.get("entry_type"), d.get("entry_type")), **{k: d.get(k) for k in keys}, "amount": d.get("amount", 0), "description": d.get("description", "")}
 
@@ -169,8 +182,9 @@ async def list_accounts(request: Request, entry_type: Optional[str] = None, date
 @router.post("/accounts")
 async def create_account_entry(entry: AccountEntryCreate, request: Request):
     user = await get_current_user(request)
-    doc = {**_entry(entry.model_dump()), "location_id": user.get("default_location_id"), "entered_by_id": user["id"], "entered_by": user.get("name", ""), "created_at": now_iso()}
+    doc = {**_entry(entry.model_dump()), "location_id": user.get("branch_id"), "entered_by_id": user["id"], "entered_by": user.get("name", ""), "created_at": now_iso()}
     await _has_overdraft(doc)
+    await _its_branch(user, doc, entry.location_id)
     await _its_project(user, doc)
     if doc["entry_type"] == "transfer" and "od" in money.TRANSFERS[doc["direction"]]:
         return await _overdraft_transfer(user, doc)
@@ -221,6 +235,7 @@ async def update_account_entry(entry_id: str, updates: AccountEntryUpdate, reque
     changed = {k: v for k, v in updates.model_dump(exclude_unset=True).items() if v is not None}
     doc = _entry({**existing, **changed})
     await _has_overdraft(doc)
+    await _its_branch(user, doc, updates.location_id)
     await _its_project(user, doc)
     if doc["entry_type"] == "transfer" and "od" in money.TRANSFERS[doc["direction"]]:
         raise HTTPException(status_code=400, detail="Delete this one and enter the overdraft transfer again")
@@ -391,7 +406,7 @@ async def _receive(user: Dict[str, Any], against: str, id_: Optional[str], amoun
     mark = {"repeat_ok": True} if anyway else {}
     if against == "other":
         doc = {**_entry({"entry_type": "money_in", "entry_date": day or today_ist().isoformat(), "amount": amount, "description": notes or reference, "paid_by": mode, "category": category}),
-               "location_id": user.get("default_location_id"), "entered_by_id": user["id"], "entered_by": user.get("name", ""), "created_at": now_iso(), **mark}
+               "location_id": user.get("branch_id"), "entered_by_id": user["id"], "entered_by": user.get("name", ""), "created_at": now_iso(), **mark}
         await twice.receipt(db, doc["amount"], doc["entry_date"], doc["description"], reference, anyway)
         async with not_twice(db, f"in:{user['id']}:{doc['amount']}:{doc['entry_date']}:{doc['description']}", "This receipt", again=anyway):
             r = await db.account_entries.insert_one(doc)

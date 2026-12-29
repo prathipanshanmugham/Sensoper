@@ -229,7 +229,7 @@ def create_router(db, get_current_user, require_role, create_audit_log, check_mo
         doc = _check(payload.model_dump())
         async with not_twice(db, f"asset:{doc['name']}:{doc.get('serial_number')}:{doc.get('purchase_cost')}", "This asset"):
             doc.update({"category": doc.get("category") or "other", "purchase_cost": doc.get("purchase_cost") or 0, "useful_life_years": doc.get("useful_life_years") or 5, "condition": doc.get("condition") or "good",
-                        "requires_calibration": bool(doc.get("requires_calibration") or doc.get("calibration_interval_days")), "location_id": doc.get("location_id") or user.get("default_location_id"),
+                        "requires_calibration": bool(doc.get("requires_calibration") or doc.get("calibration_interval_days")), "location_id": doc.get("location_id") or user.get("branch_id"),
                         "asset_code": f"AST-{await _next_sequence(db, 'asset_code'):04d}", "status": "available", "active": True, "assigned_to": None, "assigned_to_name": None, "assigned_date": None,
                         "next_calibration_date": _next_date(doc.get("last_calibration_date") or doc.get("purchase_date"), doc.get("calibration_interval_days")),
                         "next_maintenance_date": doc.get("next_maintenance_date") or _next_date(doc.get("purchase_date") or today_ist(), doc.get("maintenance_interval_days")), "last_maintenance_date": None,
@@ -366,7 +366,7 @@ def create_router(db, get_current_user, require_role, create_audit_log, check_mo
         async with not_twice(db, f"asset-service:{asset_id}:{doc['date']}:{doc['cost']}:{doc.get('description')}", "This service"):
             if payload.paid_by and payload.cost > 0:
                 e = {"entry_type": "operational_expense", "entry_date": d.isoformat(), "amount": round(payload.cost, 2), "description": f"{a.get('name')} ({a.get('asset_code')}): {payload.description or 'service'}"[:500],
-                     "paid_by": money.clean_mode(payload.paid_by), "location_id": a.get("location_id") or user.get("default_location_id"), "entered_by_id": user["id"], "entered_by": user["name"], "reference_id": asset_id, "created_at": now_iso()}
+                     "paid_by": money.clean_mode(payload.paid_by), "location_id": a.get("location_id") or user.get("branch_id"), "entered_by_id": user["id"], "entered_by": user["name"], "reference_id": asset_id, "created_at": now_iso()}
                 doc["account_entry_id"] = str((await db.account_entries.insert_one(e)).inserted_id)
             await db.asset_maintenance.insert_one(doc)
         if cal:

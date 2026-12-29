@@ -160,6 +160,7 @@ class ProjectUpdate(BaseModel):
     installation_date: Optional[str] = None
     commissioning_date: Optional[str] = None
     subsidy_paid_to: Optional[Literal["customer", "company"]] = None      # who the scheme pays (PM Surya Ghar: the customer; pump schemes: us)
+    location_id: Optional[str] = None    # the branch it counts for (managers)
     status: Optional[str] = None         # ignored: the status changes through submit / approve / reject / complete / status
 
 
