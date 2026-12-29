@@ -19,7 +19,7 @@ from tests.fake_whatsapp import KEY, FakeWhatsApp, incoming, wrap
 T = today_ist()
 now = lambda: int(time.time())  # noqa: E731
 ago = lambda n: (T - timedelta(days=n)).isoformat()  # noqa: E731
-COLLS = ("whatsapp_settings", "wa_chats", "wa_messages", "wa_contacts", "wa_templates", "due_calls", "notifications", "website_leads", "projects", "customer_credits", "vendors", "daily_jobs")
+COLLS = ("company_profiles", "whatsapp_settings", "wa_chats", "wa_messages", "wa_contacts", "wa_templates", "due_calls", "notifications", "website_leads", "projects", "customer_credits", "vendors", "daily_jobs")
 KUMAR, NEW = "919876543210", "919123456789"
 
 

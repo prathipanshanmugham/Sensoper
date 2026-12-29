@@ -118,6 +118,9 @@ def test_what_each_person_did(w):
     assert s["sales"] == 2 and s["installs"] == 1 and s["installs_sold"] == 1 and (s["calls"], s["lead_visits"], s["visits"], s["leads"]) == (1, 1, 1, 1)
     assert c["installs"] == 1 and c["installs_sold"] == 0 and c["reports"] == 1 and c["mark"]["score"] == 4 and d["total"]["installs"] == 1          # one installation, two people
     assert "user" not in s and "list" not in s and d["rows"][0]["id"] == seller
+    w.run(db.website_leads.update_many({}, {"$set": {"location_id": None}}))          # a lead without a branch: the calls count where the person works
+    at = lambda b: {x["id"]: x["calls"] + x["visits"] for x in w.get(f"/performance?period=this_month&location_id={b}")["rows"]}  # noqa: E731
+    assert at(w.salem)[seller] == 2 and seller not in at(w.karur) and clerk in at(w.karur)
     one = w.get(f"/performance/{seller}?period=this_month")
     assert {x["kind"] for x in one["list"]} == {"sale", "install", "call", "visit"} and one["months"][-1]["installs"] == 1 and one["months"][-1]["sales_value"] == s["sales_value"]
     assert w.get(f"/performance/{clerk}", by=w.people["clerk"])["installs"] == 1 and w.get(f"/performance/{seller}", by=w.people["clerk"], want=403) and w.get("/performance", by=w.people["clerk"], want=403)

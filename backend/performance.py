@@ -11,7 +11,8 @@ from bson import ObjectId
 import workdays
 from business_numbers import person_key, sold, win_rate
 from dates import between, ist_day, months_back, to_day, today_ist
-from project_numbers import FIELDS, WON, installed_day, is_won, project_kw, project_price
+from locations import all_branches
+from project_numbers import FIELDS, WON, installed_day, project_kw
 
 VISITS = ("visit", "meeting")
 CALLS = ("call", "whatsapp")
@@ -21,7 +22,7 @@ OPEN_LEADS = ("new", "contacted", "site_visit", "quoted")
 class _Rows:
     """One row for one person, also when their name was typed in two ways or they have two logins."""
 
-    def __init__(self, users: List[Dict[str, Any]]):
+    def __init__(self, users: List[Dict[str, Any]], head: str = ""):
         self.rows: Dict[str, Dict[str, Any]] = {}
         self.of_id: Dict[str, str] = {}
         for u in users:
@@ -30,11 +31,11 @@ class _Rows:
             if u.get("active") is not False:
                 r = self.row(k, u.get("name"))
                 if not r["id"]:
-                    r.update(id=str(u["_id"]), role=u.get("role"), job=u.get("designation") or "", branches=u.get("location_ids") or ([u["default_location_id"]] if u.get("default_location_id") else []), user=u)
+                    r.update(id=str(u["_id"]), role=u.get("role"), job=u.get("designation") or "", branches=u.get("location_ids") or ([u["default_location_id"]] if u.get("default_location_id") else []), home=str(u.get("default_location_id") or (u.get("location_ids") or [""])[0] or head), user=u)
 
     def row(self, k: str, name: Any) -> Dict[str, Any]:
-        return self.rows.setdefault(k, {"key": k, "id": "", "name": str(name or "Someone").strip(), "role": "left", "job": "", "branches": [], "user": None, "sales": 0, "sales_value": 0.0, "profit": 0.0, "quotes": 0, "won": 0, "lost": 0, "visits": 0, "site_visits": 0, "lead_visits": 0, "service_visits": 0,
-                                        "installs": 0, "installs_kw": 0.0, "installs_sold": 0, "calls": 0, "leads": 0, "leads_won": 0, "late_leads": 0, "asked_money": 0, "reports": 0, "reports_due": 0, "present": 0, "mark": None, "list": []})
+        return self.rows.setdefault(k, {"key": k, "id": "", "name": str(name or "Someone").strip(), "role": "left", "job": "", "branches": [], "home": "", "user": None, "sales": 0, "sales_value": 0.0, "profit": 0.0, "quotes": 0, "won": 0, "lost": 0, "visits": 0, "site_visits": 0, "lead_visits": 0, "service_visits": 0,
+                                        "installs": 0, "installs_kw": 0.0, "installs_sold": 0, "calls": 0, "leads": 0, "leads_won": 0, "late_leads": 0, "asked_money": 0, "reports": 0, "reports_due": 0, "present": 0, "mark": None, "list": [], "done": {}})
 
     def get(self, uid: Any = None, name: Any = None) -> Optional[Dict[str, Any]]:
         k = self.of_id.get(str(uid or "")) or person_key(name)
@@ -49,10 +50,16 @@ async def _crews(db) -> Dict[str, Set[str]]:
 
 
 async def people(db, loc: Optional[Dict[str, Any]], start: str, end: str, only: Optional[str] = None) -> List[Dict[str, Any]]:
-    """One row for each person, the best sellers first. `only`: one person's id, with the list of what they did."""
+    """One row for each person, the best sellers first. `only`: one person's id, with the list of what they did. With one branch in
+    `loc`, what was entered without a branch counts where the person works."""
     users = await db.users.find({"role": {"$ne": "customer"}}, {"name": 1, "role": 1, "active": 1, "designation": 1, "location_ids": 1, "default_location_id": 1, "daily_report_required": 1, "created_at": 1, "joining_date": 1}).to_list(None)
-    r, loc = _Rows(users), loc or {}
+    loc = loc or {}
+    branch = loc["location_id"] if isinstance(loc.get("location_id"), str) else ""
+    if branch:
+        loc = {"location_id": {"$in": [branch, None, ""]}}
+    r = _Rows(users, next((b["id"] for b in await all_branches(db) if b["type"] == "head_office"), "") if branch else "")
     has = lambda day: between(ist_day(day), start, end)  # noqa: E731
+    here = lambda x, d: x and (not branch or str(d.get("location_id") or x["home"]) == branch)  # noqa: E731
 
     def note(x: Optional[Dict[str, Any]], day: Any, kind: str, what: str, link: Optional[str] = None, amount: Optional[float] = None) -> None:
         if x and only and x["id"] == only:
@@ -62,7 +69,7 @@ async def people(db, loc: Optional[Dict[str, Any]], start: str, end: str, only: 
     name_of = lambda p: (p.get("customer") or {}).get("name") or p.get("reference_number") or "Project"  # noqa: E731
     for s in await sold(db, loc, start, end, projects):
         x = r.get(s["who_id"], s["who"])
-        if x:
+        if here(x, s):
             x["sales"], x["sales_value"], x["profit"], x["won"] = x["sales"] + 1, x["sales_value"] + s["value"], x["profit"] + s["profit"], x["won"] + (s["stream"] == "projects")
             note(x, s["day"], "sale", f"{s.get('customer') or 'Customer'}, {s['ref'] or 'sale'}", f"/dashboard/projects/{s['id']}" if s["stream"] == "projects" else f"/dashboard/sales?sale={s['id']}" if s["stream"] == "sales" else None, s["value"])
 
@@ -80,42 +87,46 @@ async def people(db, loc: Optional[Dict[str, Any]], start: str, end: str, only: 
         seller = r.get(p.get("created_by"), p.get("created_by_name"))
         rows = {id(x): x for x in [*(r.get(u) for u in who if u), seller] if x}
         for x in rows.values():
-            x["installs"], x["installs_kw"] = x["installs"] + 1, x["installs_kw"] + project_kw(p)
+            if not here(x, p):
+                continue
+            x["installs"], x["installs_kw"], x["done"][pid] = x["installs"] + 1, x["installs_kw"] + project_kw(p), project_kw(p)
             note(x, installed_day(p), "install", f"{name_of(p)} finished" + (f", {project_kw(p):g} kW" if project_kw(p) else ""), f"/dashboard/projects/{pid}")
-        if seller:
+        if here(seller, p):
             seller["installs_sold"] += 1
     for p in projects:
         x = r.get(p.get("created_by"), p.get("created_by_name"))
-        if x and has(p.get("created_at")):
+        if not here(x, p):
+            continue
+        if has(p.get("created_at")):
             x["quotes"], x["site_visits"] = x["quotes"] + 1, x["site_visits"] + 1
             note(x, p.get("created_at"), "visit", f"Site visit: {name_of(p)}", f"/dashboard/projects/{p['_id']}")
-        if x and p.get("status") == "rejected" and has(p.get("rejected_at") or p.get("updated_at")):
+        if p.get("status") == "rejected" and has(p.get("rejected_at") or p.get("updated_at")):
             x["lost"] += 1
-    async for q in db.material_quotes.find({**loc, "source": {"$ne": "odoo"}}, {"created_by": 1, "created_by_name": 1, "created_at": 1}):
+    async for q in db.material_quotes.find({**loc, "source": {"$ne": "odoo"}}, {"created_by": 1, "created_by_name": 1, "created_at": 1, "location_id": 1}):
         x = r.get(q.get("created_by"), q.get("created_by_name")) if has(q.get("created_at")) else None
-        if x:
+        if here(x, q):
             x["quotes"] += 1
 
     today = today_ist().isoformat()
-    async for lead in db.website_leads.find({**loc, "merged_into": {"$exists": False}}, {"name": 1, "phone": 1, "status": 1, "assigned_to": 1, "created_by": 1, "created_at": 1, "closed_at": 1, "follow_up_on": 1, "activity": 1}):
+    async for lead in db.website_leads.find({**loc, "merged_into": {"$exists": False}}, {"name": 1, "phone": 1, "status": 1, "assigned_to": 1, "created_by": 1, "created_at": 1, "closed_at": 1, "follow_up_on": 1, "activity": 1, "location_id": 1}):
         x, who, link = r.get(lead.get("assigned_to") or lead.get("created_by")), lead.get("name") or lead.get("phone") or "Lead", f"/dashboard/leads?lead={lead['_id']}"
-        if x:
+        if here(x, lead):
             x["leads"] += has(lead.get("created_at"))
             x["leads_won"] += lead.get("status") == "won" and has(lead.get("closed_at"))
             x["late_leads"] += lead.get("status") in OPEN_LEADS and "" < str(lead.get("follow_up_on") or "")[:10] < today
         for a in lead.get("activity") or []:
             y = r.get(a.get("by_id")) if a.get("by_id") and a.get("type") in (*VISITS, *CALLS) and has(a.get("at")) else None
-            if y:
+            if here(y, lead):
                 y["lead_visits" if a["type"] in VISITS else "calls"] += 1
                 note(y, a.get("at"), "visit" if a["type"] in VISITS else "call", f"{who}: {str(a.get('text') or '')[:90]}", link)
     async for v in db.amc_service_visits.find({"status": "completed", "technician_id": {"$nin": [None, ""]}}, {"technician_id": 1, "technician_name": 1, "actual_date": 1, "scheduled_date": 1, "contract_id": 1}):
         x = r.get(v["technician_id"], v.get("technician_name")) if has(v.get("actual_date") or v.get("scheduled_date")) else None
-        if x:
+        if here(x, {}):
             x["service_visits"] += 1
             note(x, v.get("actual_date") or v.get("scheduled_date"), "visit", "Maintenance visit", f"/dashboard/amc?contract={v.get('contract_id')}")
     async for c in db.due_calls.find({"day": {"$gte": start, "$lte": end}}, {"by_id": 1, "day": 1, "name": 1}):
         x = r.get(c.get("by_id"))
-        if x:
+        if here(x, {}):
             x["asked_money"] += 1
             note(x, c["day"], "call", f"Asked {c.get('name')} for money", "/dashboard/credits?section=dues")
 
@@ -170,13 +181,13 @@ async def months(db, uid: str, n: int = 6) -> List[Dict[str, Any]]:
     return [{**v, "sales_value": round(v["sales_value"], 2)} for v in out.values()]
 
 
-def totals(rows: List[Dict[str, Any]], installs: int, kw: float) -> Dict[str, Any]:
+def totals(rows: List[Dict[str, Any]], finished: Dict[str, float]) -> Dict[str, Any]:
     """The top line. An installation several people worked on is one installation."""
+    finished = {**finished, **{k: v for x in rows for k, v in x["done"].items()}}
     add = lambda k: sum(x[k] for x in rows)  # noqa: E731
-    return {"people": sum(1 for x in rows if x["id"]), "sales_value": round(add("sales_value"), 2), "sales": add("sales"), "visits": add("visits"), "calls": add("calls") + add("asked_money"), "installs": installs, "installs_kw": round(kw, 2), "reports": add("reports"), "reports_due": add("reports_due"), "late_leads": add("late_leads")}
+    return {"people": sum(1 for x in rows if x["id"]), "sales_value": round(add("sales_value"), 2), "sales": add("sales"), "visits": add("visits"), "calls": add("calls") + add("asked_money"), "installs": len(finished), "installs_kw": round(sum(finished.values()), 2), "reports": add("reports"), "reports_due": add("reports_due"), "late_leads": add("late_leads")}
 
 
-async def finished(db, loc: Optional[Dict[str, Any]], start: str, end: str) -> Dict[str, Any]:
-    ps = [p async for p in db.projects.find({**(loc or {}), "status": "completed", "deleted_at": {"$exists": False}}, FIELDS) if between(installed_day(p), start, end)]
-    return {"count": len(ps), "kw": round(sum(project_kw(p) for p in ps), 2), "value": round(sum(project_price(p) for p in ps if is_won(p)), 2)}
-
+async def finished(db, loc: Optional[Dict[str, Any]], start: str, end: str) -> Dict[str, float]:
+    """{project: kW} finished in the period."""
+    return {str(p["_id"]): project_kw(p) async for p in db.projects.find({**(loc or {}), "status": "completed", "deleted_at": {"$exists": False}}, FIELDS) if between(installed_day(p), start, end)}

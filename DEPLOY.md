@@ -4,7 +4,51 @@ Your server already has `/root/Sensoper/deploy.sh`. It pulls the code, installs 
 copies the build to `/var/www/sensoper`, restarts the `sensoper` service and checks the live bundle. This release needs
 nothing new installed.
 
-## This release: every number has one source, and every page is rebuilt around it (December 2026)
+## This release: Odoo's books matched, real project cost, WhatsApp, each branch and each day (December 2026)
+
+No new packages, no server settings. New records are only added to, but take a copy of the database first. On the server, as root:
+
+    cd /root/Sensoper/backend
+    URL=$(grep -m1 '^MONGO_URL=' .env | cut -d= -f2- | tr -d "\"'\r")
+    DB=$(grep -m1 '^DB_NAME=' .env | cut -d= -f2- | tr -d "\"'\r")
+    mongodump --uri="$URL" --db="$DB" --gzip --archive=/root/sensoper-before-books.gz && /root/Sensoper/deploy.sh
+
+It deploys only when the copy was made. If `mongodump` isn't there: `apt install mongodb-database-tools`, or take a snapshot in hPanel (VPS → Snapshots).
+To go back: press Revert on the pull request in GitHub, put the copy back with
+`mongorestore --uri="$URL" --gzip --drop --archive=/root/sensoper-before-books.gz`, and deploy again.
+
+At its first start it switches on two more parts of the Odoo sync, invoices and payments, and reads orders again once so each goes to the
+branch of its Odoo company. This happens with the next hourly sync, or at once with **Settings → Odoo sync → Sync everything now**.
+
+### Do once after deploying (as admin)
+1. **Sync everything now**, then check **Odoo companies and our branches** on the same page.
+2. **Money → Accounts & cash:** enter what is used of the overdraft today.
+3. **Leads → Give them days:** older open leads get a day to call, spread over the coming days.
+4. **Money → Match with Odoo:** go through what differs. When it is settled, switch on **Count Odoo's money in Accounts**.
+5. **Settings → Users:** give each person their branch. **Settings → Branches:** the district of each.
+6. **Settings → Data check:** records without a branch, doubles, GST rates, site costs that aren't on their project.
+7. **Inventory:** on panels, DCR or NDCR and the warranty years; the same years on inverters and batteries.
+8. **Subsidy & meter → Days and person:** who looks after the papers.
+9. **Reports → Daily summary → Every evening:** the hour, and who gets it on WhatsApp.
+
+### WhatsApp: linking the number (once)
+Meta lets only its partners link a number that stays in the WhatsApp Business app (Coexistence). Two ways, both under
+**Sell → WhatsApp → Connection**:
+- **360dialog** (a Meta partner, monthly fee): sign up there with the number, choose Coexistence, scan the QR code with the phone, share
+  contacts and chats, make an API key and paste it in Sensoper within a week.
+- **Meta directly**, when a Tech Provider has linked the number for you: phone number ID, account ID, token and app secret.
+
+The number must have been used in the WhatsApp Business app for at least a week, and the app opened at least every 13 days afterwards.
+Messages written in the app stay free; Meta charges for approved messages sent from here. Reminders are off until switched on.
+Managers can open WhatsApp; staff can when you allow it under Permissions.
+
+### What works differently
+- An open lead can't be left without a day to call.
+- What looks like it was entered before is asked about: "Add it anyway" when it really is another one.
+- The money a site costs (lorry, labour) is entered for its project, and counts in its profit.
+- Receiving panels and inverters asks for their serial numbers; they can be added later.
+
+## Earlier release: every number has one source, and every page is rebuilt around it (December 2026)
 
 No new packages, no server settings. It touches every part of the ERP, so take a copy of the database first. On the server, as root:
 

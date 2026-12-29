@@ -124,8 +124,8 @@ function BranchMap({ s, canEdit, onSave }) {
       <h2 className="font-semibold text-slate-900">Odoo companies and our branches</h2>
       <p className="text-xs text-slate-500">Orders, bills, payments and leads go to the branch of their Odoo company.</p>
       <ul className="mt-2 divide-y divide-slate-100">{s.companies.map((c) => (
-        <li key={c.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2 text-sm"><span className="min-w-0 flex-1 text-slate-800">{c.name}</span>
-          <select value={chosen[c.id] || c.location_id || ''} disabled={!canEdit} onChange={(e) => onSave({ ...chosen, [c.id]: e.target.value })} aria-label={`Branch of ${c.name}`} className={`${inputCls.replace('w-full ', '')} w-52`} data-testid={`odoo-branch-${c.id}`}><option value="">No branch</option>{branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select></li>))}</ul>
+        <li key={c.id} className="flex flex-col gap-1 py-2 text-sm sm:flex-row sm:items-center sm:gap-3"><span className="min-w-0 flex-1 text-slate-800">{c.name}</span>
+          <select value={chosen[c.id] || c.location_id || ''} disabled={!canEdit} onChange={(e) => onSave({ ...chosen, [c.id]: e.target.value })} aria-label={`Branch of ${c.name}`} className={`${inputCls} sm:!w-56`} data-testid={`odoo-branch-${c.id}`}><option value="">No branch</option>{branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select></li>))}</ul>
     </section>
   );
 }

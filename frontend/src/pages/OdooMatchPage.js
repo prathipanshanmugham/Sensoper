@@ -2,7 +2,7 @@
  * backend/odoo_match.py; this page shows it and lets people settle a difference. Nothing is ever changed in Odoo. */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { ArrowRight, CheckCircle2, Download, ExternalLink, GitCompareArrows, Loader2 } from 'lucide-react';
+import { CheckCircle2, Download, ExternalLink, GitCompareArrows, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { odooMatchAPI } from '../utils/api';
 import { useAuth } from '../contexts/AuthContext';
@@ -140,9 +140,4 @@ function PickHere({ row, rows, onClose, onPick }) {
       <ul className="-mx-2 max-h-[50vh] divide-y divide-slate-100 overflow-y-auto">{near.map((h) => <li key={h.id}><label className={`flex cursor-pointer items-center gap-3 rounded-md px-2 py-2.5 ${id === h.id ? 'bg-emerald-50' : 'hover:bg-slate-50'}`}><input type="radio" name="here" checked={id === h.id} onChange={() => setId(h.id)} className="h-4 w-4 accent-emerald-600" /><span className="min-w-0 flex-1 text-sm"><span className="block truncate font-medium text-slate-900">{h.who}</span><span className="block text-xs text-slate-500">{[h.number || h.label, fmtDate(h.day, D)].join(', ')}</span></span><span className="shrink-0 text-sm tabular-nums">{money(h.amount)}</span></label></li>)}</ul>
     </FormDialog>
   );
-}
-
-/** Shown on other pages while the two systems differ. */
-export function MatchHint({ open }) {
-  return open > 0 ? <Link to="/dashboard/odoo-match" className="flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-4 py-2.5 text-sm text-amber-950 hover:border-amber-300"><span className="flex-1">Odoo and Sensoper differ in {open} place{open === 1 ? '' : 's'}.</span><ArrowRight className="h-4 w-4" /></Link> : null;
 }

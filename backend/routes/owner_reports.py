@@ -43,9 +43,9 @@ async def team(request: Request, period: str = "this_month", start: Optional[str
     if user["role"] != "admin" and user.get("location_ids"):
         rows = [x for x in rows if not x["branches"] or set(x["branches"]) & set(user["location_ids"])]
     if location_id:
-        rows = [x for x in rows if not x["branches"] or location_id in x["branches"] or x["sales"] or x["installs"]]
-    done = await performance.finished(db, loc, p["start"], p["end"])
-    return {"period": p, "rows": [{k: v for k, v in x.items() if k != "list"} for x in rows], "total": performance.totals(rows, done["count"], done["kw"])}
+        rows = [x for x in rows if location_id in (*x["branches"], x["home"]) or any(x[k] for k in ("sales", "installs", "visits", "calls", "quotes"))]
+    total = performance.totals(rows, await performance.finished(db, loc, p["start"], p["end"]))
+    return {"period": p, "rows": [{k: v for k, v in x.items() if k not in ("list", "done", "home")} for x in rows], "total": total}
 
 
 @router.get("/performance/{user_id}")
@@ -65,7 +65,7 @@ async def person(user_id: str, request: Request, period: str = "this_month", sta
     rows = await performance.people(db, {}, p["start"], p["end"], user_id)
     if not rows:
         raise HTTPException(status_code=404, detail="Nothing is known about this person")
-    return {"period": p, **rows[0], "list": rows[0]["list"][:200], "months": await performance.months(db, user_id)}
+    return {"period": p, **{k: v for k, v in rows[0].items() if k not in ("done", "home")}, "list": rows[0]["list"][:200], "months": await performance.months(db, user_id)}
 
 
 # ───────────── the day ─────────────

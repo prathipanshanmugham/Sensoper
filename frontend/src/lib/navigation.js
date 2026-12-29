@@ -118,10 +118,10 @@ const RAW_SECTIONS = [
         help: {
           what: 'Every enquiry in one list: calls, walk-ins, WhatsApp, referrals and the website, sorted so the people to call today come first.',
           steps: ['Press N (or “New lead”) the moment someone calls: the number is enough, add when to call back.',
-            'Open a lead, tap Call or WhatsApp, then log what happened in two taps and pick when to call again.',
+            'Open a lead, tap Call or WhatsApp, then log what happened in two taps and pick the next day. An open lead always has one.',
             'Move it along: Called → Site visit → Quote sent → Won or Lost (with the reason). The board view lets you drag.',
             'From a lead, make a material quotation or start a project. Their details fill in by themselves.'],
-          tip: 'Follow-ups ring in your bell at the time you set. Press ? to see every keyboard shortcut.',
+          tip: 'Follow-ups ring in your bell at the time you set, and late ones come up every morning until someone calls. Press ? to see every keyboard shortcut.',
         },
       },
       {
@@ -167,7 +167,8 @@ const RAW_SECTIONS = [
           steps: ['Search by name, phone or number, or pick a status.',
             'Open one: Overview has the price and what was paid, Site the survey, Work the material, crew and progress, Papers the quotation PDF, GST invoice and handover.',
             'Send it for approval when the price is right. Approving it makes it a sale.',
-            'Receive payments on the project’s page. They show in Accounts by themselves.'],
+            'Receive payments on the project’s page. They show in Accounts by themselves.',
+            '“Real cost and profit” adds up material sent, labour, transport and other costs against the quotation. The Work tab shows what material was quoted and what the job took.'],
           tip: 'A saved quotation keeps its price. When stock prices have changed since, the edit page shows both prices and asks which one to use.',
         },
       },
@@ -286,7 +287,8 @@ const RAW_SECTIONS = [
         help: {
           what: 'Buying material: a purchase request gets quotes from at least 3 vendors, you compare and choose one, and the purchase order is made from it → approve → receive → QC → into stock.',
           steps: ['Purchase requests: list what you need and by when.', 'Add each vendor’s quote (price per line, GST, freight, delivery days). The table shows the cheapest and what we paid last time.',
-            'Choose the vendor. If it isn’t the cheapest, say why. The PO is made for you.', 'Purchase orders: type the prices as on the bill, tick whether they include GST, approve, then receive. Received items go into stock and set the item’s cost before GST.', 'Only part of it came? Receive that much; the order stays open for the rest.'],
+            'Choose the vendor. If it isn’t the cheapest, say why. The PO is made for you.', 'Purchase orders: type the prices as on the bill, tick whether they include GST, approve, then receive. Received items go into stock and set the item’s cost before GST.', 'Only part of it came? Receive that much; the order stays open for the rest.',
+            'Type the supplier’s bill number: the same bill can’t be entered twice. Scan the serial numbers of panels and inverters while receiving.'],
           tip: 'Only an admin can raise a PO without quotes (with a reason). The minimum number of quotes is in purchase settings.',
         },
       },
@@ -429,14 +431,17 @@ const RAW_SECTIONS = [
     id: 'money', label: 'Finance & insights', items: [
       {
         href: '/dashboard/credits', label: 'Accounts', icon: CreditCard, module: 'module_credits',
-        keywords: 'credits receivables payments expenses dues outstanding cash in hand bank balance gst receipt petty',
+        keywords: 'credits receivables payments expenses dues outstanding ageing promise collection overdraft od cash in hand bank balance gst receipt petty',
         help: {
           what: 'Cash in hand, the bank balance, every rupee in and out, what customers still owe, and the GST to pay.',
           steps: ['Money received: pick the customer’s bill, and it comes off what they owe. Interest, loans and advances go under “Something else”.',
             'Money paid out: petrol, transport, marketing, a supplier, GST. Say how it was paid, so cash and bank stay right.',
             'Count the cash or enter the bank balance now and then. It should match; if not, something wasn’t entered.',
-            'Customer dues lists every unpaid bill once, from sales, projects and maintenance contracts. Tap one to remind them or record a payment.'],
-          tip: 'Payments entered on a sale or a project are already here. Don’t type them twice.',
+            'Customer dues is one line per customer, the ones to ask today first. Tap one to call or remind them, note when they promised to pay, or record a payment.',
+            'An overdraft shows its limit, what is used and what is left, each on its own.',
+            'Say which branch a cost is for, or that all of them share it. Transport or labour for a site goes on its project.',
+            'GST lists what is wrong in items and bills: a missing or ended rate, a wrong GSTIN.'],
+          tip: 'Payments entered on a sale or a project are already here. If something looks entered before, you are asked first.',
         },
       },
       {
@@ -458,7 +463,8 @@ const RAW_SECTIONS = [
         help: {
           what: 'The company’s loans: what is still owed, EMIs, interest paid this year and the interest still to come.',
           steps: ['Add a loan with the amount, rate and tenure. The EMI is worked out for you.', 'Record each EMI (or a prepayment); it is split into interest and principal.',
-            'The schedule shows every EMI left; you get a note 3 days before each one.'],
+            'The schedule shows every EMI left; you get a note 3 days before each one.',
+            'An overdraft is a loan of the type “OD / CC limit”: enter the limit, and now and then what is used today. Payments made through it are added by themselves.'],
         },
       },
       {
@@ -555,8 +561,8 @@ const RAW_SECTIONS = [
         keywords: 'staff accounts employees',
         help: {
           what: 'Everyone who can sign in, their role and their branch.',
-          steps: ['New user: name, email, role and a first password. They choose their own after signing in.', 'Choose branches to limit what they see. None chosen means every branch.',
-            'When someone leaves, switch the login off. Everything they entered stays. A login is deleted only when it was made by mistake.', '“Mark for the month” gives 1 to 5 stars; it shows in the staff report.'],
+          steps: ['New user: name, email, role and a first password. They choose their own after signing in.', 'Choose branches to limit what they see. None chosen means every branch. What they enter, and their salary, count for their branch.',
+            'When someone leaves, switch the login off. Everything they entered stays. A login is deleted only when it was made by mistake.', '“Mark for the month” gives 1 to 5 stars; it shows in Team performance.'],
           tip: 'There is always at least one admin: the last one can’t be switched off or changed.',
         },
       },
@@ -574,6 +580,7 @@ const RAW_SECTIONS = [
           what: 'Our branches and warehouses, and who works at which.',
           steps: ['Add each branch with its district and its position on the map.',
             'Tap a person to choose where they work. They then see that branch’s projects, stock and sales only.'],
+          tip: 'With its district set, a branch gets the projects of that district by itself.',
         },
       },
       {
@@ -589,8 +596,8 @@ const RAW_SECTIONS = [
         href: '/dashboard/odoo', label: 'Odoo sync', icon: CloudDownload, module: 'module_odoo_sync',
         keywords: 'odoo import sync erp contacts products crm leads quotations api key',
         help: {
-          what: 'Copies contacts, products, CRM leads and quotations from Odoo into Sensoper. One way, nothing in Odoo changes. It runs every hour and whenever you press Sync.',
-          steps: ['An admin pastes the Odoo address and an API key, then presses Connect and test.', 'Switch on what should come in and press Preview to see it first.', 'Press Sync everything now. Use Set up to map stages and salespeople, or add extra Odoo fields.', 'Add any other Odoo table (Studio or custom apps) to see and download it here.'],
+          what: 'Copies contacts, products, CRM leads, quotations, purchase orders, invoices, bills and payments from Odoo into Sensoper. One way, nothing in Odoo changes. It runs every hour and whenever you press Sync.',
+          steps: ['An admin pastes the Odoo address and an API key, then presses Connect and test.', 'Switch on what should come in and press Preview to see it first.', 'Press Sync everything now. Use Set up to map stages and salespeople, or add extra Odoo fields.', 'Each Odoo company goes with the branch of the same name. Correct one under “Odoo companies and our branches”.', 'Add any other Odoo table (Studio or custom apps) to see and download it here.'],
           tip: 'If you change a field in Sensoper, the next sync keeps your change. Archived Odoo records never come in; anything deleted or archived in Odoo later is removed here, or kept and marked when Sensoper work depends on it (stock, sales, notes).',
         },
       },
@@ -652,7 +659,7 @@ const DATA_CHECK = {
   href: '/dashboard/data-check', label: 'Data check', icon: SearchCheck, module: 'admin_only',
   keywords: 'data check mistakes wrong figures duplicate gst cost correct clean up fix balance',
   help: {
-    what: 'Older records that make the figures wrong: receipts typed as a balance, costs with GST in them, the same purchase twice, payments with no “paid by”, and more.',
+    what: 'Older records that make the figures wrong: receipts typed as a balance, costs with GST in them, the same purchase twice, wrong GST rates, sales without a branch, and more.',
     steps: ['Open a line to see what was found and why it matters.', 'Tap the button to put it right, or “It’s right” to leave it as it is.', 'Look again after a big import or at the end of a month.'],
     tip: 'Nothing changes until you tap, and every correction is in the Activity log.',
   },

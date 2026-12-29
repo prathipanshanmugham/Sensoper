@@ -100,11 +100,12 @@ def test_attendance_flow(admin, staff, manager):
     rec_id = row["record"]["id"]
     assert admin.put(f"{API}/attendance/{rec_id}", json={"check_in_at": "18:00", "check_out_at": "09:00"}).status_code == 400
     now = datetime.now(timezone(timedelta(hours=5, minutes=30)))
-    minutes = now.hour * 60 + now.minute - 1          # up to a minute ago: a time still to come is refused, so a fixed "18:00" only passed in the evening
-    if minutes < 1:
+    left = now.hour * 60 + now.minute - 1          # up to a minute ago: a time still to come is refused, and so is a shift of more than 16 hours
+    came, clock = max(0, left - 8 * 60), lambda m: f"{m // 60:02d}:{m % 60:02d}"
+    if left < 1:
         pytest.skip("just after midnight")
-    r = admin.put(f"{API}/attendance/{rec_id}", json={"check_in_at": "00:00", "check_out_at": f"{minutes // 60:02d}:{minutes % 60:02d}", "note": "Forgot to check out"})
-    assert r.status_code == 200 and r.json()["worked_minutes"] == minutes and len(r.json()["corrections"]) == 1
+    r = admin.put(f"{API}/attendance/{rec_id}", json={"check_in_at": clock(came), "check_out_at": clock(left), "note": "Forgot to check out"})
+    assert r.status_code == 200 and r.json()["worked_minutes"] == left - came and len(r.json()["corrections"]) == 1
     assert s.put(f"{API}/attendance/{rec_id}", json={"check_out_at": "20:00"}).status_code == 403
     reg = admin.get(f"{API}/attendance/register").json()
     assert next(x for x in reg["rows"] if x["id"] == sid)["cells"][idx] in ("P", "H")
