@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field
 
 import money
 import notify
+import twice
 from dates import ist_day
 from guard import not_twice
 
@@ -184,6 +185,7 @@ class PaymentIn(BaseModel):
     via: Optional[str] = None                        # overdraft: bank | cash | od; left out = the usual one for the kind
     reference: Optional[str] = None
     notes: Optional[str] = None
+    anyway: bool = False                             # a second EMI in the same month, and it is right
 
 
 class CloseIn(BaseModel):
@@ -415,6 +417,8 @@ def create_router(db, get_current_user, require_role, create_audit_log, get_perm
     async def add_payment(loan_id: str, body: PaymentIn, request: Request):
         user = await _gate(request, "edit")
         l = await _loan(loan_id)
+        if body.kind == "emi":
+            await twice.emi(db, loan_id, body.date, body.anyway)
         doc = await record(l, body.kind, body.amount, body.date, user, body.via, body.reference, body.notes)
         await create_audit_log(user["id"], user["name"], f"loan_{body.kind}", "loan", loan_id, None, {"amount": doc["amount"], "date": doc["date"]})
         return await get_loan(loan_id, request)

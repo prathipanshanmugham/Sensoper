@@ -7,6 +7,7 @@ from locations import location_allowed
 from models import PaymentCreate, PaymentVoid
 from money import mode_of, pay_day
 from money_moves import pay_project, project_money, void_payment
+import twice
 
 router = APIRouter()
 
@@ -17,7 +18,8 @@ async def create_payment(payment: PaymentCreate, request: Request):
     project = await project_in_scope(user, payment.project_id)   # another branch's project reads as not found
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
-    out = await pay_project(db, user, project, payment.amount, payment.payment_method, payment.paid_on, payment.reference, payment.notes, payment.payer)
+    await twice.receipt(db, payment.amount, payment.paid_on, (project.get("customer") or {}).get("name"), payment.reference, payment.anyway)
+    out = await pay_project(db, user, project, payment.amount, payment.payment_method, payment.paid_on, payment.reference, payment.notes, payment.payer, **({"repeat_ok": True} if payment.anyway else {}))
     return {"id": out["id"], "message": "Payment recorded", "balance": out["balance"]}
 
 

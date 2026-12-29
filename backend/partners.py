@@ -19,6 +19,7 @@ from dates import to_day, today_ist
 from guard import not_twice, oid as _id
 from locations import location_allowed
 from project_numbers import installed_day, project_kw, project_system_type
+import twice
 
 
 # ═══════════ Models ═══════════
@@ -122,6 +123,7 @@ class PaymentCreate(BaseModel):
     type: str = "advance"                           # advance|milestone|final  (retention_release uses its own endpoint)
     notes: Optional[str] = ""
     date: Optional[str] = None
+    anyway: bool = False                            # it looks like one that is entered already, and it is another one (twice.py)
 
 
 class RetentionRelease(BaseModel):
@@ -555,7 +557,7 @@ def create_router(db, get_current_user, require_role, create_audit_log):
             await db.partners.update_one({"_id": ObjectId(existing["partner_id"])}, {"$set": {"rating": avg}})
         return _clean(fresh)
 
-    async def _pay(user, assignment: Dict[str, Any], amount: float, kind: str, mode: Any, day: Any, reference: str, notes: str) -> Dict[str, Any]:
+    async def _pay(user, assignment: Dict[str, Any], amount: float, kind: str, mode: Any, day: Any, reference: str, notes: str, again: bool = False) -> Dict[str, Any]:
         """One payment to a subcontractor: on the job, and out of cash in hand or the bank."""
         from money import clean_day, clean_mode
         partner = await db.partners.find_one({"_id": ObjectId(assignment["partner_id"])}, {"name": 1}) if ObjectId.is_valid(str(assignment.get("partner_id"))) else None
@@ -563,7 +565,7 @@ def create_router(db, get_current_user, require_role, create_audit_log):
         aid, now = str(assignment["_id"]), _now()
         doc = {"partner_id": assignment["partner_id"], "assignment_id": aid, "date": clean_day(day, "The payment date"), "amount": round(amount, 2), "mode": clean_mode(mode, "bank"), "reference": reference or "",
                "type": kind, "notes": notes or "", "recorded_by": user["name"], "created_at": now}
-        async with not_twice(db, f"pay:partner:{aid}:{doc['amount']}:{doc['mode']}:{doc['date']}:{kind}", "This payment"):
+        async with not_twice(db, f"pay:partner:{aid}:{doc['amount']}:{doc['mode']}:{doc['date']}:{kind}", "This payment", again=again):
             r = await db.partner_payments.insert_one(doc)
         who = (partner or {}).get("name") or "Subcontractor"
         what = {"advance": "advance", "milestone": "stage payment", "final": "final payment", "retention_release": "retention released"}.get(kind, "payment")
@@ -572,7 +574,7 @@ def create_router(db, get_current_user, require_role, create_audit_log):
             "entry_type": "partner_payment", "entry_date": doc["date"], "amount": doc["amount"], "paid_by": doc["mode"],
             "description": f"{who}: {what}" + (f", {(project.get('customer') or {}).get('name') or project.get('reference_number')}" if project else ""),
             "partner_id": assignment["partner_id"], "reference_id": str(r.inserted_id), "location_id": (project or {}).get("location_id"),
-            "entered_by_id": user["id"], "entered_by": user.get("name", ""), "created_at": now,
+            "entered_by_id": user["id"], "entered_by": user.get("name", ""), "created_at": now, **({"repeat_ok": True} if again else {}),
         })
         return {**doc, "_id": r.inserted_id}
 
@@ -634,7 +636,8 @@ def create_router(db, get_current_user, require_role, create_audit_log):
         m = job_money(assignment, await db.partner_payments.find({"assignment_id": payload.assignment_id}).to_list(None))
         if amount > m["payable_now"] + 1:
             raise HTTPException(status_code=400, detail=f"{money(amount)} is more than the {money(m['payable_now'])} that can be paid now" + (f" ({money(m['retention_open'])} is held back until commissioning)" if m["retention_open"] else ""))
-        doc = await _pay(user, assignment, amount, payload.type, payload.mode, payload.date, payload.reference or "", payload.notes or "")
+        await twice.subcontractor(db, partner_id, amount, payload.date, payload.reference, payload.anyway)
+        doc = await _pay(user, assignment, amount, payload.type, payload.mode, payload.date, payload.reference or "", payload.notes or "", payload.anyway)
         await _settle(payload.assignment_id)
         await create_audit_log(user["id"], user["name"], "create", "partner_payment", str(doc["_id"]), None, {k: v for k, v in doc.items() if k != "_id"})
         return _clean(doc)

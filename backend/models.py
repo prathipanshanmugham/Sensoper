@@ -398,6 +398,7 @@ class PaymentCreate(BaseModel):
     paid_on: Optional[str] = None      # the day it was paid; today when left out
     reference: str = ""                # UTR / cheque / receipt number
     payer: str = "customer"            # customer | subsidy (schemes that pay the company)
+    anyway: bool = False               # it looks like one that is entered already, and it is another one (twice.py)
 
 
 class PaymentVoid(BaseModel):
@@ -433,6 +434,7 @@ class CustomerCreditCreate(BaseModel):
     bill_date: str = ""             # today when left out
     due_date: str = ""
     notes: str = ""
+    anyway: bool = False
 
 
 class CreditPaymentCreate(BaseModel):
@@ -442,6 +444,7 @@ class CreditPaymentCreate(BaseModel):
     notes: str = ""
     reference: str = ""
     paid_on: Optional[str] = None
+    anyway: bool = False
 
 
 class PurchaseOrderCreate(BaseModel):
@@ -454,6 +457,9 @@ class PurchaseOrderCreate(BaseModel):
     po_number: Optional[str] = None   # Iter 58 — manual override; blank = auto-generated
     vendor_id: Optional[str] = None
     skip_reason: Optional[str] = None  # why an admin buys without comparing vendor quotes
+    bill_number: Optional[str] = None  # on the supplier's bill; one bill is entered once
+    same_as: Optional[str] = None      # the Odoo order that is this same purchase: counted once
+    anyway: bool = False               # it looks like one that is entered already, and it is another one
 
 
 class InboundEditLine(BaseModel):

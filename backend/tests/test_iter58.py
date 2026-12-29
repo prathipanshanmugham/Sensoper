@@ -208,7 +208,7 @@ class TestBrandReturnDelete:
 # ───────────────────────── 4. Manual PO number ─────────────────────────
 class TestManualPoNumber:
     def _po(self, s, supplier, number=None):
-        body = {"supplier_name": supplier, "items": [{"name": "Cable", "qty": 1, "unit_price": 100}]}
+        body = {"supplier_name": supplier, "items": [{"name": "Cable", "qty": 1, "unit_price": 100}], "anyway": True}
         if number is not None:
             body["po_number"] = number
         ensure_vendor(s, API, supplier)

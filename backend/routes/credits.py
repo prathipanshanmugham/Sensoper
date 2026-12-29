@@ -14,6 +14,7 @@ from locations import location_allowed, location_scope_filter
 from models import CreditPaymentCreate, CustomerCreditCreate
 from money import CREDIT_OPEN, clean_amount, clean_day, credit_days, credit_due_on, credit_paid
 from money_moves import credit_out, credit_payments, move_credit_to_project, pay_credit, write_off
+import twice
 
 router = APIRouter()
 
@@ -42,6 +43,7 @@ async def create_credit(credit: CustomerCreditCreate, request: Request):
     name = credit.customer_name.strip()
     if not name:
         raise HTTPException(status_code=400, detail="Enter the customer's name")
+    await twice.due(db, name, credit.customer_phone, total, credit.invoice_ref, credit.anyway)
     doc = {
         "customer_name": name, "customer_phone": credit.customer_phone.strip(),
         "invoice_ref": credit.invoice_ref.strip(), "total_amount": total,
@@ -51,7 +53,7 @@ async def create_credit(credit: CustomerCreditCreate, request: Request):
         "created_by": user["id"], "created_by_name": user["name"],
         "created_at": now_iso()
     }
-    async with not_twice(db, f"credit:{user['id']}:{name.lower()}:{total}", "This due"):
+    async with not_twice(db, f"credit:{user['id']}:{name.lower()}:{total}", "This due", again=credit.anyway):
         result = await db.customer_credits.insert_one(doc)
     await create_audit_log(user["id"], user["name"], "create", "customer_credit", str(result.inserted_id), None, doc)
     return {"id": str(result.inserted_id), "message": "Credit created"}
@@ -161,7 +163,8 @@ async def update_credit(credit_id: str, payload: CreditUpdate, request: Request)
 async def record_credit_payment(credit_id: str, payment: CreditPaymentCreate, request: Request):
     user = await get_current_user(request)
     credit = await _credit_for(user, credit_id)
-    out = await pay_credit(db, user, credit, payment.amount, payment.payment_method, payment.paid_on, payment.reference, payment.notes)
+    await twice.receipt(db, payment.amount, payment.paid_on, credit.get("customer_name"), payment.reference, payment.anyway)
+    out = await pay_credit(db, user, credit, payment.amount, payment.payment_method, payment.paid_on, payment.reference, payment.notes, repeat_ok=payment.anyway)
     return {"message": "Payment recorded", "new_balance": out["balance"], "id": out["id"]}
 
 

@@ -140,7 +140,7 @@ async def receipts(db, loc: Optional[Dict[str, Any]] = None, start: Optional[str
             if between(day, start, end):
                 at = p.get("recorded_at") or (p.get("date") if len(str(p.get("date") or "")) > 10 else None) or s.get("created_at")
                 rows.append(_line("sale", day, at, _f(p.get("amount")), mode_of(p.get("mode")), who, s.get("invoice_number"), f"/dashboard/sales?sale={s['_id']}",
-                                  s.get("location_id"), p.get("received_by_name") or s.get("sold_by_name"), s["_id"], item=i, reference=p.get("reference")))
+                                  s.get("location_id"), p.get("received_by_name") or s.get("sold_by_name"), s["_id"], item=i, reference=p.get("reference"), repeat_ok=bool(p.get("repeat_ok"))))
 
     # projects and maintenance contracts
     pays = await db.payments.find({"voided": {"$ne": True}, **({"$or": [{"paid_on": {"$gte": start}}, {"created_at": {"$gte": floor}}]} if start else {})}).to_list(None)
@@ -156,7 +156,7 @@ async def receipts(db, loc: Optional[Dict[str, Any]] = None, start: Optional[str
             who, ref, link, where, kind = (pr.get("customer") or {}).get("name"), pr.get("reference_number"), f"/dashboard/projects/{p.get('project_id')}", pr.get("location_id"), "project"
         if _in_branch(loc, where):
             rows.append(_line(kind, pay_day(p), p.get("created_at"), _f(p.get("amount")), mode_of(p.get("payment_method")), who or "Customer", ref, link, where,
-                              p.get("recorded_by_name"), p["_id"], reference=p.get("reference") or p.get("notes"), payer=p.get("payer") or "customer"))
+                              p.get("recorded_by_name"), p["_id"], reference=p.get("reference") or p.get("notes"), payer=p.get("payer") or "customer", repeat_ok=bool(p.get("repeat_ok"))))
 
     # customer dues entered by hand (the ones made by a sale are paid on the sale itself, counted above)
     cps = await db.credit_payments.find({"voided": {"$ne": True}, **({"$or": [{"paid_on": {"$gte": start}}, {"created_at": {"$gte": floor}}]} if start else {})}).to_list(None)
@@ -168,7 +168,7 @@ async def receipts(db, loc: Optional[Dict[str, Any]] = None, start: Optional[str
             continue
         rows.append(_line("credit", pay_day(p), p.get("created_at"), _f(p.get("amount")), mode_of(p.get("payment_method")), c.get("customer_name") or "Customer",
                           c.get("invoice_ref") or c.get("invoice_number"), "/dashboard/credits?section=dues", c.get("location_id"), p.get("recorded_by"), p["_id"],
-                          reference=p.get("reference") or p.get("notes")))
+                          reference=p.get("reference") or p.get("notes"), repeat_ok=bool(p.get("repeat_ok"))))
 
     # online orders, on the day the marketplace paid out
     async for o in db.ecommerce_orders.find({**loc, "payment_status": "settled", "order_status": {"$nin": ["cancelled", "returned", "refunded"]}},
@@ -182,7 +182,7 @@ async def receipts(db, loc: Optional[Dict[str, Any]] = None, start: Optional[str
         if _in_branch(loc, e.get("location_id")):
             cat = e.get("category") or "other"
             rows.append(_line("other_in", e.get("entry_date") or "", e.get("created_at"), _f(e.get("amount")), entry_mode(e), e.get("description") or IN_CATEGORIES.get(cat, "Money received"),
-                              None, "/dashboard/credits?section=in", e.get("location_id"), e.get("entered_by"), e["_id"], income=cat not in NOT_INCOME, category=cat))
+                              None, "/dashboard/credits?section=in", e.get("location_id"), e.get("entered_by"), e["_id"], income=cat not in NOT_INCOME, category=cat, repeat_ok=bool(e.get("repeat_ok"))))
     if not loc:
         async for p in db.loan_payments.find({"kind": "drawdown", **_date_q("date", start, end)}):
             rows.append(_line("loan", str(p.get("date"))[:10], p.get("created_at"), _f(p.get("amount")), _known(p.get("via")), "Taken from the overdraft", p.get("reference"), "/dashboard/loans", None, p.get("by"), p["_id"], income=False))
@@ -224,7 +224,7 @@ async def outflows(db, loc: Optional[Dict[str, Any]] = None, start: Optional[str
             continue
         t = e["entry_type"]
         rows.append(_line(t, e.get("entry_date") or "", e.get("created_at"), _f(e.get("amount")), entry_mode(e), e.get("description") or OUT_ENTRIES[t], e.get("vendor_name"),
-                          "/dashboard/credits?section=out", e.get("location_id"), e.get("entered_by"), e["_id"], cost=t in EXPENSES))
+                          "/dashboard/credits?section=out", e.get("location_id"), e.get("entered_by"), e["_id"], cost=t in EXPENSES, repeat_ok=bool(e.get("repeat_ok"))))
     fields = {"refunds": 1, "status": 1, "returned_at": 1, "return_refund_amount": 1, "return_refund_mode": 1, "amount_paid": 1, "invoice_number": 1, "customer.name": 1, "location_id": 1}
     async for s in db.sales.find({**loc, "status": {"$ne": "cancelled"}, "refunds.0": {"$exists": True}}, fields):
         for r in s["refunds"]:

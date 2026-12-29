@@ -21,6 +21,7 @@ export default function ReceiveForm({ po, items, open, onClose, onDone }) {
   const [van, setVan] = useState({ transporter: '', vehicle: '', driver_contact: '', lr_number: '' });
   const [more, setMore] = useState(false);
   const [cost, setCost] = useState(true);
+  const [bill, setBill] = useState('');
   const [link, setLink] = useState({});          // lines typed without a stock item: which one it is, or 'none' (not kept in stock)
   const [busy, setBusy] = useState(false);
   const byId = useMemo(() => Object.fromEntries((items || []).map((i) => [i.id, i])), [items]);
@@ -29,7 +30,7 @@ export default function ReceiveForm({ po, items, open, onClose, onDone }) {
   const rows = useMemo(() => all.filter((l) => link[l.index] !== 'none').map((l) => ({ ...l, item: l.known || byId[link[l.index]] || null })), [all, link, byId]);
   useEffect(() => {
     if (!open) return;
-    setGot(Object.fromEntries((po.items || []).map((l, i) => [i, String(Math.max(num(l.qty) - (num(l.received_qty) || 0), 0))]))); setLink({}); setOk(po.qc?.overall === 'fail' && po.status === 'qc_done' ? 'fail' : 'pass'); setWrong(po.status === 'qc_done' ? po.qc?.notes || '' : ''); setPlace({}); setOther(false); setMore(false); setCost(true);
+    setGot(Object.fromEntries((po.items || []).map((l, i) => [i, String(Math.max(num(l.qty) - (num(l.received_qty) || 0), 0))]))); setLink({}); setOk(po.qc?.overall === 'fail' && po.status === 'qc_done' ? 'fail' : 'pass'); setWrong(po.status === 'qc_done' ? po.qc?.notes || '' : ''); setPlace({}); setOther(false); setMore(false); setCost(true); setBill(po.bill_number || '');
     setVan({ transporter: '', vehicle: '', driver_contact: '', lr_number: '', ...(po.transport || {}) });
   }, [open, po]);
   if (!po) return null;
@@ -48,7 +49,7 @@ export default function ReceiveForm({ po, items, open, onClose, onDone }) {
     try {
       if (['approved', 'part_received'].includes(po.status)) await purchaseOrdersAPI.arrival(po.id, van);
       if (!(po.status === 'qc_done' && (po.qc?.overall || 'pass') === ok)) await purchaseOrdersAPI.qc(po.id, { overall: ok, qty_check: 'pass', damage_check: ok, spec_match: 'pass', notes: wrong });
-      const r = await purchaseOrdersAPI.inbound(po.id, { storage_location: askPlace ? place : undefined, place_new_only: !other, received: all.map((x) => (link[x.index] === 'none' ? { line: x.index, service: true } : { line: x.index, qty: num(got[x.index]) || 0, ...(link[x.index] ? { inventory_item_id: link[x.index] } : {}) })), update_cost: cost });
+      const r = await purchaseOrdersAPI.inbound(po.id, { storage_location: askPlace ? place : undefined, place_new_only: !other, bill_number: bill.trim() || undefined, received: all.map((x) => (link[x.index] === 'none' ? { line: x.index, service: true } : { line: x.index, qty: num(got[x.index]) || 0, ...(link[x.index] ? { inventory_item_id: link[x.index] } : {}) })), update_cost: cost });
       toast.success(r.data.status === 'completed' ? 'In stock. The order is complete.' : `In stock. Still to come: ${r.data.still_to_come.map((s) => `${qty(s.qty)} ${s.name}`).join(', ')}`);
       onDone(); onClose();
     } catch (e) { toast.error(errText(e, 'Could not receive the goods')); onDone(); } finally { setBusy(false); }
@@ -60,6 +61,7 @@ export default function ReceiveForm({ po, items, open, onClose, onDone }) {
         <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-4">
           {unknown.map((r) => <div key={r.index} className="space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-3" data-testid={`receive-link-${r.index}`}><p className="text-sm text-amber-950">Which stock item is “{r.name}”?</p><ItemPicker items={items} onPick={(i) => setLink((x) => ({ ...x, [r.index]: i.id }))} price={null} placeholder="Find it by name or code" testid={`receive-item-${r.index}`} /><button type="button" className="text-sm text-amber-950 underline" onClick={() => setLink((x) => ({ ...x, [r.index]: 'none' }))}>It isn’t kept in stock</button></div>)}
           <ul className="divide-y divide-slate-100">{rows.filter((r) => r.item).map((r) => <li key={r.index} className="flex items-center gap-3 py-2"><span className="min-w-0 flex-1 text-sm">{r.item.name || r.name}<span className="block text-xs text-slate-500">{qty(r.left)} to come{num(r.received_qty) > 0 ? `, ${qty(r.received_qty)} here already` : ''}{(r.item.qc_checklist || []).length > 0 && <span className="block text-slate-700">Check: {r.item.qc_checklist.join('; ')}</span>}</span></span><input type="number" min="0" step="any" inputMode="decimal" value={got[r.index] ?? ''} onChange={(e) => setGot((g) => ({ ...g, [r.index]: e.target.value }))} aria-label={`${r.name} received`} className={box('h-10 w-24 text-right')} data-testid={`receive-qty-${r.index}`} /></li>)}</ul>
+          <Field label="Number on the supplier’s bill" hint="So the same bill can’t be entered again."><input value={bill} onChange={(e) => setBill(e.target.value)} className={inputCls} data-testid="receive-bill" /></Field>
           <Group label="Were the goods all right?"><Choice options={[['pass', 'Yes, all checked'], ['fail', 'Something was wrong']]} value={ok} onChange={setOk} testid="receive-ok" label="Were the goods all right" /></Group>
           {ok === 'fail' && <Field label="What was wrong? *" hint="Enter above only what you are keeping. Send the rest back under Brand returns."><input value={wrong} onChange={(e) => setWrong(e.target.value)} placeholder="2 panels cracked" className={inputCls} data-testid="receive-wrong" /></Field>}
           {askPlace ? <div className="space-y-1">{homeless.length > 0 && !other && <p className="text-xs text-slate-600">{homeless.length === 1 ? `${homeless[0].name} has` : `${homeless.length} items have`} no place in the store yet.</p>}<StorageLocationPicker value={place} onChange={setPlace} /></div>

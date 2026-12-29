@@ -9,6 +9,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
 import money
+import twice
 from cash_book import cash_summary_card
 from core import check_module_permission, create_audit_log, db, features, get_current_user, role_ok
 from dates import add_months, fy_start, month_end, month_start, now_iso, today_ist
@@ -37,6 +38,7 @@ class AccountEntryCreate(BaseModel):
     direction: Optional[str] = None               # transfer: cash_to_bank|bank_to_cash|bank_to_od|od_to_bank|cash_to_od|od_to_cash
     vendor_name: Optional[str] = None             # vendor_payment
     po_number: Optional[str] = None
+    anyway: bool = False                          # it looks like one that is entered already, and it is another one
 
 
 class AccountEntryUpdate(BaseModel):
@@ -64,6 +66,7 @@ class ReceiveIn(BaseModel):
     notes: Optional[str] = ""
     payer: Optional[str] = "customer"   # project: customer | subsidy
     category: Optional[str] = None      # other: interest | loan | capital | refund | advance | scrap | other
+    anyway: bool = False
 
 
 class VoidIn(BaseModel):
@@ -79,6 +82,7 @@ class ToReceiptIn(BaseModel):
     mode: str = "bank"
     category: Optional[str] = None
     notes: Optional[str] = ""
+    anyway: bool = False
 
 
 async def _reader(request: Request) -> Dict[str, Any]:
@@ -150,8 +154,14 @@ async def create_account_entry(entry: AccountEntryCreate, request: Request):
     await _has_overdraft(doc)
     if doc["entry_type"] == "transfer" and "od" in money.TRANSFERS[doc["direction"]]:
         return await _overdraft_transfer(user, doc)
+    if doc["entry_type"] == "money_in":
+        await twice.receipt(db, doc["amount"], doc["entry_date"], doc["description"], "", entry.anyway)
+    else:
+        await twice.spending(db, doc, entry.anyway)
+    if entry.anyway:
+        doc["repeat_ok"] = True
     key = f"entry:{user['id']}:{doc['entry_type']}:{doc['entry_date']}:{doc['amount']}:{doc['description']}"
-    async with not_twice(db, key, "This entry", 8):
+    async with not_twice(db, key, "This entry", 8, again=entry.anyway):
         result = await db.account_entries.insert_one(doc)
     await create_audit_log(user["id"], user.get("name", ""), "create", "account_entry", str(result.inserted_id), None, doc)
     return {"id": str(result.inserted_id), "message": "Account entry created"}
@@ -349,26 +359,30 @@ async def _target(user: Dict[str, Any], against: str, id_: Optional[str]) -> Dic
     return doc
 
 
-async def _receive(user: Dict[str, Any], against: str, id_: Optional[str], amount: Any, mode: Any, day: Any, reference: str, notes: str, payer: str = "customer", category: Optional[str] = None) -> Dict[str, Any]:
+async def _receive(user: Dict[str, Any], against: str, id_: Optional[str], amount: Any, mode: Any, day: Any, reference: str, notes: str, payer: str = "customer", category: Optional[str] = None,
+                   anyway: bool = False) -> Dict[str, Any]:
     await _has_overdraft({"paid_by": money.mode_of(mode)})
+    mark = {"repeat_ok": True} if anyway else {}
     if against == "other":
         doc = {**_entry({"entry_type": "money_in", "entry_date": day or today_ist().isoformat(), "amount": amount, "description": notes or reference, "paid_by": mode, "category": category}),
-               "location_id": user.get("default_location_id"), "entered_by_id": user["id"], "entered_by": user.get("name", ""), "created_at": now_iso()}
-        async with not_twice(db, f"in:{user['id']}:{doc['amount']}:{doc['entry_date']}:{doc['description']}", "This receipt"):
+               "location_id": user.get("default_location_id"), "entered_by_id": user["id"], "entered_by": user.get("name", ""), "created_at": now_iso(), **mark}
+        await twice.receipt(db, doc["amount"], doc["entry_date"], doc["description"], reference, anyway)
+        async with not_twice(db, f"in:{user['id']}:{doc['amount']}:{doc['entry_date']}:{doc['description']}", "This receipt", again=anyway):
             r = await db.account_entries.insert_one(doc)
         await create_audit_log(user["id"], user.get("name", ""), "create", "account_entry", str(r.inserted_id), None, doc)
         return {"id": str(r.inserted_id), "kind": "other_in", "balance": None}
     target = await _target(user, against, id_)
+    await twice.receipt(db, amount, day, target.get("customer_name") or (target.get("customer") or {}).get("name"), reference, anyway)
     if against == "credit":
-        return await pay_credit(db, user, target, amount, mode, day, reference, notes)
+        return await pay_credit(db, user, target, amount, mode, day, reference, notes, repeat_ok=anyway)
     if against == "project":
-        return await pay_project(db, user, target, amount, mode, day, reference, notes, payer)
+        return await pay_project(db, user, target, amount, mode, day, reference, notes, payer, **mark)
     if against == "amc":
-        return await pay_amc(db, user, target, amount, mode, day, reference, notes)
+        return await pay_amc(db, user, target, amount, mode, day, reference, notes, **mark)
     if target.get("source") == "odoo":
         raise HTTPException(status_code=400, detail="This sale was confirmed in Odoo, its payments are handled in Odoo")
     from sales import record_sale_payment
-    out = await record_sale_payment(db, target, {"amount": amount, "mode": mode, "paid_on": day, "reference": reference or notes, "received_by": user["id"], "received_by_name": user.get("name")})
+    out = await record_sale_payment(db, target, {"amount": amount, "mode": mode, "paid_on": day, "reference": reference or notes, "received_by": user["id"], "received_by_name": user.get("name"), **mark})
     return {"id": out["id"], "kind": "sale", "balance": out["balance_due"]}
 
 
@@ -377,7 +391,7 @@ async def receive_money(payload: ReceiveIn, request: Request):
     """Money received — on a due, a sale, a project or a maintenance contract, or anything else (interest, a loan …)."""
     user = await get_current_user(request)
     out = await _receive(user, payload.against, payload.id, payload.amount, payload.mode, payload.paid_on, (payload.reference or "").strip()[:200], (payload.notes or "").strip()[:500],
-                         payload.payer or "customer", payload.category)
+                         payload.payer or "customer", payload.category, payload.anyway)
     left = out.get("balance")
     return {**out, "message": f"{money.money(money.clean_amount(payload.amount))} received" + (f": {money.money(left)} still due" if left else ". Nothing left to pay" if left == 0 else "")}
 
@@ -408,7 +422,7 @@ async def entry_to_receipt(entry_id: str, payload: ToReceiptIn, request: Request
         raise HTTPException(status_code=400, detail="Only a cash or bank balance entry can be turned into a receipt")
     if _f(e.get("amount")) <= 0:
         raise HTTPException(status_code=400, detail="This entry has no amount to record")
-    out = await _receive(user, payload.against, payload.id, e["amount"], payload.mode, e.get("entry_date"), "", payload.notes or e.get("description") or "", "customer", payload.category)
+    out = await _receive(user, payload.against, payload.id, e["amount"], payload.mode, e.get("entry_date"), "", payload.notes or e.get("description") or "", "customer", payload.category, payload.anyway)
     await db.account_entries.delete_one({"_id": e["_id"]})
     await create_audit_log(user["id"], user.get("name", ""), "balance_entry_to_receipt", "account_entry", entry_id, e, {"against": payload.against, "id": payload.id})
     return {**out, "message": f"Recorded as {money.money(_f(e['amount']))} received on {e.get('entry_date')}"}

@@ -10,10 +10,12 @@ from pymongo.errors import DuplicateKeyError
 
 
 @asynccontextmanager
-async def not_twice(db, key: str, what: str = "This", seconds: int = 12):
+async def not_twice(db, key: str, what: str = "This", seconds: int = 12, again: bool = False):
     """Refuses the same save again within a few seconds — a double click, or a phone that sent it twice. Wrap the writes in it:
-    when they fail the key is let go, so a corrected retry goes through at once."""
+    when they fail the key is let go, so a corrected retry goes through at once. `again`: they were asked (twice.py) and it is
+    another one, so it isn't held against the first; two clicks on that answer still save one."""
     now = datetime.now(timezone.utc)
+    key += ":again" if again else ""
     try:
         await db.recent_saves.find_one_and_update({"_id": key, "at": {"$lt": (now - timedelta(seconds=seconds)).isoformat()}}, {"$set": {"at": now.isoformat()}}, upsert=True)
     except DuplicateKeyError:

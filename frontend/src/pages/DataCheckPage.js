@@ -42,7 +42,7 @@ function RowFix({ check, row, fix }) {
   const { action } = check;
   const [v, setV] = useState(action?.kind === 'number' ? '2' : action?.kind === 'option' ? row.options[0]?.id : '');
   const [keep, setKeep] = useState('price');
-  if (!action || (check.key === 'company' && !row.value)) return row.link ? <Button asChild size="sm" variant="outline" className="h-10"><Link to={row.link}>Open<ChevronRight className="ml-1 h-4 w-4" /></Link></Button> : null;
+  if (!action || row.open_only || (check.key === 'company' && !row.value)) return row.link ? <Button asChild size="sm" variant="outline" className="h-10"><Link to={row.link}>Open<ChevronRight className="ml-1 h-4 w-4" /></Link></Button> : null;
   const go = (value) => fix([row.id], value);
   if (action.kind === 'choose') return <div className="flex flex-wrap gap-1.5">{action.choices.map(([k, l]) => <button key={k} type="button" onClick={() => go(k)} className="h-9 rounded-md border border-slate-300 bg-white px-2.5 text-sm text-slate-700 hover:border-emerald-500 hover:text-emerald-800" data-testid={`fix-${row.id}-${k}`}>{l}</button>)}</div>;
   if (action.kind === 'option') return <div className="flex flex-wrap items-center gap-2"><select value={v} onChange={(e) => setV(e.target.value)} aria-label="Project" className={selCls}>{row.options.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}</select><Button size="sm" className="h-10" onClick={() => go(v)}>{action.label}</Button></div>;
@@ -94,7 +94,7 @@ function CheckCard({ check, open, onToggle, onChanged }) {
                 {many && <input type="checkbox" aria-label={r.title} className="mt-1 h-4 w-4 shrink-0 accent-emerald-600" checked={picked.includes(r.id)} onChange={(e) => setPicked((p) => (e.target.checked ? [...p, r.id] : p.filter((x) => x !== r.id)))} />}
                 <div className="min-w-0 flex-1 space-y-2">
                   <div className="flex items-start gap-3"><div className="min-w-0 flex-1"><p className="text-sm font-medium text-slate-900">{r.title}{r.sure && <Chip tone="green" className="ml-2">Checked against Odoo</Chip>}</p><p className="text-sm text-slate-500">{r.detail}</p></div>
-                    {check.key !== 'bank_today' && <button type="button" onClick={() => ok([r.id])} className="flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs text-slate-500 hover:bg-slate-100 hover:text-slate-800" data-testid={`ok-${r.id}`}><Check className="h-3.5 w-3.5" />{check.key === 'same_purchase' ? 'Two purchases' : 'It’s right'}</button>}</div>
+                    {check.key !== 'bank_today' && <button type="button" onClick={() => ok([r.id])} className="flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs text-slate-500 hover:bg-slate-100 hover:text-slate-800" data-testid={`ok-${r.id}`}><Check className="h-3.5 w-3.5" />{check.key === 'same_purchase' ? 'Two purchases' : check.key === 'entered_twice' ? 'Two different ones' : 'It’s right'}</button>}</div>
                   {action?.kind === 'receipt' ? <ReceiptFix row={r} onDone={onChanged} /> : <RowFix check={check} row={r} fix={fix} />}
                 </div>
               </li>

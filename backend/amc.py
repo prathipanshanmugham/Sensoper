@@ -13,6 +13,7 @@ from dates import ist_day, month_start, months_back, now_iso, to_day, today_ist
 from guard import not_twice, oid
 from locations import location_allowed, location_scope_filter
 from project_numbers import WON, installed_day, project_kw, project_system_type
+import twice
 
 
 class AMCContractCreate(BaseModel):
@@ -59,6 +60,7 @@ class PaymentIn(BaseModel):
     paid_on: Optional[str] = None
     reference: Optional[str] = ""
     notes: Optional[str] = ""
+    anyway: bool = False
 
 
 class VisitEdit(BaseModel):
@@ -184,7 +186,8 @@ def create_router(db, get_current_user, require_role, create_audit_log, check_mo
         """Money the customer paid for the contract. It shows in Accounts → Money in like every other receipt."""
         from money_moves import pay_amc
         user, c = await _editable(contract_id, request)
-        out = await pay_amc(db, user, c, payload.amount, payload.payment_method, payload.paid_on, payload.reference or "", payload.notes or "")
+        await twice.receipt(db, payload.amount, payload.paid_on, c.get("customer_name"), payload.reference, payload.anyway)
+        out = await pay_amc(db, user, c, payload.amount, payload.payment_method, payload.paid_on, payload.reference or "", payload.notes or "", **({"repeat_ok": True} if payload.anyway else {}))
         return {**out, "message": "Payment recorded"}
 
     async def _renew(user: Dict[str, Any], c: Dict[str, Any], body: RenewIn) -> Dict[str, Any]:

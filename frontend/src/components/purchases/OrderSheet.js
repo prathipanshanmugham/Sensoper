@@ -63,7 +63,7 @@ export default function OrderSheet({ po, orders, onClose, onCorrect, onReceive, 
   return (
     <Sheet open onOpenChange={(o) => !o && onClose()}>
       <SheetContent side="right" className="w-full overflow-y-auto sm:max-w-lg" data-testid="po-sheet">
-        <SheetHeader className="text-left"><SheetTitle className="flex flex-wrap items-center gap-2 pr-6 font-['Outfit']">{po.supplier_name}<StepChip po={po} /></SheetTitle><SheetDescription className="text-xs">{po.po_number}, {fmtDate(po.day, D)}{po.expected_delivery && TO_RECEIVE.includes(po.status) ? `, expected ${fmtDate(po.expected_delivery, D)}` : ''}{odoo ? ', from Odoo' : ''}</SheetDescription></SheetHeader>
+        <SheetHeader className="text-left"><SheetTitle className="flex flex-wrap items-center gap-2 pr-6 font-['Outfit']">{po.supplier_name}<StepChip po={po} /></SheetTitle><SheetDescription className="text-xs">{po.po_number}, {fmtDate(po.day, D)}{po.expected_delivery && TO_RECEIVE.includes(po.status) ? `, expected ${fmtDate(po.expected_delivery, D)}` : ''}{po.bill_number ? `, bill ${po.bill_number}` : ''}{odoo ? ', from Odoo' : ''}</SheetDescription></SheetHeader>
         <div className="mt-4 space-y-5">
           <ul className="divide-y divide-slate-100 text-sm">
             {(po.items || []).map((l, i) => { const u = unitPrice(l); const got = num(l.received_qty ?? l.qty_received) || 0; return (

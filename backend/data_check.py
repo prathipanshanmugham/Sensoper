@@ -15,6 +15,7 @@ from fastapi import HTTPException
 
 import categories
 import money
+import twice
 from business_numbers import is_stock_item, person_key, sell_price
 from buying import is_placed, line_amounts, pair_duplicates, po_day, po_total
 from dates import ist_day, now_iso, today_ist
@@ -67,9 +68,55 @@ async def no_mode(db) -> List[Dict[str, Any]]:
 
 async def _fix_mode(db, user, ids, body) -> int:
     mode = body.get("value")
-    if mode not in ("cash", "bank", "upi", "cheque", "card"):
-        raise HTTPException(status_code=400, detail="Say how it was paid: cash, bank, UPI, cheque or card")
+    if mode not in ("cash", "bank", "upi", "cheque", "card", "od"):
+        raise HTTPException(status_code=400, detail="Say how it was paid: cash, bank, UPI, cheque, card or the overdraft")
+    if mode == "od" and not await money.open_overdrafts(db):
+        raise HTTPException(status_code=400, detail="No overdraft is set up. Add it on the Loans page first")
     return (await db.account_entries.update_many({"_id": {"$in": ids}, "paid_by": {"$in": [None, "", "other"]}}, {"$set": {"paid_by": mode}})).modified_count
+
+
+async def entered_twice(db) -> List[Dict[str, Any]]:
+    """Payments, sales and purchases that look like one entered twice. A payment can be taken off here (it stays on the record,
+    crossed out); a sale or an order is opened, because its goods have to go back as well."""
+    def when(r: Dict[str, Any]) -> str:
+        d = money.to_day(r["day"])
+        return (d.strftime("%d %b") if d else "no date") + (f" by {r['by']}" if r.get("by") else "")
+
+    paid_there = {str(e["_id"]) async for e in db.account_entries.find({"partner_id": {"$nin": [None, ""]}}, {"_id": 1})}       # paid on the Subcontractors page: taken off there
+    out = []
+    for p in await twice.among(db):
+        a, b = p["first"], p["second"]
+        only_open = b["id"] in paid_there
+        out.append({"id": f"{b['kind']}:{b['id']}:{'' if b.get('item') is None else b['item']}", "title": f"{_inr(b['amount'])} {'from' if p['kind'] == 'in' else 'for'} {b['what']}",
+                    "detail": f"Entered for {when(a)}, and again for {when(b)}." + (" Both have the same reference." if twice.ref_key(a.get("reference")) and twice.ref_key(a.get("reference")) == twice.ref_key(b.get("reference")) else ""),
+                    "link": "/dashboard/partners" if only_open else b["link"], "open_only": only_open})
+    for p in await twice.bills_among(db):
+        a, b = p["first"], p["second"]
+        if p["kind"] == "sale":
+            out.append({"id": f"bill:{b['_id']}", "title": f"{b.get('invoice_number')} and {a.get('invoice_number')}: {(b.get('customer') or {}).get('name')}", "detail": f"Both {_inr(_f(b.get('grand_total')))}, billed on {a.get('sale_date')} and {b.get('sale_date')}. If it is one sale, cancel the second.",
+                        "link": f"/dashboard/sales?sale={b['_id']}", "open_only": True})
+        else:
+            out.append({"id": f"order:{b['_id']}", "title": f"{b.get('po_number')} and {a.get('po_number')}: {b.get('supplier_name')}", "detail": f"Both {_inr(po_total(b))}, ordered on {po_day(a)} and {po_day(b)}. If it is one purchase, cancel the second.",
+                        "link": f"/dashboard/purchase-inbound?tab=orders&po={b['_id']}", "open_only": True})
+    return out
+
+
+async def _fix_twice(db, user, ids, body) -> int:
+    from money_moves import _log, void_payment
+    known, n = {r["id"]: r for r in await entered_twice(db)}, 0
+    for i in ids:
+        row = known.get(i)
+        if not row or row["open_only"]:
+            continue
+        kind, id_, item = i.split(":")
+        if kind in ("sale", "project", "credit", "amc"):
+            await void_payment(db, user, kind, id_, int(item) if item else None, "Entered twice", lambda where: True)
+        else:
+            e = await db.account_entries.find_one({"_id": ObjectId(id_)})
+            await db.account_entries.delete_one({"_id": e["_id"]})
+            await _log(db, user, "delete", "account_entry", id_, e, None, "Entered twice")
+        n += 1
+    return n
 
 
 async def report_payments(db) -> List[Dict[str, Any]]:
@@ -320,15 +367,19 @@ async def _fix_company(db, user, ids, body) -> int:
 
 # ───────────── the list ─────────────
 class Check:
-    def __init__(self, key: str, group: str, title: str, why: str, find: Callable[[Any], Awaitable[List[Dict[str, Any]]]], fix: Optional[Callable] = None, action: Optional[Dict[str, Any]] = None, ok: Optional[Callable] = None):
+    def __init__(self, key: str, group: str, title: str, why: str, find: Callable[[Any], Awaitable[List[Dict[str, Any]]]], fix: Optional[Callable] = None, action: Optional[Dict[str, Any]] = None, ok: Optional[Callable] = None,
+                 plain_ids: bool = False):
         self.key, self.group, self.title, self.why, self.find, self.fix, self.action, self.ok = key, group, title, why, find, fix, action, ok
+        self.plain_ids = plain_ids          # its rows aren't one record each, so `fix` gets their ids as they are
 
 
 CHECKS = [
     Check("old_receipts", "money", "Money received, typed as a balance", "It set the bank or cash balance instead of being added to it, and the customer still shows as owing it.", old_receipts, action={"kind": "receipt", "label": "Record as received"}),
     Check("bank_today", "money", "Bank balance", "Enter it once from your bank app. After that it follows every receipt and payment by itself.", bank_today),
+    Check("entered_twice", "money", "Looks entered twice", "The same customer or supplier, the same amount, a few days apart. Take the second one off, or say it is another one.", entered_twice, _fix_twice,
+          {"kind": "button", "label": "Take the second off"}, plain_ids=True),
     Check("no_mode", "money", "Payments that don't say how they were paid", "Cash in hand and the bank balance leave these out.", no_mode, _fix_mode,
-          {"kind": "choose", "label": "Paid by", "choices": [["cash", "Cash"], ["bank", "Bank transfer"], ["upi", "UPI"], ["cheque", "Cheque"], ["card", "Card"]], "all": True}),
+          {"kind": "choose", "label": "Paid by", "choices": [["cash", "Cash"], ["bank", "Bank transfer"], ["upi", "UPI"], ["cheque", "Cheque"], ["card", "Card"], ["od", "Overdraft account"]], "all": True}),
     Check("finished_unpaid", "money", "Finished projects with no payment", "Record what the customer paid, and the rest shows as due.", finished_unpaid),
     Check("due_is_project", "money", "A due and a project for the same customer", "If it is the same money it is counted twice in what customers owe.", due_is_project, _fix_move, {"kind": "option", "label": "Move to this project"}),
     Check("report_payments", "money", "Payments written only in a daily report", "A daily report is a note. The money counts once it is entered in Accounts or on the project.", report_payments),
@@ -355,10 +406,11 @@ async def hidden(db) -> Dict[str, set]:
 
 
 async def run(db) -> Dict[str, Any]:
-    seen, out = await hidden(db), []
+    seen, out, has_od = await hidden(db), [], bool(await money.open_overdrafts(db))
     for c in CHECKS:
         rows = [r for r in await c.find(db) if str(r["id"]) not in seen[c.key]]
-        out.append({"key": c.key, "group": c.group, "title": c.title, "why": c.why, "action": c.action, "count": len(rows), "rows": rows[:300]})
+        action = c.action if has_od or not (c.action or {}).get("choices") else {**c.action, "choices": [x for x in c.action["choices"] if x[0] != "od"]}
+        out.append({"key": c.key, "group": c.group, "title": c.title, "why": c.why, "action": action, "count": len(rows), "rows": rows[:300]})
     return {"checks": out, "total": sum(c["count"] for c in out), "checked_at": now_iso()}
 
 
@@ -366,7 +418,7 @@ async def fix(db, user: Dict[str, Any], key: str, body: Dict[str, Any]) -> int:
     c = BY_KEY.get(key)
     if not c or not c.fix:
         raise HTTPException(status_code=404, detail="Nothing to correct here by itself")
-    ids = [ObjectId(str(i)) for i in body.get("ids") or [] if ObjectId.is_valid(str(i))]
+    ids = [str(i) for i in body.get("ids") or []] if c.plain_ids else [ObjectId(str(i)) for i in body.get("ids") or [] if ObjectId.is_valid(str(i))]
     if not ids:
         raise HTTPException(status_code=400, detail="Pick at least one row")
     return await c.fix(db, user, ids, body)

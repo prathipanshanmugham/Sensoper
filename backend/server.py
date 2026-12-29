@@ -20,6 +20,7 @@ from fastapi.responses import JSONResponse
 
 import feature_routers
 import middleware
+import twice
 from routes import (
     accounts, action_requests, alerts, approvals, audit_logs, audits, auth, branch_expansion, company, credits, daily_updates, dashboards, data_check,
     deliveries, employee_scores, files, form_tabs, hard_delete, inventory, kits, marketing, permissions, project_deletion, project_payments,
@@ -30,6 +31,9 @@ from startup import shutdown_db_client, startup_event
 __all__ = ["app", "db"]
 
 app = FastAPI(title="Sensoper Solar Estimator API")
+
+
+app.add_exception_handler(twice.Repeated, twice.answer)          # "this looks like one that is entered already", with what it found
 
 
 @app.exception_handler(InvalidId)

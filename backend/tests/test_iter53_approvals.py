@@ -163,7 +163,7 @@ class TestPurchaseOrder:
 class TestInboundReversal:
     def _completed_po(self, admin, inv_item):
         ensure_vendor(admin, API, f"{TAG} Rev")
-        po = admin.post(f"{API}/purchase-orders", json={"supplier_name": f"{TAG} Rev", "items": [{"name": "x", "qty": 3, "unit_price": 50, "inventory_item_id": inv_item}]}, timeout=60).json()
+        po = admin.post(f"{API}/purchase-orders", json={"supplier_name": f"{TAG} Rev", "items": [{"name": "x", "qty": 3, "unit_price": 50, "inventory_item_id": inv_item}], "anyway": True}, timeout=60).json()
         po_id = po.get("id") or po.get("po_id")
         assert admin.put(f"{API}/purchase-orders/{po_id}/approve", timeout=60).status_code == 200
         admin.put(f"{API}/purchase-orders/{po_id}/arrival", json={}, timeout=60)
@@ -200,7 +200,7 @@ class TestGenericEngineDeletions:
 
     def _po(self, admin, inv_item):
         ensure_vendor(admin, API, f"{TAG} GenDel")
-        po = admin.post(f"{API}/purchase-orders", json={"supplier_name": f"{TAG} GenDel", "items": [{"name": "x", "qty": 1, "unit_price": 10, "inventory_item_id": inv_item}]}, timeout=60).json()
+        po = admin.post(f"{API}/purchase-orders", json={"supplier_name": f"{TAG} GenDel", "items": [{"name": "x", "qty": 1, "unit_price": 10, "inventory_item_id": inv_item}], "anyway": True}, timeout=60).json()
         return po.get("id") or po.get("po_id")
 
     def test_po_delete_request_approve_executes(self, admin, manager, inv_item):

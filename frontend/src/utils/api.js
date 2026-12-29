@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { confirmAction } from '../components/kit/confirm';
 
 const API_URL = process.env.REACT_APP_BACKEND_URL;
 
@@ -14,6 +15,18 @@ const api = axios.create({
 api.interceptors.response.use((r) => {
   if (/^(post|put|patch|delete)$/i.test(r.config?.method || '') && typeof window !== 'undefined') window.dispatchEvent(new Event('sensoper:saved'));
   return r;
+});
+
+// "This looks like one that is entered already" (backend/twice.py): every form asks the same question, and the answer yes sends
+// the same request again with `anyway` (or with the Odoo order it is).
+api.interceptors.response.use(undefined, async (error) => {
+  const d = error.response?.data, config = error.config;
+  if (d?.code !== 'looks_repeated' || !config || config.askedAlready) throw error;
+  const yes = await confirmAction({ title: d.title, items: d.same, confirmLabel: d.save, cancelLabel: 'Don’t save' });
+  if (!yes) { d.detail = 'Not saved. It is entered already.'; throw error; }
+  let body = config.data;
+  if (typeof body === 'string') { try { body = JSON.parse(body); } catch { throw error; } }
+  return api.request({ ...config, askedAlready: true, data: { ...body, ...d.send } });
 });
 
 export const syncAPI = { version: () => api.get('/sync/version') };
@@ -1018,6 +1031,8 @@ export const crmAPI = {
   create: (data) => api.post('/crm/leads', data),
   update: (id, data) => api.put(`/crm/leads/${id}`, data),
   log: (id, data) => api.post(`/crm/leads/${id}/activity`, data),
+  spread: (data) => api.post('/crm/follow-ups/spread', data),
+  rules: (data) => api.put('/crm/follow-ups/rules', data),
   remove: (id) => api.delete(`/crm/leads/${id}`)
 };
 
