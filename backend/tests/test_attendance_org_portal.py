@@ -5,7 +5,7 @@ Run against a live server:  REACT_APP_BACKEND_URL=http://localhost:8001 pytest t
 import os
 import sys
 import uuid
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 import requests
@@ -99,11 +99,15 @@ def test_attendance_flow(admin, staff, manager):
 
     rec_id = row["record"]["id"]
     assert admin.put(f"{API}/attendance/{rec_id}", json={"check_in_at": "18:00", "check_out_at": "09:00"}).status_code == 400
-    r = admin.put(f"{API}/attendance/{rec_id}", json={"check_in_at": "09:00", "check_out_at": "18:00", "note": "Forgot to check out"})
-    assert r.status_code == 200 and r.json()["worked_minutes"] == 540 and len(r.json()["corrections"]) == 1
+    now = datetime.now(timezone(timedelta(hours=5, minutes=30)))
+    minutes = now.hour * 60 + now.minute - 1          # up to a minute ago: a time still to come is refused, so a fixed "18:00" only passed in the evening
+    if minutes < 1:
+        pytest.skip("just after midnight")
+    r = admin.put(f"{API}/attendance/{rec_id}", json={"check_in_at": "00:00", "check_out_at": f"{minutes // 60:02d}:{minutes % 60:02d}", "note": "Forgot to check out"})
+    assert r.status_code == 200 and r.json()["worked_minutes"] == minutes and len(r.json()["corrections"]) == 1
     assert s.put(f"{API}/attendance/{rec_id}", json={"check_out_at": "20:00"}).status_code == 403
     reg = admin.get(f"{API}/attendance/register").json()
-    assert next(x for x in reg["rows"] if x["id"] == sid)["cells"][idx] == "P"
+    assert next(x for x in reg["rows"] if x["id"] == sid)["cells"][idx] in ("P", "H")
 
 
 # ───────────────────────── org structure ─────────────────────────

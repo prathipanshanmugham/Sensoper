@@ -8,13 +8,14 @@ nothing new installed.
 
 No new packages, no server settings. It touches every part of the ERP, so take a copy of the database first. On the server, as root:
 
-    cd /root/Sensoper/backend && set -a && . ./.env && set +a
-    mongodump --uri="$MONGO_URL" --db="$DB_NAME" --gzip --archive=/root/sensoper-before-dec2026.gz
-    /root/Sensoper/deploy.sh
+    cd /root/Sensoper/backend
+    URL=$(grep -m1 '^MONGO_URL=' .env | cut -d= -f2- | tr -d "\"'\r")
+    DB=$(grep -m1 '^DB_NAME=' .env | cut -d= -f2- | tr -d "\"'\r")
+    mongodump --uri="$URL" --db="$DB" --gzip --archive=/root/sensoper-before-dec2026.gz && /root/Sensoper/deploy.sh
 
-If `mongodump` isn't there: `apt install mongodb-database-tools`, or take a snapshot in hPanel (VPS → Snapshots).
+It deploys only when the copy was made. If `mongodump` isn't there: `apt install mongodb-database-tools`, or take a snapshot in hPanel (VPS → Snapshots).
 To go back: press Revert on the pull request in GitHub, put the copy back with
-`mongorestore --uri="$MONGO_URL" --gzip --drop --archive=/root/sensoper-before-dec2026.gz`, and deploy again.
+`mongorestore --uri="$URL" --gzip --drop --archive=/root/sensoper-before-dec2026.gz`, and deploy again.
 
 At its first start it corrects older records by itself, once (a few seconds; the log lists them as "correction …"): the day each
 order was won, the full price on saved quotations, one word for unpaid dues, item categories from Odoo, made-up phone numbers and
