@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 
 import access_policy
 import follow_ups
+import paperwork
 from amc_sales import remove_joint_venture as _remove_joint_venture
 from companies import OWN_LOGO
 from kit_categories import ensure_seed as _seed_kit_categories
@@ -257,7 +258,8 @@ async def startup_event() -> None:
         features.odoo_task = features.odoo.start_scheduler()
         features.daily_jobs = daily_jobs.start(db, [("leavers", features.hr.close_due_exits), ("event reminders", features.calendar.remind_repeating),
                                                     ("passwords", features.vault.sync_rotation_alerts), ("activity log", features.log_archive.run_due),
-                                                    ("late follow-ups", lambda: follow_ups.remind(db, get_permissions))])
+                                                    ("late follow-ups", lambda: follow_ups.remind(db, get_permissions)),
+                                                    ("subsidy and net meter papers", lambda: paperwork.remind(db, get_permissions))])
     except Exception as e:
         logger.warning(f"The daily jobs were not started: {e}")
     try:

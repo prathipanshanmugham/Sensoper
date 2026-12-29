@@ -57,7 +57,7 @@ def test_every_report_opens_with_and_without_data(w):
             assert all(isinstance(c["value"], (int, float)) for c in r["chart_data"]), kind
             for t in r["tabs"]:
                 assert rep(w, kind, tab=t, **q)["tab"] == t
-        assert rep(w, kind, date_from="2019-01-01", date_to="2019-01-31")["rows"] == [] or kind in ("inventory_material", "assets", "tools", "reading_analysis", "employee_performance"), kind
+        assert rep(w, kind, date_from="2019-01-01", date_to="2019-01-31")["rows"] == [] or kind in ("inventory_material", "assets", "tools", "reading_analysis", "employee_performance", "subsidy_papers", "serial_numbers"), kind          # these show how things stand today
     rep_ = w.get("/reports/nonsense", want=404)
     assert "Unknown" in rep_["detail"]
     w.get("/reports/inbound", want=400, date_from="last week")

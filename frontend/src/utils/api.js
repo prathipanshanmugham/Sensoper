@@ -396,7 +396,11 @@ export const salesAPI = {
 // Subsidy tracking + analytics (Iter 39 Change 2c)
 export const subsidyAPI = {
   get: (project_id) => api.get(`/subsidy/tracking/${project_id}`),
-  upsert: (data) => api.post('/subsidy/tracking', data)
+  upsert: (data) => api.post('/subsidy/tracking', data),
+  board: (params) => api.get('/subsidy/board', { params }),
+  step: (data) => api.post('/subsidy/step', data),               // { project_id, step, day, undo, application_number, amount, record_payment, note }
+  note: (data) => api.post('/subsidy/note', data),               // { project_id, note, look_on, rejected }
+  settings: (data) => api.put('/subsidy/settings', data)
 };
 
 export const healthAPI = {

@@ -18,7 +18,7 @@ import money
 from audit_rules import is_done, late_points, open_points
 from business_numbers import DEAD_ORDER, DEAD_SALE, STREAMS, by_person, is_stock_item, low_level, low_stock, online_line, person_key, sale_day, sale_net, sold, summary, total, win_rate
 from buying import bought, is_rfq, pair_duplicates, po_day, po_net, po_total
-from dates import between, days_between, ist_day, months_back, to_day, today_ist
+from dates import between, days_between, fy_start, ist_day, months_back, to_day, today_ist
 from project_numbers import FIELDS, WON, _f, installed_day, is_won, margin_pct, project_kw, project_price, project_system_type, won_day
 
 STREAM = {**dict(STREAMS), "projects": "Solar project", "sales": "Direct sale", "online": "Online order", "amc": "Maintenance contract"}
@@ -182,6 +182,17 @@ async def project_costs(a: Ask) -> Dict[str, Any]:
                                            "not_entered_yet_value": round(sum(r["not_entered_yet"] or 0 for r in done)), "profit_value": round(sum(r["profit"] for r in know)), "margin_pct": margin_pct(sum(r["profit"] for r in know), value) or 0},
                 {"finished": done, "running_projects": running},
                 {k: sum(r[f] for r in done) for k, f in (("Material", "material"), ("Labour", "labour"), ("Transport", "transport"), ("Other costs", "other_costs"))})
+
+
+async def subsidy_papers(a: Ask) -> Dict[str, Any]:
+    """Subsidy and net meter of every won project: the step each is at, whose turn it is, how long it waits."""
+    import paperwork
+    rows = [r for r in await paperwork.board(a.db, a.loc) if not a.end or any(not s["done_on"] or s["done_on"] <= a.end for s in r["steps"])]
+    s = paperwork.summary(rows, (a.start or fy_start(today_ist()).isoformat()))
+    line = lambda r: {"customer": r["customer"], "project": r["ref"], "system_kw": r["kw"], "next_step": r["now_text"], "turn": {"us": "Us", "eb": "EB", "gov": "Scheme"}.get(r["who"], ""), "waiting_days": r["waiting"], "late": r["late"], "application_number": r["application_number"], "subsidy_amount": r["amount"] or None, "looked_after_by": r["owner_name"] or "", "last_note": (r["last_note"] or {}).get("what") or ""}  # noqa: E731
+    dates = lambda r: {"customer": r["customer"], "project": r["ref"], **{x["label"].lower().replace(" ", "_"): x["done_on"] for x in r["steps"]}}  # noqa: E731
+    return _out("Subsidy and net meter", {"open_count": s["open"], "late_count": s["late"], "our_turn_count": s["ours"], "with_the_eb_count": s["eb"], "subsidy_still_to_come_value": s["to_come"], "subsidy_received_value": s["received"]},
+                {"open": [line(r) for r in rows if not r["finished"]], "done": [line(r) for r in rows if r["finished"]], "home_dates": [dates(r) for r in rows if r["track"] == "home"], "meter_dates": [dates(r) for r in rows if r["track"] == "meter"]}, Counter(r["now_text"] for r in rows if not r["finished"]))
 
 
 async def serial_numbers(a: Ask) -> Dict[str, Any]:
@@ -675,7 +686,7 @@ async def audit(a: Ask) -> Dict[str, Any]:
 
 
 REPORTS: Dict[str, Callable[[Ask], Awaitable[Dict[str, Any]]]] = {f.__name__: f for f in (
-    sales_revenue, profit_leakage, project_costs, odoo_match, serial_numbers, project_execution, inventory_material, customer_credit, team_performance, compliance_tax, customer_satisfaction, inbound, outbound, audit, marketing, excess_material, amc, assets, tools,
+    sales_revenue, profit_leakage, project_costs, odoo_match, serial_numbers, subsidy_papers, project_execution, inventory_material, customer_credit, team_performance, compliance_tax, customer_satisfaction, inbound, outbound, audit, marketing, excess_material, amc, assets, tools,
     expenses, operational_expense, reading_analysis, employee_performance, partner_performance, ecommerce, customer_support, brand_returns)}
 
 

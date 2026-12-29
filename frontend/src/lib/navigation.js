@@ -13,7 +13,7 @@ import {
   CreditCard, AlertTriangle, BarChart3, MapPin, Building2, UserCog, Shield, Map, SlidersHorizontal, ScrollText,
   Layers, History, KeyRound, LockKeyhole, FileText, UserRound, Clock, Network, Gift, Landmark,
   LifeBuoy, CalendarDays, BadgeCheck, IdCard, HandCoins, Bot, Wallet, Banknote, MessageCircleQuestion, Globe, Contact, FileSpreadsheet, CloudDownload,
-  Sun, PieChart, SearchCheck, GitCompareArrows, Barcode,
+  Sun, PieChart, SearchCheck, GitCompareArrows, Barcode, Plug,
 } from 'lucide-react';
 
 // Every page, with its help. The menu itself is NAV_SECTIONS below: the same pages grouped by the job they're for.
@@ -156,6 +156,18 @@ const RAW_SECTIONS = [
             'Send it for approval when the price is right. Approving it makes it a sale.',
             'Receive payments on the project’s page. They show in Accounts by themselves.'],
           tip: 'A saved quotation keeps its price. When stock prices have changed since, the edit page shows both prices and asks which one to use.',
+        },
+      },
+      {
+        href: '/dashboard/subsidy', label: 'Subsidy & meter', icon: Plug, module: 'module_projects',
+        keywords: 'subsidy net meter pm surya ghar kusum eb discom tangedco tnpdcl feasibility inspection commissioning application papers',
+        help: {
+          what: 'The papers of every won project, from the application to the subsidy in the bank: which step it is at, whose turn it is and how long it has waited.',
+          steps: ['A home with a subsidy goes through all the steps; other plants only need their net meter. Off-grid jobs aren’t listed.',
+            'Open one and tap “Done” when a step is done. The day, the application number or the amount go with it.',
+            'Called the EB? Write a note and the day to look again. Until then it isn’t shown as late.',
+            'Admins: “Days and person” sets how long each step may take and who is reminded every morning.'],
+          tip: 'The same steps are on the project’s page, under Work.',
         },
       },
       {
@@ -628,7 +640,7 @@ const GROUPS = [
   { id: 'sell', label: 'Sell', icon: ShoppingCart, blurb: 'From enquiry to bill',
     hrefs: ['/dashboard/leads', '/dashboard/quotations', '/dashboard/sales', '/dashboard/ecommerce', '/dashboard/customer-offers', '/dashboard/website'] },
   { id: 'projects', label: 'Projects & sites', icon: FolderKanban, blurb: 'Solar installations, start to handover',
-    hrefs: ['/dashboard/projects/new', '/dashboard/projects', '/dashboard/approvals', '/dashboard/site-diary', '/dashboard/readings', '/dashboard/audits'] },
+    hrefs: ['/dashboard/projects/new', '/dashboard/projects', '/dashboard/subsidy', '/dashboard/approvals', '/dashboard/site-diary', '/dashboard/readings', '/dashboard/audits'] },
   { id: 'service', label: 'After-sales service', icon: RefreshCw, blurb: 'AMC visits and customer complaints',
     hrefs: ['/dashboard/amc', '/dashboard/support'] },
   { id: 'stock', label: 'Stock & buying', icon: Package, blurb: 'What we have, buy and send out',

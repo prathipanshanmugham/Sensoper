@@ -24,7 +24,7 @@ import SiteTab, { SYSTEM } from '../components/project/SiteTab';
 import ProjectProfitCard from '../components/ProjectProfitCard';
 import ActualCostCard from '../components/project/ActualCostCard';
 import SerialsCard from '../components/serials/SerialsCard';
-import SubsidyTrackingCard from '../components/SubsidyTrackingCard';
+import PaperworkCard from '../components/project/PaperworkCard';
 import MaterialCheckCard, { SentCard } from '../components/project/MaterialCard';
 import ProjectPartnerCard from '../components/ProjectPartnerCard';
 import ProjectTeamsCard from '../components/ProjectTeamsCard';
@@ -135,7 +135,7 @@ export default function ProjectDetails() {
         <HandoverCard project={p} />
         {won && <SentCard projectId={id} done={p.status === 'completed'} />}
         {won && <SerialsCard place="project" id={id} project={p} />}
-        <SubsidyTrackingCard projectId={id} />
+        {won && <PaperworkCard projectId={id} />}
         <ProjectTeamsCard projectId={id} canManage={boss} />
         {boss && <ProjectPartnerCard projectId={id} canManage={boss} />}
         {p.status === 'completed' && <MaterialCheckCard projectId={id} />}

@@ -4,8 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import {
   Leaf, Sun, Zap, IndianRupee, CalendarCheck, Check, Loader2, Phone, MessageCircle, Mail, LogOut, ShieldCheck,
-  Wrench, Gift, LifeBuoy, ChevronRight, TreePine, Clock, Lock, Send,
-} from 'lucide-react';
+  Wrench, Gift, LifeBuoy, ChevronRight, TreePine, Clock, Lock, Send, FileCheck2, Barcode } from 'lucide-react';
 import { portalAPI } from '../utils/api';
 
 const LOGO_URL = `${process.env.PUBLIC_URL}/logo.png`;
@@ -192,6 +191,20 @@ function Dashboard({ token, d, reload, onLogout }) {
             <p><span className="text-slate-400">Site</span><br /><span className="font-medium text-slate-800">{d.customer.address || '—'}</span></p>
           </div>
         </Card>
+
+        {d.papers && (
+          <Card title={d.papers.title} icon={FileCheck2} testid="portal-papers">
+            <p className="text-sm text-slate-700">{d.papers.finished ? 'Everything is done.' : <>Next: <span className="font-medium text-slate-900">{d.papers.now}</span></>}</p>
+            <ol className="mt-3 space-y-2 text-sm">{d.papers.steps.map((x) => <li key={x.label} className="flex items-start gap-2"><span className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full ${x.done ? 'bg-emerald-600 text-white' : 'border border-slate-300'}`}>{x.done && <Check className="h-3 w-3" />}</span><span className={x.done ? 'text-slate-900' : 'text-slate-500'}>{x.label}{x.date ? <span className="ml-1.5 text-xs text-slate-500">{fmtDate(x.date)}</span> : null}</span></li>)}</ol>
+            {d.papers.application_number && <p className="mt-3 border-t border-slate-100 pt-2 text-xs text-slate-500">Application {d.papers.application_number}</p>}
+          </Card>
+        )}
+
+        {d.equipment?.length > 0 && (
+          <Card title="Your equipment" icon={Barcode} testid="portal-equipment">
+            <ul className="divide-y divide-slate-100 text-sm">{d.equipment.map((x) => <li key={x.name} className="py-2"><p className="font-medium text-slate-900">{x.serials.length > 1 ? `${x.serials.length} × ` : ''}{x.name}</p>{x.warranty_until && <p className="text-xs text-emerald-800">Warranty until {fmtDate(x.warranty_until)}</p>}<details className="mt-0.5 text-xs text-slate-500"><summary className="cursor-pointer">Serial number{x.serials.length > 1 ? 's' : ''}</summary><p className="mt-1 break-words tabular-nums">{x.serials.join(', ')}</p></details></li>)}</ul>
+          </Card>
+        )}
 
         {(m.price > 0 || m.paid > 0) && (
           <Card title="Payments" icon={IndianRupee} testid="portal-payments">
