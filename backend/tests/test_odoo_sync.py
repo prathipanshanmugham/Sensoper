@@ -172,7 +172,7 @@ def test_connection_is_checked_and_the_key_never_comes_back(app, loop, world):
         stored = await server.db.odoo_settings.find_one({"_id": "main"})
         assert stored["key_enc"] and KEY not in stored["key_enc"]
         t = (await a.post("/api/odoo/test")).json()
-        assert t["counts"] == {"contacts": 3, "products": 3, "leads": 3, "orders": 2, "purchases": 2}   # archived lead 202 left out
+        assert t["counts"] == {"contacts": 3, "products": 3, "leads": 3, "orders": 2, "purchases": 2, "invoices": 1, "payments": 0}   # archived lead 202 left out
     run(loop, go())
 
 
@@ -432,7 +432,7 @@ def test_bring_in_the_rest_of_odoo(app, loop, world):
         a, db = world["admin"], server.db
         cat = (await a.get("/api/odoo/catalog")).json()
         models = {t["model"]: t for t in cat["tables"]}
-        assert {"hr.employee", "account.move"} <= set(models) and "purchase.order" not in models and "res.partner" not in models
+        assert "hr.employee" in models and "account.move" not in models and "purchase.order" not in models and "res.partner" not in models
         assert models["hr.employee"]["count"] == 2 and models["hr.employee"]["label"] == "Employees"
         assert "helpdesk.ticket" not in models                      # listed in ir.model but this Odoo can't read it
         assert models["x_site_survey"]["custom"] and models["x_site_survey"]["added"] == any(

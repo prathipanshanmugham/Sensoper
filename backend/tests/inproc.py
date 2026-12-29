@@ -7,6 +7,7 @@
             yield world
 """
 import asyncio
+import base64
 import os
 import pathlib
 import secrets
@@ -19,7 +20,7 @@ mongomock_motor = pytest.importorskip("mongomock_motor")
 httpx = pytest.importorskip("httpx")
 
 for _k, _v in {"MONGO_URL": "mongodb://localhost:27017", "DB_NAME": "inproc_test", "JWT_SECRET": "t" * 48, "ADMIN_EMAIL": "boss@example.com",
-               "ADMIN_PASSWORD": "t-" + secrets.token_hex(12), "STORAGE_ROOT": "/tmp/sensoper-inproc-test"}.items():
+               "ADMIN_PASSWORD": "t-" + secrets.token_hex(12), "STORAGE_ROOT": "/tmp/sensoper-inproc-test", "VAULT_MASTER_KEY": base64.urlsafe_b64encode(os.urandom(32)).decode()}.items():
     os.environ.setdefault(_k, _v)
 
 import motor.motor_asyncio as _m  # noqa: E402

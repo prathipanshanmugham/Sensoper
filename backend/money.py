@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import math
 import re
+from contextvars import ContextVar
 from datetime import date, timedelta
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
@@ -122,8 +123,9 @@ def _line(kind, day, at, amount, mode, what, ref=None, link=None, loc=None, by=N
 
 
 # ───────────── money in ─────────────
-async def receipts(db, loc: Optional[Dict[str, Any]] = None, start: Optional[str] = None, end: Optional[str] = None) -> List[Dict[str, Any]]:
-    """Every rupee received from `start` to `end`, on the day it was received."""
+async def receipts(db, loc: Optional[Dict[str, Any]] = None, start: Optional[str] = None, end: Optional[str] = None, ours_only: bool = False) -> List[Dict[str, Any]]:
+    """Every rupee received from `start` to `end`, on the day it was received. With "count Odoo's money" on (Match with Odoo), the
+    payments that are only in Odoo are in it too; `ours_only` leaves them out."""
     loc = loc or {}
     rows: List[Dict[str, Any]] = []
     floor = utc_floor(start) if start else None
@@ -140,7 +142,7 @@ async def receipts(db, loc: Optional[Dict[str, Any]] = None, start: Optional[str
             if between(day, start, end):
                 at = p.get("recorded_at") or (p.get("date") if len(str(p.get("date") or "")) > 10 else None) or s.get("created_at")
                 rows.append(_line("sale", day, at, _f(p.get("amount")), mode_of(p.get("mode")), who, s.get("invoice_number"), f"/dashboard/sales?sale={s['_id']}",
-                                  s.get("location_id"), p.get("received_by_name") or s.get("sold_by_name"), s["_id"], item=i, reference=p.get("reference"), repeat_ok=bool(p.get("repeat_ok"))))
+                                  s.get("location_id"), p.get("received_by_name") or s.get("sold_by_name"), s["_id"], item=i, reference=p.get("reference"), repeat_ok=bool(p.get("repeat_ok")), odoo_payment=p.get("odoo_payment")))
 
     # projects and maintenance contracts
     pays = await db.payments.find({"voided": {"$ne": True}, **({"$or": [{"paid_on": {"$gte": start}}, {"created_at": {"$gte": floor}}]} if start else {})}).to_list(None)
@@ -156,7 +158,7 @@ async def receipts(db, loc: Optional[Dict[str, Any]] = None, start: Optional[str
             who, ref, link, where, kind = (pr.get("customer") or {}).get("name"), pr.get("reference_number"), f"/dashboard/projects/{p.get('project_id')}", pr.get("location_id"), "project"
         if _in_branch(loc, where):
             rows.append(_line(kind, pay_day(p), p.get("created_at"), _f(p.get("amount")), mode_of(p.get("payment_method")), who or "Customer", ref, link, where,
-                              p.get("recorded_by_name"), p["_id"], reference=p.get("reference") or p.get("notes"), payer=p.get("payer") or "customer", repeat_ok=bool(p.get("repeat_ok"))))
+                              p.get("recorded_by_name"), p["_id"], reference=p.get("reference") or p.get("notes"), payer=p.get("payer") or "customer", repeat_ok=bool(p.get("repeat_ok")), odoo_payment=p.get("odoo_payment")))
 
     # customer dues entered by hand (the ones made by a sale are paid on the sale itself, counted above)
     cps = await db.credit_payments.find({"voided": {"$ne": True}, **({"$or": [{"paid_on": {"$gte": start}}, {"created_at": {"$gte": floor}}]} if start else {})}).to_list(None)
@@ -168,7 +170,7 @@ async def receipts(db, loc: Optional[Dict[str, Any]] = None, start: Optional[str
             continue
         rows.append(_line("credit", pay_day(p), p.get("created_at"), _f(p.get("amount")), mode_of(p.get("payment_method")), c.get("customer_name") or "Customer",
                           c.get("invoice_ref") or c.get("invoice_number"), "/dashboard/credits?section=dues", c.get("location_id"), p.get("recorded_by"), p["_id"],
-                          reference=p.get("reference") or p.get("notes"), repeat_ok=bool(p.get("repeat_ok"))))
+                          reference=p.get("reference") or p.get("notes"), repeat_ok=bool(p.get("repeat_ok")), odoo_payment=p.get("odoo_payment")))
 
     # online orders, on the day the marketplace paid out
     async for o in db.ecommerce_orders.find({**loc, "payment_status": "settled", "order_status": {"$nin": ["cancelled", "returned", "refunded"]}},
@@ -189,8 +191,31 @@ async def receipts(db, loc: Optional[Dict[str, Any]] = None, start: Optional[str
         async for p in db.investor_ledger.find({"type": "investment", **_date_q("date", start, end)}):
             rows.append(_line("capital", str(p.get("date"))[:10], p.get("created_at"), _f(p.get("amount")), _known(p.get("mode")), "Investor money", p.get("reference"), "/dashboard/investors", None,
                               p.get("created_by_name"), p["_id"], income=False))
+    for p in [] if ours_only else (await only_in_odoo(db))["received"]:
+        if _in_branch(loc, p.get("location_id")) and between(p["day"], start, end):
+            rows.append(_line("odoo_in", p["day"], p["day"], p["amount"], p.get("wallet") or "bank", p["who"], p.get("number"), "/dashboard/odoo-match?tab=received", p.get("location_id"), "Odoo", f"odoo-{p['odoo_id']}", reference=p.get("ref")))
     rows.sort(key=lambda r: (r["day"], r["at"]))
     return rows
+
+
+# one page asks for receipts, payments and dues several times: what is only in Odoo is worked out once for it (live_sync.py starts a
+# new box with every GET; anything else works it out each time)
+one_request: ContextVar[Optional[Dict[str, Any]]] = ContextVar("one_request", default=None)
+
+
+async def only_in_odoo(db) -> Dict[str, List[Dict[str, Any]]]:
+    """{bills, received, paid} that are in Odoo and not here — empty unless "count Odoo's money" is on (odoo_match.py)."""
+    box = one_request.get()
+    if box is not None and "odoo" in box:
+        return box["odoo"]
+    s = await db.odoo_settings.find_one({"_id": "main"}, {"count_books": 1})
+    out: Dict[str, List[Dict[str, Any]]] = {"bills": [], "received": [], "paid": []}
+    if (s or {}).get("count_books"):
+        import odoo_match
+        out = await odoo_match.uncounted(db, (await odoo_match.settings(db))["from"])
+    if box is not None:
+        box["odoo"] = out
+    return out
 
 
 def pay_day(p: Dict[str, Any]) -> str:
@@ -214,7 +239,7 @@ async def _by_id(coll, ids: Iterable[Any], fields: Dict[str, int]) -> Dict[str, 
 
 
 # ───────────── money out ─────────────
-async def outflows(db, loc: Optional[Dict[str, Any]] = None, start: Optional[str] = None, end: Optional[str] = None) -> List[Dict[str, Any]]:
+async def outflows(db, loc: Optional[Dict[str, Any]] = None, start: Optional[str] = None, end: Optional[str] = None, ours_only: bool = False) -> List[Dict[str, Any]]:
     """Every rupee paid out. `cost` marks what the business spent to run (expenses, subcontractors, salaries, loan interest);
     paying a supplier, a loan's principal, GST or a refund moves money but isn't a running cost."""
     loc = loc or {}
@@ -246,6 +271,9 @@ async def outflows(db, loc: Optional[Dict[str, Any]] = None, start: Optional[str
         async for p in db.investor_ledger.find({"type": {"$in": ["payout", "capital_return"]}, **_date_q("date", start, end)}):
             rows.append(_line("payout", str(p.get("date"))[:10], p.get("created_at"), _f(p.get("amount")), _known(p.get("mode")),
                               "Investor payout" if p.get("type") == "payout" else "Capital returned to an investor", p.get("reference"), "/dashboard/investors", None, p.get("created_by_name"), p["_id"]))
+    for p in [] if ours_only else (await only_in_odoo(db))["paid"]:
+        if _in_branch(loc, p.get("location_id")) and between(p["day"], start, end):
+            rows.append(_line("odoo_out", p["day"], p["day"], p["amount"], p.get("wallet") or "bank", p["who"], p.get("number"), "/dashboard/odoo-match?tab=paid", p.get("location_id"), "Odoo", f"odoo-{p['odoo_id']}"))
     rows.sort(key=lambda r: (r["day"], r["at"]))
     return rows
 
@@ -396,7 +424,7 @@ def overdraft_view(loan: Dict[str, Any], state: Dict[str, Any], pays: List[Dict[
 
 KIND_LABEL = {"sale": "Direct sale", "project": "Project payment", "credit": "Customer due", "amc": "Maintenance contract", "online": "Online order", "other_in": "Other money received",
               "loan": "Taken from the overdraft", "capital": "Investor", "refund": "Refund to a customer", "salary": "Salaries", "advance": "Salary advance", "loan_interest": "Loan interest", "loan_principal": "Loan repaid",
-              "payout": "Investor payout", **OUT_ENTRIES, "operational_expense": "Expense", "marketing_expense": "Marketing", "partner_payment": "Subcontractor payment", "vendor_payment": "Supplier payment"}
+              "payout": "Investor payout", "odoo_in": "Received in Odoo", "odoo_out": "Supplier paid in Odoo", **OUT_ENTRIES, "operational_expense": "Expense", "marketing_expense": "Marketing", "partner_payment": "Subcontractor payment", "vendor_payment": "Supplier payment"}
 
 
 # ───────────── what customers owe ─────────────
@@ -467,9 +495,9 @@ async def paid_by_project(db, ids: Optional[Iterable[str]] = None) -> Dict[str, 
     return out
 
 
-async def dues(db, loc: Optional[Dict[str, Any]] = None, today: Optional[date] = None, include_running: bool = True) -> List[Dict[str, Any]]:
+async def dues(db, loc: Optional[Dict[str, Any]] = None, today: Optional[date] = None, include_running: bool = True, ours_only: bool = False) -> List[Dict[str, Any]]:
     """Every unpaid bill, biggest delay first. `running` rows are approved projects still being installed: money to collect as the
-    work goes on, not a late bill."""
+    work goes on, not a late bill. Rows of type "odoo" are bills that are only in Odoo (when they are counted here); they are paid there."""
     loc, today = loc or {}, today or today_ist()
     grace = await credit_days(db)
     rows: List[Dict[str, Any]] = []
@@ -520,6 +548,9 @@ async def dues(db, loc: Optional[Dict[str, Any]] = None, today: Optional[date] =
         billed, on = amc_billed(c, gst, today)
         if billed:
             add("amc", c["_id"], c.get("customer_name"), c.get("contact"), billed, got_amc.get(str(c["_id"]), 0.0), on, _plus(on, grace), f"/dashboard/amc?contract={c['_id']}", c.get("contract_number"), c.get("location_id"))
+    for b in [] if ours_only else (await only_in_odoo(db))["bills"]:
+        if _in_branch(loc, b.get("location_id")):
+            add("odoo", f"odoo-{b['odoo_id']}", b["who"], b.get("phone"), b["amount"], b["paid"], b["day"], b.get("due_on") or _plus(b["day"], grace), "/dashboard/odoo-match?tab=sales", b.get("number"), b.get("location_id"))
     rows.sort(key=lambda r: (r["running"], -r["overdue_days"], -r["balance"]))
     return rows
 

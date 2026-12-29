@@ -12,6 +12,8 @@ from typing import Any, Dict, Optional, Tuple
 
 from fastapi import APIRouter, Request
 
+import money
+
 # Calls that don't change shared data (or that only the caller sees).
 SKIP = {"auth", "sync", "upload", "files", "calculate", "notifications", "investor", "permissions"}
 # Areas that move together on screen.
@@ -20,7 +22,7 @@ ALIAS = {
     "site-visits": "projects", "deletion-requests": "projects", "adhoc-lines": "projects", "project-payments": "projects",
     "purchase-orders": "purchases", "purchase-inbound": "purchases", "grn": "purchases",
     "approvals": "approvals",
-    "purchase-requests": "purchases", "procurement": "purchases", "subsidy": "projects", "material-usage": "projects", "project-costs": "projects",
+    "purchase-requests": "purchases", "procurement": "purchases", "subsidy": "projects", "material-usage": "projects", "project-costs": "projects", "odoo-match": "odoo",
 }
 # What else a change in one area shows up in. "money" is every screen with balances, dues or sales figures on it.
 LINKED = {
@@ -59,6 +61,7 @@ class LiveSyncMiddleware:
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
+        money.one_request.set({} if scope.get("method") == "GET" else None)
         topic = topic_for(scope.get("method", ""), scope.get("path", ""))
         if not topic:
             return await self.app(scope, receive, send)

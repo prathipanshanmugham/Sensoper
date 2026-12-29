@@ -107,7 +107,7 @@ def test_who_sees_the_figures(w):
     m = w.person("mona", "manager")
     r = w.run(m.get("/api/accounts/overview"))
     assert r.status_code == 200 and r.json()["overdrafts"] == []           # loans are for admins unless Permissions says otherwise
-    assert w.run(m.get("/api/accounts/ways")).json() == {"overdraft": True}
+    assert w.get("/accounts/ways", by=m)["overdraft"] is True
     s = w.person("sam")
     assert w.run(s.get("/api/accounts/ways")).status_code == 200
 
