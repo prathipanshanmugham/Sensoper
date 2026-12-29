@@ -29,6 +29,13 @@ api.interceptors.response.use(undefined, async (error) => {
   return api.request({ ...config, askedAlready: true, data: { ...body, ...d.send } });
 });
 
+// What a project really cost (backend/project_costs.py)
+export const projectCostsAPI = {
+  actual: (id) => api.get(`/projects/${id}/actual-cost`),
+  site: (id) => api.get(`/projects/${id}/site-costs`),
+  settings: (data) => api.put('/project-costs/settings', data)
+};
+
 export const syncAPI = { version: () => api.get('/sync/version') };
 
 // Auth API

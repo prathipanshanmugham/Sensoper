@@ -458,6 +458,7 @@ class PurchaseOrderCreate(BaseModel):
     vendor_id: Optional[str] = None
     skip_reason: Optional[str] = None  # why an admin buys without comparing vendor quotes
     bill_number: Optional[str] = None  # on the supplier's bill; one bill is entered once
+    project_id: Optional[str] = None   # bought for one project's site: its services count in that project's cost
     same_as: Optional[str] = None      # the Odoo order that is this same purchase: counted once
     anyway: bool = False               # it looks like one that is entered already, and it is another one
 

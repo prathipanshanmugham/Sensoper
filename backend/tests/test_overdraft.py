@@ -30,7 +30,7 @@ def _overview(w):
 
 
 def test_no_overdraft_nothing_offered(w):
-    assert w.run(w.admin.get("/api/accounts/ways")).json() == {"overdraft": False}
+    assert w.get("/accounts/ways")["overdraft"] is False
     r = w.run(w.admin.post("/api/accounts", json={"entry_type": "operational_expense", "entry_date": DAY(0), "amount": 100, "description": "Tea", "paid_by": "od"}))
     assert r.status_code == 400 and "Loans page" in r.json()["detail"]
     assert _overview(w)["overdrafts"] == []
@@ -38,7 +38,7 @@ def test_no_overdraft_nothing_offered(w):
 
 def test_limit_used_and_available(w):
     od = _od(w)
-    assert w.run(w.admin.get("/api/accounts/ways")).json() == {"overdraft": True}
+    assert w.get("/accounts/ways")["overdraft"] is True
     v = _overview(w)["overdrafts"][0]
     assert (v["limit"], v["entered"]) == (4500000, False)          # the limit typed as "used" isn't a balance
     # what the bank statement says

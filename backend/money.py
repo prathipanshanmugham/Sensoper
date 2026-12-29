@@ -224,7 +224,7 @@ async def outflows(db, loc: Optional[Dict[str, Any]] = None, start: Optional[str
             continue
         t = e["entry_type"]
         rows.append(_line(t, e.get("entry_date") or "", e.get("created_at"), _f(e.get("amount")), entry_mode(e), e.get("description") or OUT_ENTRIES[t], e.get("vendor_name"),
-                          "/dashboard/credits?section=out", e.get("location_id"), e.get("entered_by"), e["_id"], cost=t in EXPENSES, repeat_ok=bool(e.get("repeat_ok"))))
+                          "/dashboard/credits?section=out", e.get("location_id"), e.get("entered_by"), e["_id"], cost=t in EXPENSES, repeat_ok=bool(e.get("repeat_ok")), project_id=e.get("project_id")))
     fields = {"refunds": 1, "status": 1, "returned_at": 1, "return_refund_amount": 1, "return_refund_mode": 1, "amount_paid": 1, "invoice_number": 1, "customer.name": 1, "location_id": 1}
     async for s in db.sales.find({**loc, "status": {"$ne": "cancelled"}, "refunds.0": {"$exists": True}}, fields):
         for r in s["refunds"]:

@@ -160,6 +160,30 @@ async def profit_leakage(a: Ask) -> Dict[str, Any]:
                 {"Profit": round(max(s["profit"], 0)), "Cost": round(s["known"] - s["profit"]), "Cost not known": round(s["unknown"]), "GST": round(s["value"] - s["net"]), "Short of the lowest margin": round(short), "Credit interest": round(held)})
 
 
+async def project_costs(a: Ask) -> Dict[str, Any]:
+    """What each won project really cost (goods sent, subcontractors, money spent for the site) against its quotation. A finished job
+    counts in the period it was finished, a running one in the period it was won."""
+    import project_costs as costs
+    q: Dict[str, Any] = {**a.loc, "deleted_at": {"$exists": False}, "status": {"$in": list(WON)}}
+    ps = [p for p in await a.db.projects.find(q, costs.NEED).to_list(None)
+          if (not a.system_type or project_system_type(p) == a.system_type) and a.has(installed_day(p) or won_day(p))]
+    pics = await costs.of_projects(a.db, ps)
+    done, running = [], []
+    for p in sorted(ps, key=lambda p: installed_day(p) or won_day(p), reverse=True):
+        x = pics[str(p["_id"])]
+        part = {r["key"]: r["actual"] for r in x["parts"]}
+        row = {"customer": _name((p.get("customer") or {}).get("name")), "ref": p.get("reference_number"), "project_id": str(p["_id"]), "price_before_gst": round(x["price"]), "material": round(part["material"]), "labour": round(part["labour"]),
+               "transport": round(part["transport"]), "other_costs": round(part["other"]), "not_entered_yet": round(x["missing_cost"]) or None, "profit": round(x["profit"]) if not x["not_known"] else None, "margin_pct": x["margin_pct"] if not x["not_known"] else None,
+               "quoted_profit": round(x["quoted_profit"]) if x["quoted_profit"] is not None else None, "check": "Cost not known: " + ", ".join(x["not_known"][:3]) if x["not_known"] else "" if x["complete"] else "Not entered: " + ", ".join(m["what"] for m in x["missing"][:3])}
+        (done if x["finished"] else running).append(row)
+    know = [r for r in done if r["profit"] is not None]
+    value = sum(r["price_before_gst"] for r in know)
+    return _out("Project profit, actual", {"finished_projects_count": len(done), "sales_before_gst_value": round(sum(r["price_before_gst"] for r in done)), "cost_so_far_value": round(sum(r["material"] + r["labour"] + r["transport"] + r["other_costs"] for r in done)),
+                                           "not_entered_yet_value": round(sum(r["not_entered_yet"] or 0 for r in done)), "profit_value": round(sum(r["profit"] for r in know)), "margin_pct": margin_pct(sum(r["profit"] for r in know), value) or 0},
+                {"finished": done, "running_projects": running},
+                {k: sum(r[f] for r in done) for k, f in (("Material", "material"), ("Labour", "labour"), ("Transport", "transport"), ("Other costs", "other_costs"))})
+
+
 async def customer_credit(a: Ask) -> Dict[str, Any]:
     """Who owes what, from the same list as Accounts → Customer dues. (It used to list every draft and rejected quotation as money owed.)"""
     kind = {"credit": "Bill", "sale": "Direct sale", "project": "Solar project", "amc": "Maintenance contract"}
@@ -615,7 +639,7 @@ async def audit(a: Ask) -> Dict[str, Any]:
 
 
 REPORTS: Dict[str, Callable[[Ask], Awaitable[Dict[str, Any]]]] = {f.__name__: f for f in (
-    sales_revenue, profit_leakage, project_execution, inventory_material, customer_credit, team_performance, compliance_tax, customer_satisfaction, inbound, outbound, audit, marketing, excess_material, amc, assets, tools,
+    sales_revenue, profit_leakage, project_costs, project_execution, inventory_material, customer_credit, team_performance, compliance_tax, customer_satisfaction, inbound, outbound, audit, marketing, excess_material, amc, assets, tools,
     expenses, operational_expense, reading_analysis, employee_performance, partner_performance, ecommerce, customer_support, brand_returns)}
 
 

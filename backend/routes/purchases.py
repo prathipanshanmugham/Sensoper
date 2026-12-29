@@ -12,7 +12,7 @@ from pymongo import ReturnDocument
 import stock
 import twice
 from buying import OPEN, order_amounts, pair_duplicates, po_day, po_net, po_total, unit_cost
-from core import check_module_permission, create_audit_log, db, get_current_user, require_module, require_permission, require_role
+from core import check_module_permission, create_audit_log, db, get_current_user, project_in_scope, require_module, require_permission, require_role
 from dates import now_iso
 from guard import not_twice, oid
 from locations import location_allowed, location_scope_filter
@@ -174,6 +174,10 @@ async def create_po(po: PurchaseOrderCreate, request: Request):
         extra["bill_number"] = order["bill_number"]
     if po.anyway:
         extra["repeat_ok"] = True
+    if po.project_id:
+        if not await project_in_scope(user, po.project_id):
+            raise HTTPException(status_code=404, detail="That project was not found")
+        extra["project_id"] = po.project_id
     if po.same_as:
         other = await db.purchase_orders.find_one({"_id": oid(po.same_as, "The Odoo order"), "source": "odoo"}, {"_id": 1})
         if not other:
@@ -187,6 +191,7 @@ async def create_po(po: PurchaseOrderCreate, request: Request):
 
 
 class PurchaseOrderEdit(BaseModel):
+    project_id: Optional[str] = None          # "" = not for one project
     bill_number: Optional[str] = None
     items: Optional[list] = None
     expected_delivery: Optional[str] = None
@@ -203,6 +208,10 @@ async def edit_po(po_id: str, payload: PurchaseOrderEdit, request: Request):
     if po.get("status") in ("rejected", "cancelled"):
         raise HTTPException(status_code=400, detail=f"This order was {po['status']}. Raise a new one")
     upd: Dict[str, Any] = {k: v for k, v in (("expected_delivery", payload.expected_delivery), ("notes", payload.notes)) if v is not None}
+    if payload.project_id is not None:
+        if payload.project_id and not await project_in_scope(user, payload.project_id):
+            raise HTTPException(status_code=404, detail="That project was not found")
+        upd["project_id"] = payload.project_id or None
     if payload.bill_number is not None:
         upd["bill_number"] = payload.bill_number.strip()[:60]
         await twice.supplier_bill(db, {**po, "bill_number": upd["bill_number"]}, skip=po_id)

@@ -15,6 +15,7 @@ from fastapi import HTTPException
 
 import categories
 import money
+import project_costs
 import twice
 from business_numbers import is_stock_item, person_key, sell_price
 from buying import is_placed, line_amounts, pair_duplicates, po_day, po_total
@@ -173,6 +174,31 @@ async def _fix_move(db, user, ids, body) -> int:
 async def od_full(db) -> List[Dict[str, Any]]:
     return [{"id": x["id"], "title": f"{x['name']}. Limit {_inr(x['limit'])}", "detail": "The whole limit counts as used. Enter the balance on today's bank statement.", "link": f"/dashboard/loans?loan={x['id']}"}
             for x in await money.overdrafts(db) if not x["entered"]]
+
+
+async def site_costs(db) -> List[Dict[str, Any]]:
+    """Transport, labour and other running costs that name a customer with a project, but aren't entered for that project."""
+    out = []
+    for r in await project_costs.unlinked(db):
+        e = r["entry"]
+        out.append({"id": str(e["_id"]), "title": f"{_inr(_f(e.get('amount')))}: {e.get('description')}", "detail": f"{e.get('entry_date')}, {project_costs.COST_TYPES[project_costs.guess_type(e.get('description'))][0].lower()}",
+                    "options": [{"id": str(p["_id"]), "label": project_costs.label(p)} for p in r["projects"]]})
+    return out
+
+
+async def _fix_site_costs(db, user, ids, body) -> int:
+    """`value` is the project for all of them; without it each goes to the first one suggested."""
+    known, n = {r["id"]: r for r in await site_costs(db)}, 0
+    for i in ids:
+        row = known.get(str(i))
+        want = str(body.get("value") or "") or (row["options"][0]["id"] if row else "")
+        p = await db.projects.find_one({"_id": ObjectId(want)}, {"location_id": 1}) if row and ObjectId.is_valid(want) else None
+        e = await db.account_entries.find_one({"_id": i}) if p else None
+        if not e:
+            continue
+        await db.account_entries.update_one({"_id": i}, {"$set": {"project_id": want, "cost_type": project_costs.guess_type(e.get("description")), **({"location_id": p["location_id"]} if p.get("location_id") else {}), "updated_at": now_iso()}})
+        n += 1
+    return n
 
 
 # ───────────── costs and purchases ─────────────
@@ -384,6 +410,7 @@ CHECKS = [
     Check("due_is_project", "money", "A due and a project for the same customer", "If it is the same money it is counted twice in what customers owe.", due_is_project, _fix_move, {"kind": "option", "label": "Move to this project"}),
     Check("report_payments", "money", "Payments written only in a daily report", "A daily report is a note. The money counts once it is entered in Accounts or on the project.", report_payments),
     Check("od_full", "money", "Overdraft counted as fully used", "Loans show the whole limit as owed.", od_full),
+    Check("site_costs", "projects", "Site costs that aren't on their project", "Transport and labour count in a project's real profit only when they are entered for it.", site_costs, _fix_site_costs, {"kind": "option", "label": "Put on this project", "all": True}),
     Check("cost_gst", "costs", "Item costs that include GST", "Quotations add GST again on top, and sales show a loss that isn't there.", cost_gst, _fix_cost_gst, {"kind": "cost", "label": "Take GST off", "all": True}),
     Check("no_cost", "costs", "Items without a cost", "Their profit and stock value can't be worked out. Older sales of the item get this cost too.", no_cost, _fix_no_cost, {"kind": "amount", "label": "Save cost", "hint": "Cost of one, before GST"}),
     Check("below_cost", "costs", "Items that sell for less than they cost", "Their margin is below zero, so every sale of them loses money. Correct the cost or the margin.", below_cost),

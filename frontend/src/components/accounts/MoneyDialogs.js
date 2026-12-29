@@ -3,13 +3,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ChevronRight, Loader2, Search } from 'lucide-react';
 import { toast } from 'sonner';
-import { accountsAPI, amcAPI, loansAPI, paymentsAPI, salesAPI, vendorsAPI } from '../../utils/api';
+import { accountsAPI, amcAPI, dailyReportsAPI, loansAPI, paymentsAPI, salesAPI, vendorsAPI } from '../../utils/api';
 import { Button } from '../ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../ui/dialog';
 import { Chip, Field, errText, inputCls, todayISO, box } from '../kit/PageBits';
 import { confirmAction } from '../kit/confirm';
 import { PAID_CHANNELS, channelKey } from '../../lib/channels';
-import { AmountInput, Choice, Group, IN_KINDS, money, num, usePayModes } from './bits';
+import { AmountInput, Choice, Group, IN_KINDS, money, num, useCostTypes, usePayModes } from './bits';
 
 const Shell = ({ title, sub, children, footer, testid }) => (
   <DialogContent className="flex max-h-[92dvh] max-w-md flex-col gap-0 p-0" data-testid={testid}>
@@ -121,8 +121,19 @@ const OUT_HINT = {
   other_payment: 'A deposit, money taken by the owner. Not counted as a running cost.',
 };
 
-export function SpendDialog({ open, entry = null, kind = 'operational_expense', onClose, onDone }) {
+/** The projects a cost can be for, asked for once when a form needs them. */
+export function useSiteProjects(on) {
+  const [list, setList] = useState(null);
+  useEffect(() => { if (on && !list) dailyReportsAPI.projects().then((r) => setList((r.data || []).filter((p) => ['approved', 'completed'].includes(p.status)))).catch(() => setList([])); }, [on, list]);
+  return list || [];
+}
+export const projectLabel = (p) => `${p.customer?.name || 'No name'}, ${p.reference_number}${p.status === 'completed' ? ' (finished)' : ''}`;
+
+/** `project` ({id, label}): opened on a project's page, the cost is for that one. */
+export function SpendDialog({ open, entry = null, kind = 'operational_expense', project = null, onClose, onDone }) {
   const modes = usePayModes();
+  const types = useCostTypes(open);
+  const projects = useSiteProjects(open && !project);
   const accounts = modes.some(([k]) => k === 'od') ? ACCOUNTS : ACCOUNTS.slice(0, 2);
   const [f, setF] = useState({});
   const [vendors, setVendors] = useState([]);
@@ -131,8 +142,8 @@ export function SpendDialog({ open, entry = null, kind = 'operational_expense', 
   useEffect(() => {
     if (!open) return;
     setF(entry ? { ...entry, amount: String(entry.amount), marketing_channel: channelKey(entry.marketing_channel) || 'google_ads', paid_by: entry.paid_by || 'cash' }
-      : { entry_type: kind, entry_date: todayISO(), amount: '', description: '', paid_by: kind === 'vendor_payment' || kind === 'gst_payment' ? 'bank' : 'cash', marketing_channel: 'google_ads', campaign_name: '', target_district: '', direction: 'cash_to_bank', vendor_name: '', po_number: '' });
-  }, [open, entry, kind]);
+      : { entry_type: kind, entry_date: todayISO(), amount: '', description: '', paid_by: kind === 'vendor_payment' || kind === 'gst_payment' ? 'bank' : 'cash', marketing_channel: 'google_ads', campaign_name: '', target_district: '', direction: 'cash_to_bank', vendor_name: '', po_number: '', project_id: project?.id || '', cost_type: project ? 'transport' : '' });
+  }, [open, entry, kind, project?.id]);          // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (open && f.entry_type === 'vendor_payment' && !vendors.length) vendorsAPI.list().then((r) => setVendors((r.data?.vendors || r.data || []).map((v) => v.name).filter(Boolean))).catch(() => {}); }, [open, f.entry_type, vendors.length]);
   const t = f.entry_type;
   const move = (n, v) => setF((x) => {        // from and to are never the same account: picking one that is taken swaps them
@@ -148,6 +159,7 @@ export function SpendDialog({ open, entry = null, kind = 'operational_expense', 
     setBusy(true);
     try {
       const body = { entry_type: t, entry_date: f.entry_date, amount, description: f.description || '', paid_by: f.paid_by, ...(t === 'marketing_expense' ? { marketing_channel: f.marketing_channel, campaign_name: f.campaign_name || '', target_district: f.target_district || '' } : {}),
+        ...(['operational_expense', 'partner_payment'].includes(t) ? { project_id: f.project_id || '', cost_type: f.project_id ? f.cost_type || null : null } : {}),
         ...(t === 'transfer' ? { direction: f.direction } : {}), ...(t === 'vendor_payment' ? { vendor_name: f.vendor_name || '', po_number: f.po_number || '' } : {}) };
       if (entry) await accountsAPI.update(entry.id, body); else await accountsAPI.create(body);
       const wallet = t === 'transfer' ? null : f.paid_by === 'cash' ? 'cash' : null;
@@ -157,8 +169,8 @@ export function SpendDialog({ open, entry = null, kind = 'operational_expense', 
   };
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
-      <Shell title={entry ? 'Change this entry' : 'Money paid out'} testid="spend-form" footer={<><Button variant="outline" className="h-11" onClick={onClose}>Cancel</Button><SaveButton busy={busy} onClick={save} testid="spend-save">Save</SaveButton></>}>
-        {(!entry || t !== 'partner_payment') && <Group label="What was it?" hint={OUT_HINT[t]}><Choice options={OUT_KINDS} value={t} onChange={type} testid="spend-kind" label="What was it" /></Group>}
+      <Shell title={entry ? 'Change this entry' : project ? `Cost for ${project.label}` : 'Money paid out'} testid="spend-form" footer={<><Button variant="outline" className="h-11" onClick={onClose}>Cancel</Button><SaveButton busy={busy} onClick={save} testid="spend-save">Save</SaveButton></>}>
+        {!project && (!entry || t !== 'partner_payment') && <Group label="What was it?" hint={OUT_HINT[t]}><Choice options={OUT_KINDS} value={t} onChange={type} testid="spend-kind" label="What was it" /></Group>}
         {t === 'transfer' && (
           <div className="grid grid-cols-2 gap-3">
             {[['From', 0], ['To', 1]].map(([l, n]) => (
@@ -180,8 +192,12 @@ export function SpendDialog({ open, entry = null, kind = 'operational_expense', 
             <Field label="District"><input value={f.target_district || ''} onChange={set('target_district')} className={inputCls} /></Field>
           </div>
         )}
+        {['operational_expense', 'partner_payment'].includes(t) && !project && (
+          <Field label="For a project?" hint={f.project_id ? 'It counts in what that project really cost.' : undefined}><select value={f.project_id || ''} onChange={set('project_id')} className={inputCls} data-testid="spend-project"><option value="">No, for the business</option>{f.project_id && !projects.some((p) => p.id === f.project_id) && <option value={f.project_id}>This entry’s project</option>}{projects.map((p) => <option key={p.id} value={p.id}>{projectLabel(p)}</option>)}</select></Field>
+        )}
+        {f.project_id && ['operational_expense', 'partner_payment'].includes(t) && types.length > 0 && <Group label="What kind of cost?" hint={f.cost_type ? undefined : 'Left open, it is worked out from the words.'}><Choice options={types} value={f.cost_type || ''} onChange={(v) => setF((x) => ({ ...x, cost_type: x.cost_type === v ? '' : v }))} testid="spend-type" label="What kind of cost" /></Group>}
         <Field label={t === 'transfer' || t === 'vendor_payment' ? 'Note' : 'What was it for? *'} hint={/salar|wage/i.test(f.description || '') ? 'A salary marked as paid in Payroll is already counted. Enter it here only if this person isn’t in Payroll.' : undefined}>
-          <input value={f.description || ''} onChange={set('description')} placeholder={{ operational_expense: 'Petrol for the van', marketing_expense: 'Diwali offer', gst_payment: 'GST for November' }[t] || ''} className={inputCls} data-testid="spend-what" />
+          <input value={f.description || ''} onChange={set('description')} placeholder={{ operational_expense: f.project_id ? 'Lorry from the store to the site' : 'Petrol for the van', marketing_expense: 'Diwali offer', gst_payment: 'GST for November' }[t] || ''} className={inputCls} data-testid="spend-what" />
         </Field>
         {t !== 'transfer' && <Group label="Paid by"><Choice options={modes} value={f.paid_by} onChange={set('paid_by')} testid="spend-mode" label="Paid by" /></Group>}
         <Field label="Date"><input type="date" max={todayISO()} value={f.entry_date || ''} onChange={set('entry_date')} className={inputCls} data-testid="spend-date" /></Field>

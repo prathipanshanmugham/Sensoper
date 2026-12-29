@@ -23,7 +23,7 @@ import middleware
 import twice
 from routes import (
     accounts, action_requests, alerts, approvals, audit_logs, audits, auth, branch_expansion, company, credits, daily_updates, dashboards, data_check,
-    deliveries, employee_scores, files, form_tabs, hard_delete, inventory, kits, marketing, permissions, project_deletion, project_payments,
+    deliveries, employee_scores, files, form_tabs, hard_delete, inventory, kits, marketing, permissions, project_costs, project_deletion, project_payments,
     project_progress, projects, purchases, readings, reports, returns, solar_calculators, solar_tools, subsidy, terms, users,
 )
 from startup import shutdown_db_client, startup_event
@@ -73,7 +73,7 @@ _include(subsidy, marketing)
 feature_routers.include_calculators(api_router)
 _include(solar_calculators, projects, project_deletion, audit_logs, dashboards, branch_expansion, reports, alerts, approvals, permissions, form_tabs,
          daily_updates, project_payments, project_progress, credits, purchases, action_requests, deliveries, returns, hard_delete, audits, employee_scores,
-         data_check)
+         data_check, project_costs)
 
 
 @api_router.get("/")

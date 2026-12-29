@@ -20,7 +20,7 @@ ALIAS = {
     "site-visits": "projects", "deletion-requests": "projects", "adhoc-lines": "projects", "project-payments": "projects",
     "purchase-orders": "purchases", "purchase-inbound": "purchases", "grn": "purchases",
     "approvals": "approvals",
-    "purchase-requests": "purchases", "procurement": "purchases", "subsidy": "projects", "material-usage": "projects",
+    "purchase-requests": "purchases", "procurement": "purchases", "subsidy": "projects", "material-usage": "projects", "project-costs": "projects",
 }
 # What else a change in one area shows up in. "money" is every screen with balances, dues or sales figures on it.
 LINKED = {

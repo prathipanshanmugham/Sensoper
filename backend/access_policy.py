@@ -453,7 +453,7 @@ for m, pat in [("GET", "/api/inventory/items*"), ("GET", "/api/inventory/alerts"
                ("GET", "/api/vendors/price-history"), ("GET", "/api/vendors/tags"), ("GET", "/api/brands"), ("GET", "/api/procurement/settings"),
                ("GET", "/api/hr/shifts"), ("GET", "/api/hr/covers"), ("GET", "/api/hr/roster"), ("GET", "/api/hr/settings"),
                ("PUT,DELETE", "/api/calendar/events/{event_id}"), ("GET", "/api/payroll/me"), ("GET", "/api/payroll/me/payslip/{month}"),
-               ("GET", "/api/users/directory"), ("*", "/api/data-check*")]:        # the data check is for admins (the code checks)
+               ("GET", "/api/users/directory"), ("*", "/api/data-check*"), ("*", "/api/project-costs*")]:        # these are for admins (the code checks)
     rule(m, pat, None)
 
 # pages

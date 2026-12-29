@@ -55,6 +55,14 @@ def _of(items: List[Dict[str, Any]]) -> Dict[str, float]:
     return out
 
 
+async def _with_cost(items: List[Dict[str, Any]], had: Any = ()) -> List[Dict[str, Any]]:
+    """What one cost on the day it left, kept on the line: the project's real cost doesn't move when the price does."""
+    kept = {str(i.get("inventory_item_id")): i["cost_price"] for i in had or [] if i.get("cost_price")}
+    ids = [ObjectId(i["inventory_item_id"]) for i in items if i["inventory_item_id"] and i["inventory_item_id"] not in kept]
+    now = {str(x["_id"]): float(x.get("unit_price") or 0) async for x in db.inventory_items.find({"_id": {"$in": ids}}, {"unit_price": 1})} if ids else {}
+    return [{**i, "cost_price": kept.get(i["inventory_item_id"]) or now.get(i["inventory_item_id"], 0.0)} if i["inventory_item_id"] else i for i in items]
+
+
 def _where(d: Dict[str, Any]) -> str:
     return f"{d.get('number') or 'Delivery'}, {d.get('customer_name') or ''}".strip(" ·")
 
@@ -74,7 +82,7 @@ async def create_delivery(delivery: DeliveryOutboundCreate, request: Request):
         raise HTTPException(status_code=404, detail="Project not found")   # not to another branch's project
     if not delivery.customer_name.strip():
         raise HTTPException(status_code=400, detail="Enter the customer name")
-    items = _items(delivery.items)
+    items = await _with_cost(_items(delivery.items))
     take = delivery.take_stock if delivery.take_stock is not None else True
     need, found = await stock.needed(db, items, _short_ok(user, delivery.allow_short), qty_key="qty") if take else ({}, {})
     doc = {
@@ -166,7 +174,7 @@ async def edit_delivery(delivery_id: str, payload: DeliveryOutboundEdit, request
     before = {k: d.get(k) for k in fields}
     upd: Dict[str, Any] = {"edited": True, "edited_at": now, "edited_by": user["name"], **{k: getattr(payload, k) for k in fields if k != "items" and getattr(payload, k) is not None}}
     if items is not None:
-        upd["items"] = items
+        upd["items"] = await _with_cost(items, d.get("items"))
     if d.get("status") == "delivered":
         upd["post_delivery_edit_reason"] = payload.admin_reason
     moves: Dict[str, float] = {}

@@ -7,7 +7,14 @@ export const MODES = [['cash', 'Cash'], ['upi', 'UPI'], ['bank', 'Bank transfer'
 const OD = ['od', 'Overdraft'];
 export const modeLabel = (m) => ([...MODES, OD].find(([k]) => k === m) || [m, 'Not noted'])[1];
 let overdraft = null;          // is there one? asked once
+let costTypes = null;
 export const forgetOverdraft = () => { overdraft = null; };
+/** What money spent for a site can be: [['transport', 'Transport'], …] (backend/project_costs.py). */
+export function useCostTypes(on = true) {
+  const [list, setList] = useState(costTypes || []);
+  useEffect(() => { if (on && !costTypes) accountsAPI.ways().then((r) => { costTypes = (r.data.cost_types || []).map((x) => [x.key, x.label]); setList(costTypes); }).catch(() => {}); }, [on]);
+  return list;
+}
 /** The ways of paying to offer: the overdraft account only when the company has one. */
 export function usePayModes() {
   const [has, setHas] = useState(overdraft === true);

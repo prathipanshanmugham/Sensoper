@@ -9,9 +9,10 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
 import money
+import project_costs
 import twice
 from cash_book import cash_summary_card
-from core import check_module_permission, create_audit_log, db, features, get_current_user, role_ok
+from core import check_module_permission, create_audit_log, db, features, get_current_user, project_in_scope, role_ok
 from dates import add_months, fy_start, month_end, month_start, now_iso, today_ist
 from gst_book import gst_months
 from guard import not_twice, oid
@@ -38,6 +39,8 @@ class AccountEntryCreate(BaseModel):
     direction: Optional[str] = None               # transfer: cash_to_bank|bank_to_cash|bank_to_od|od_to_bank|cash_to_od|od_to_cash
     vendor_name: Optional[str] = None             # vendor_payment
     po_number: Optional[str] = None
+    project_id: Optional[str] = None              # a running cost that was for one project's site
+    cost_type: Optional[str] = None               # what it was: see project_costs.COST_TYPES (worked out from the words when left out)
     anyway: bool = False                          # it looks like one that is entered already, and it is another one
 
 
@@ -54,6 +57,8 @@ class AccountEntryUpdate(BaseModel):
     direction: Optional[str] = None
     vendor_name: Optional[str] = None
     po_number: Optional[str] = None
+    project_id: Optional[str] = None              # "" takes it off the project
+    cost_type: Optional[str] = None
 
 
 class ReceiveIn(BaseModel):
@@ -125,11 +130,23 @@ def _entry(values: Dict[str, Any]) -> Dict[str, Any]:
         out.update({"vendor_name": (values.get("vendor_name") or "").strip()[:200], "po_number": (values.get("po_number") or "").strip()[:60]})
         if not out["vendor_name"] and not out["description"]:
             raise HTTPException(status_code=400, detail="Say which supplier was paid")
+    if t in project_costs.ENTRIES:
+        pid = str(values.get("project_id") or "").strip()
+        out.update({"project_id": pid or None, "cost_type": project_costs.clean_type(values.get("cost_type"), out["description"]) if pid else None})
     return out
 
 
+async def _its_project(user: Dict[str, Any], doc: Dict[str, Any]) -> None:
+    """A cost entered for a project belongs to that project's branch."""
+    if doc.get("project_id"):
+        p = await project_in_scope(user, doc["project_id"])
+        if not p:
+            raise HTTPException(status_code=404, detail="That project was not found")
+        doc["location_id"] = p.get("location_id") or doc.get("location_id")
+
+
 def _out(d: Dict[str, Any]) -> Dict[str, Any]:
-    keys = ("entry_type", "entry_date", "amount", "description", "marketing_channel", "campaign_name", "target_district", "paid_by", "category", "direction", "vendor_name", "po_number",
+    keys = ("entry_type", "entry_date", "amount", "description", "marketing_channel", "campaign_name", "target_district", "paid_by", "category", "direction", "vendor_name", "po_number", "project_id", "cost_type",
             "entered_by_id", "entered_by", "created_at", "partner_id", "reference_id")
     return {"id": str(d["_id"]), "label": money.ENTRY_LABEL.get(d.get("entry_type"), d.get("entry_type")), **{k: d.get(k) for k in keys}, "amount": d.get("amount", 0), "description": d.get("description", "")}
 
@@ -152,6 +169,7 @@ async def create_account_entry(entry: AccountEntryCreate, request: Request):
     user = await get_current_user(request)
     doc = {**_entry(entry.model_dump()), "location_id": user.get("default_location_id"), "entered_by_id": user["id"], "entered_by": user.get("name", ""), "created_at": now_iso()}
     await _has_overdraft(doc)
+    await _its_project(user, doc)
     if doc["entry_type"] == "transfer" and "od" in money.TRANSFERS[doc["direction"]]:
         return await _overdraft_transfer(user, doc)
     if doc["entry_type"] == "money_in":
@@ -201,6 +219,7 @@ async def update_account_entry(entry_id: str, updates: AccountEntryUpdate, reque
     changed = {k: v for k, v in updates.model_dump(exclude_unset=True).items() if v is not None}
     doc = _entry({**existing, **changed})
     await _has_overdraft(doc)
+    await _its_project(user, doc)
     if doc["entry_type"] == "transfer" and "od" in money.TRANSFERS[doc["direction"]]:
         raise HTTPException(status_code=400, detail="Delete this one and enter the overdraft transfer again")
     await db.account_entries.update_one({"_id": existing["_id"]}, {"$set": {**doc, "updated_at": now_iso()}})
@@ -245,9 +264,9 @@ def _total(rows: List[Dict[str, Any]]) -> float:
 
 @router.get("/accounts/ways")
 async def ways_to_pay(request: Request):
-    """Can a payment go through an overdraft account? The forms offer it only when there is one."""
+    """Can a payment go through an overdraft account? The forms offer it only when there is one. And what a site's cost can be."""
     await get_current_user(request)
-    return {"overdraft": bool(await money.open_overdrafts(db))}
+    return {"overdraft": bool(await money.open_overdrafts(db)), "cost_types": [{"key": k, "label": label} for k, (label, _) in project_costs.COST_TYPES.items()]}
 
 
 @router.get("/accounts/overview")
@@ -301,6 +320,10 @@ async def accounts_money_out(request: Request, date_from: Optional[str] = None, 
     user = await _reader(request)
     start, end = date_from or month_start(today_ist()).isoformat(), date_to or today_ist().isoformat()
     rows = await money.outflows(db, location_scope_filter(user, location_id), start, end)
+    of = await money._by_id(db.projects, [r.get("project_id") for r in rows], {"customer.name": 1, "reference_number": 1})
+    for r in rows:
+        if r.get("project_id"):
+            r["project"] = project_costs.label(of.get(r["project_id"]) or {}) or None
     return {"start": start, "end": end, "total": _total(rows), "costs": _total([r for r in rows if r["cost"]]), "by_mode": _by(rows, "mode", lambda k: money.MODE_LABEL.get(k, k)),
             "by_kind": _by(rows, "kind", lambda k: money.KIND_LABEL.get(k, k)),
             "rows": _seen_by(user, [{**r, "kind_label": money.KIND_LABEL.get(r["kind"], r["kind"]), "mode_label": money.MODE_LABEL.get(r["mode"], r["mode"])} for r in reversed(rows)])}

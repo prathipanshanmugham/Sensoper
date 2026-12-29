@@ -22,6 +22,7 @@ import NotesCard from '../components/project/NotesCard';
 import HandoverCard from '../components/project/HandoverCard';
 import SiteTab, { SYSTEM } from '../components/project/SiteTab';
 import ProjectProfitCard from '../components/ProjectProfitCard';
+import ActualCostCard from '../components/project/ActualCostCard';
 import SubsidyTrackingCard from '../components/SubsidyTrackingCard';
 import MaterialCheckCard, { SentCard } from '../components/project/MaterialCard';
 import ProjectPartnerCard from '../components/ProjectPartnerCard';
@@ -121,7 +122,8 @@ export default function ProjectDetails() {
           <PriceCard project={p} onSaved={load} />
           {boss && (p.price - (p.net_cost ?? p.price)) > 0 && p.status !== 'rejected' && <p className="px-1 text-xs text-slate-500">Subsidy goes to <select value={p.subsidy_paid_to || 'customer'} onChange={(e) => run(() => projectsAPI.update(id, { subsidy_paid_to: e.target.value }), 'Saved', changed)} aria-label="Who gets the subsidy" className="rounded border border-slate-300 bg-white px-1.5 py-1 text-xs" data-testid="subsidy-to"><option value="customer">the customer (PM Surya Ghar)</option><option value="company">us (some pump schemes)</option></select></p>}
           {won && can('can_make_invoice') && <InvoiceCard project={p} companyProfile={papers.company} terms={papers.invoice} onChanged={changed} />}
-          <ProjectProfitCard project={p} />
+          {won && <ActualCostCard project={p} />}
+          <ProjectProfitCard project={p} won={won} />
         </div>
       </div>}
 

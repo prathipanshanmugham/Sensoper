@@ -11,12 +11,13 @@ import { confirmAction } from '../kit/confirm';
 import VendorPicker, { useVendorChoices, vendorLine } from '../procurement/VendorPicker';
 import ItemPicker from '../stock/ItemPicker';
 import { Choice, Group, money, num } from '../accounts/bits';
+import { projectLabel, useSiteProjects } from '../accounts/MoneyDialogs';
 import { orderTotals, unitPrice } from './bits';
 
 const small = box('h-10 px-2 text-right tabular-nums');
 const PREF = 'sensoper.po.gst';
 const CATEGORIES = [['solar_panels', 'Panels'], ['inverters', 'Inverters'], ['batteries', 'Batteries'], ['mounting_structures', 'Structures'], ['cables_accessories', 'Cables & accessories'], ['pumps', 'Pumps'], ['bos', 'Other electrical'], ['other', 'Other']];
-const BLANK = { vendor_id: '', supplier_name: '', expected_delivery: '', notes: '', location_id: '', po_number: '', bill_number: '', skip_reason: '', reason: '' };
+const BLANK = { vendor_id: '', supplier_name: '', expected_delivery: '', notes: '', location_id: '', po_number: '', bill_number: '', project_id: '', skip_reason: '', reason: '' };
 const remembered = () => { try { return localStorage.getItem(PREF); } catch { return null; } };
 
 /** `po` to correct one (once approved, only an admin, and only its prices and GST). */
@@ -27,12 +28,13 @@ export default function OrderForm({ open, po = null, items, locations, rules, re
   const [withGst, setWithGst] = useState(null);          // are the typed prices with GST? null = not said yet
   const [next, setNext] = useState('');
   const [busy, setBusy] = useState(false);
+  const projects = useSiteProjects(open);
   const pricesOnly = !!po && po.status !== 'pending';
   const byId = useMemo(() => Object.fromEntries((items || []).map((i) => [i.id, i])), [items]);
   const set = (k) => (e) => setF((x) => ({ ...x, [k]: e?.target ? e.target.value : e }));
   useEffect(() => {
     if (!open) return;
-    setF({ ...BLANK, ...(po ? { vendor_id: po.vendor_id || '', supplier_name: po.supplier_name || '', expected_delivery: po.expected_delivery || '', notes: po.notes || '', location_id: po.location_id || '', bill_number: po.bill_number || '' } : {}) });
+    setF({ ...BLANK, ...(po ? { vendor_id: po.vendor_id || '', supplier_name: po.supplier_name || '', expected_delivery: po.expected_delivery || '', notes: po.notes || '', location_id: po.location_id || '', bill_number: po.bill_number || '', project_id: po.project_id || '' } : {}) });
     setLines((po?.items || []).map((l) => ({ ...l, gst_pct: l.gst_pct ?? '', qty: l.qty, unit_price: l.unit_price })));
     const said = (po?.items || []).find((l) => l.gst_pct != null);
     setWithGst(said ? !!said.price_includes_gst : { yes: true, no: false }[remembered()] ?? null);
@@ -68,8 +70,8 @@ export default function OrderForm({ open, po = null, items, locations, rules, re
         out.push({ ...line, inventory_item_id: id, qty: num(l.qty), unit_price: num(l.unit_price), gst_pct: l.gst_pct === '' ? null : num(l.gst_pct), service: id ? !!l.service : l.kind === 'service' || !!l.service });
       }
       try { localStorage.setItem(PREF, withGst ? 'yes' : 'no'); } catch { /* optional */ }
-      if (po) { await purchaseOrdersAPI.update(po.id, { items: out, reason: f.reason, bill_number: f.bill_number.trim(), ...(pricesOnly ? {} : { expected_delivery: f.expected_delivery, notes: f.notes }) }); toast.success('Order corrected'); onSaved(po.id); }
-      else { const r = await purchaseOrdersAPI.create({ vendor_id: f.vendor_id, supplier_name: f.supplier_name, supplier_contact: '', items: out, expected_delivery: f.expected_delivery, notes: f.notes, location_id: f.location_id || null, po_number: f.po_number.trim() || null, bill_number: f.bill_number.trim() || null, skip_reason: f.skip_reason.trim() || null }); toast.success(`${r.data.po_number} saved`); onSaved(r.data.id); }
+      if (po) { await purchaseOrdersAPI.update(po.id, { items: out, reason: f.reason, bill_number: f.bill_number.trim(), project_id: f.project_id, ...(pricesOnly ? {} : { expected_delivery: f.expected_delivery, notes: f.notes }) }); toast.success('Order corrected'); onSaved(po.id); }
+      else { const r = await purchaseOrdersAPI.create({ vendor_id: f.vendor_id, supplier_name: f.supplier_name, supplier_contact: '', items: out, expected_delivery: f.expected_delivery, notes: f.notes, location_id: f.location_id || null, po_number: f.po_number.trim() || null, bill_number: f.bill_number.trim() || null, project_id: f.project_id || null, skip_reason: f.skip_reason.trim() || null }); toast.success(`${r.data.po_number} saved`); onSaved(r.data.id); }
       if (out.some((l, i) => l.inventory_item_id && !typed[i].inventory_item_id)) reloadItems?.();
       onClose();
     } catch (e) { toast.error(errText(e, 'Could not save the order')); } finally { setBusy(false); }
@@ -108,6 +110,7 @@ export default function OrderForm({ open, po = null, items, locations, rules, re
           </div>
           {lines.length > 0 && <dl className="space-y-1.5 rounded-xl bg-slate-50 p-4 text-sm"><div className="flex justify-between text-slate-600"><dt>Before GST</dt><dd className="tabular-nums">{money(Math.round(t.net * 100) / 100)}</dd></div><div className="flex justify-between text-slate-600"><dt>GST</dt><dd className="tabular-nums">{money(Math.round((t.total - t.net) * 100) / 100)}</dd></div><div className="flex items-baseline justify-between border-t border-slate-200 pt-2 font-semibold"><dt>Bill total</dt><dd className="font-['Outfit'] text-xl tabular-nums" data-testid="po-total">{money(Math.round(t.total * 100) / 100)}</dd></div><p className="text-xs text-slate-500">It should match the vendor’s bill.</p></dl>}
           {needsReason && <Field label={`Why without comparing ${rules?.min_quotes || 3} quotes? *`} hint="Kept on the order. For normal buying use Purchase requests."><input value={f.skip_reason} onChange={set('skip_reason')} placeholder="Emergency repair, only supplier…" className={inputCls} data-testid="po-skip-reason" /></Field>}
+          <Field label="For one project?" hint={f.project_id ? 'Its services (transport, fabrication …) count in that project’s cost now, its goods when they are sent to the site.' : undefined}><select value={f.project_id} onChange={set('project_id')} className={inputCls} data-testid="po-project"><option value="">No, for the store</option>{f.project_id && !projects.some((p) => p.id === f.project_id) && <option value={f.project_id}>This order’s project</option>}{projects.map((p) => <option key={p.id} value={p.id}>{projectLabel(p)}</option>)}</select></Field>
           <Field label="Supplier’s bill number" hint="If the bill has come already. One bill can’t be entered twice."><input value={f.bill_number} onChange={set('bill_number')} className={inputCls} data-testid="po-bill-number" /></Field>
           {!pricesOnly && <Field label="Note"><input value={f.notes || ''} onChange={set('notes')} className={inputCls} /></Field>}
           {po && <Field label="Why is it corrected?"><input value={f.reason || ''} onChange={set('reason')} placeholder="GST was left out" className={inputCls} data-testid="po-reason" /></Field>}
