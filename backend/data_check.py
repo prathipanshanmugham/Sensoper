@@ -124,11 +124,8 @@ async def _fix_move(db, user, ids, body) -> int:
 
 
 async def od_full(db) -> List[Dict[str, Any]]:
-    out = []
-    async for x in db.loans.find({"loan_type": {"$in": ["od_cc", "working_capital"]}, "status": {"$in": [None, "active"]}}):
-        if abs(_f(x.get("disbursed_amount")) - _f(x.get("principal"))) < 1 and not await db.loan_payments.find_one({"loan_id": str(x["_id"])}):
-            out.append({"id": str(x["_id"]), "title": f"{x.get('lender')}. Limit {_inr(_f(x.get('principal')))}", "detail": "The whole limit counts as owed. Record the balance on today's bank statement.", "link": f"/dashboard/loans?loan={x['_id']}"})
-    return out
+    return [{"id": x["id"], "title": f"{x['name']}. Limit {_inr(x['limit'])}", "detail": "The whole limit counts as used. Enter the balance on today's bank statement.", "link": f"/dashboard/loans?loan={x['id']}"}
+            for x in await money.overdrafts(db) if not x["entered"]]
 
 
 # ───────────── costs and purchases ─────────────

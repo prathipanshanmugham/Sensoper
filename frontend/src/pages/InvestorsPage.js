@@ -16,7 +16,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '
 import BusinessView, { PeriodPicker, inr, inrShort } from '../components/investor/BusinessView';
 
 import { confirmAction } from '../components/kit/confirm';
-import { MODES, modeLabel } from '../components/accounts/bits';
+import { modeLabel, usePayModes } from '../components/accounts/bits';
 import { localDate } from '../lib/format';
 const inputCls = 'h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm outline-none focus:border-emerald-400';
 const when = (iso) => (iso ? new Date(iso).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : 'Never');
@@ -103,6 +103,7 @@ function InvestorForm({ meta, initial, onSaved, onCancel }) {
 function Ledger({ meta, investor, onChanged }) {
   const [data, setData] = useState(null);
   const [f, setF] = useState({ type: 'investment', amount: '', date: today(), mode: 'bank', reference: '', note: '' });
+  const modes = usePayModes();
   const [busy, setBusy] = useState(false);
   const load = useCallback(() => investorsAPI.ledger(investor.id).then((r) => setData(r.data)), [investor.id]);
   useEffect(() => { load(); }, [load]);
@@ -135,7 +136,7 @@ function Ledger({ meta, investor, onChanged }) {
         <div className="grid grid-cols-2 gap-2">
           <input type="number" min="1" placeholder="Amount ₹" value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} className={inputCls} data-testid="ledger-amount" />
           <input type="date" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} className={inputCls} data-testid="ledger-date" />
-          <select value={f.mode} onChange={(e) => setF({ ...f, mode: e.target.value })} aria-label="How was it paid?" className={inputCls} data-testid="ledger-mode">{MODES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
+          <select value={f.mode} onChange={(e) => setF({ ...f, mode: e.target.value })} aria-label="How was it paid?" className={inputCls} data-testid="ledger-mode">{modes.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
           <input placeholder="Reference / UTR" value={f.reference} onChange={(e) => setF({ ...f, reference: e.target.value })} className={inputCls} />
         </div>
         <input placeholder="Note (shown to the investor)" value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} className={inputCls} />

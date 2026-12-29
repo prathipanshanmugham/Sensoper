@@ -49,6 +49,21 @@ function Delta({ cur, prev, goodUp = true, against }) {
   );
 }
 
+/** Limit, used and left to use, each on its own: an overdraft is not money in the bank. */
+function OverdraftStat({ o }) {
+  const pct = o.limit ? Math.min(100, Math.max(0, (o.used / o.limit) * 100)) : 0;
+  return (
+    <Link to="/dashboard/credits" className="col-span-2 rounded-xl border border-slate-200 bg-white p-3 hover:border-slate-300 sm:p-4" data-testid="ceo-overdraft">
+      <p className="text-xs font-medium text-slate-500">Overdraft</p>
+      {o.entered ? <>
+        <div className="mt-1 grid grid-cols-3 gap-2">{[['Left to use', o.available], ['Used', o.used], ['Limit', o.limit]].map(([l, v]) => <div key={l}><p className={`font-['Outfit'] text-lg font-semibold tabular-nums tracking-tight sm:text-xl ${v < 0 ? 'text-rose-700' : 'text-slate-900'}`}>{compact(v)}</p><p className="text-xs text-slate-500">{l}</p></div>)}</div>
+        <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-slate-100"><div className={`h-full rounded-full ${pct >= 90 ? 'bg-rose-500' : 'bg-amber-500'}`} style={{ width: `${pct}%` }} /></div>
+        <p className="mt-1.5 text-xs text-slate-500">From the statement of {day(o.as_of)}, updated since</p>
+      </> : <p className="mt-1 text-sm text-slate-600">The limit is {compact(o.limit)}. Enter how much is used in Accounts.</p>}
+    </Link>
+  );
+}
+
 function Stat({ label, value, children, to, testid }) {
   const body = (
     <div className="h-full rounded-xl border border-slate-200 bg-white p-4" data-testid={testid}>
@@ -226,7 +241,7 @@ export default function CeoReport({ embedded = false }) {
             </div>
           </section>
 
-          <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
+          <div className={`grid grid-cols-2 gap-3 ${h.overdraft ? 'md:grid-cols-4' : 'md:grid-cols-3 xl:grid-cols-6'}`}>
             <Stat label="Money received" value={compact(h.received.value)} to="/dashboard/credits?section=in" testid="ceo-received"><Delta cur={h.received.value} prev={h.received.prev} against="before" /></Stat>
             <Stat label={gp.margin_pct != null ? `Gross profit, ${gp.margin_pct}%` : 'Gross profit'} value={gp.known > 0 || gp.value ? compact(gp.value) : '—'} testid="ceo-profit">
               {gp.unknown > 0 ? <span className="text-xs text-slate-500">On the {compact(gp.known)} of sales whose cost is known</span> : <Delta cur={gp.value} prev={gp.prev} against="before" />}
@@ -241,6 +256,7 @@ export default function CeoReport({ embedded = false }) {
             <Stat label="Customers owe us" value={compact(h.owed_to_us.value)} to="/dashboard/credits?section=dues" testid="ceo-owed">
               <span className="text-xs text-slate-500">{compact(h.owed_to_us.overdue)} of it late{h.owed_to_us.running > 0 ? `; ${compact(h.owed_to_us.running)} more on ${h.owed_to_us.running_projects} running ${h.owed_to_us.running_projects === 1 ? 'project' : 'projects'}` : ''}</span>
             </Stat>
+            {h.overdraft && <OverdraftStat o={h.overdraft} />}
           </div>
 
           {todo.length > 0 && (

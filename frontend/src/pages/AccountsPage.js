@@ -23,7 +23,7 @@ export default function AccountsPage() {
   const [refresh, setRefresh] = useState(0);
   const [receive, setReceive] = useState(false);
   const [spend, setSpend] = useState(null);       // which kind of payment
-  const [count, setCount] = useState(null);       // { wallet, now }
+  const [count, setCount] = useState(null);       // { wallet, now, od }
   const again = useCallback(() => setRefresh((n) => n + 1), []);
   useLiveRefresh(['money'], again);
   const goto = (k) => { const n = new URLSearchParams(); if (k !== 'overview') n.set('section', k); setSp(n); window.scrollTo({ top: 0 }); };
@@ -42,13 +42,13 @@ export default function AccountsPage() {
         </Can>
       </PageHeader>
       <PillTabs tabs={TABS} value={tab} onChange={goto} label="Accounts" testid="accounts-tab" />
-      {tab === 'overview' && <Overview refresh={refresh} onCount={(wallet, now) => setCount({ wallet, now })} goto={goto} />}
+      {tab === 'overview' && <Overview refresh={refresh} onCount={(wallet, now, od) => setCount({ wallet, now, od })} goto={goto} />}
       {(tab === 'in' || tab === 'out') && <Movements key={tab} side={tab} refresh={refresh} onChanged={again} />}
       {tab === 'dues' && <Dues refresh={refresh} onChanged={again} />}
       {tab === 'gst' && <Gst refresh={refresh} onPaid={() => setSpend('gst_payment')} onChanged={again} />}
       <ReceiveDialog open={receive} onClose={() => setReceive(false)} onDone={again} />
       <SpendDialog open={!!spend} kind={spend || undefined} onClose={() => setSpend(null)} onDone={again} />
-      <CountDialog open={!!count} wallet={count?.wallet} now={count?.now} onClose={() => setCount(null)} onDone={again} />
+      <CountDialog open={!!count} wallet={count?.wallet} now={count?.now} od={count?.od} onClose={() => setCount(null)} onDone={again} />
     </div>
   );
 }

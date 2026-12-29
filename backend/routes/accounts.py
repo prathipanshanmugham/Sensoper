@@ -10,7 +10,7 @@ from pydantic import BaseModel
 
 import money
 from cash_book import cash_summary_card
-from core import create_audit_log, db, get_current_user, role_ok
+from core import check_module_permission, create_audit_log, db, features, get_current_user, role_ok
 from dates import add_months, fy_start, month_end, month_start, now_iso, today_ist
 from gst_book import gst_months
 from guard import not_twice, oid
@@ -34,7 +34,7 @@ class AccountEntryCreate(BaseModel):
     target_district: Optional[str] = None
     paid_by: Optional[str] = None                 # cash|bank|upi|card|cheque — moves cash in hand or the bank balance
     category: Optional[str] = None                # money_in: interest|loan|capital|refund|advance|scrap|other
-    direction: Optional[str] = None               # transfer: cash_to_bank|bank_to_cash
+    direction: Optional[str] = None               # transfer: cash_to_bank|bank_to_cash|bank_to_od|od_to_bank|cash_to_od|od_to_cash
     vendor_name: Optional[str] = None             # vendor_payment
     po_number: Optional[str] = None
 
@@ -114,10 +114,9 @@ def _entry(values: Dict[str, Any]) -> Dict[str, Any]:
             raise HTTPException(status_code=400, detail=f"Say what the money was: {', '.join(money.IN_CATEGORIES.values())}")
         out["category"] = cat
     if t == "transfer":
-        d = values.get("direction") or "cash_to_bank"
-        if d not in ("cash_to_bank", "bank_to_cash"):
-            raise HTTPException(status_code=400, detail="A transfer is either cash to bank or bank to cash")
-        out["direction"] = d
+        out["direction"] = values.get("direction") or "cash_to_bank"
+        if out["direction"] not in money.TRANSFERS:
+            raise HTTPException(status_code=400, detail="Say where the money was taken from and where it went: cash, bank or overdraft")
     if t == "vendor_payment":
         out.update({"vendor_name": (values.get("vendor_name") or "").strip()[:200], "po_number": (values.get("po_number") or "").strip()[:60]})
         if not out["vendor_name"] and not out["description"]:
@@ -148,11 +147,30 @@ async def list_accounts(request: Request, entry_type: Optional[str] = None, date
 async def create_account_entry(entry: AccountEntryCreate, request: Request):
     user = await get_current_user(request)
     doc = {**_entry(entry.model_dump()), "location_id": user.get("default_location_id"), "entered_by_id": user["id"], "entered_by": user.get("name", ""), "created_at": now_iso()}
+    await _has_overdraft(doc)
+    if doc["entry_type"] == "transfer" and "od" in money.TRANSFERS[doc["direction"]]:
+        return await _overdraft_transfer(user, doc)
     key = f"entry:{user['id']}:{doc['entry_type']}:{doc['entry_date']}:{doc['amount']}:{doc['description']}"
     async with not_twice(db, key, "This entry", 8):
         result = await db.account_entries.insert_one(doc)
     await create_audit_log(user["id"], user.get("name", ""), "create", "account_entry", str(result.inserted_id), None, doc)
     return {"id": str(result.inserted_id), "message": "Account entry created"}
+
+
+async def _has_overdraft(doc: Dict[str, Any]) -> None:
+    if doc.get("paid_by") == "od" and not await money.open_overdrafts(db):
+        raise HTTPException(status_code=400, detail="No overdraft is set up. An admin adds it on the Loans page first")
+
+
+async def _overdraft_transfer(user: Dict[str, Any], doc: Dict[str, Any]) -> Dict[str, Any]:
+    """Money between the overdraft and the bank account or the cash box: kept in the overdraft's own history, so Loans shows it too."""
+    limits = await money.open_overdrafts(db)
+    if not limits:
+        raise HTTPException(status_code=400, detail="No overdraft is set up. An admin adds it on the Loans page first")
+    a, b = money.TRANSFERS[doc["direction"]]
+    made = await features.loans.record(limits[0], "drawdown" if a == "od" else "repayment", doc["amount"], doc["entry_date"], user, b if a == "od" else a, None, doc["description"] or money.moved_words(a, b))
+    await create_audit_log(user["id"], user.get("name", ""), f"loan_{made['kind']}", "loan", made["loan_id"], None, {"amount": made["amount"], "date": made["date"], "via": made["via"]})
+    return {"id": str(made["_id"]), "message": "Saved"}
 
 
 async def _entry_for(user: Dict[str, Any], entry_id: str) -> Dict[str, Any]:
@@ -172,6 +190,9 @@ async def update_account_entry(entry_id: str, updates: AccountEntryUpdate, reque
         raise HTTPException(status_code=400, detail="This was paid on the Subcontractors page. Correct it there, so the balance stays right")
     changed = {k: v for k, v in updates.model_dump(exclude_unset=True).items() if v is not None}
     doc = _entry({**existing, **changed})
+    await _has_overdraft(doc)
+    if doc["entry_type"] == "transfer" and "od" in money.TRANSFERS[doc["direction"]]:
+        raise HTTPException(status_code=400, detail="Delete this one and enter the overdraft transfer again")
     await db.account_entries.update_one({"_id": existing["_id"]}, {"$set": {**doc, "updated_at": now_iso()}})
     await create_audit_log(user["id"], user.get("name", ""), "update", "account_entry", entry_id, {k: existing.get(k) for k in doc}, doc)
     return {"message": "Account entry updated"}
@@ -212,9 +233,16 @@ def _total(rows: List[Dict[str, Any]]) -> float:
     return round(sum(r["amount"] for r in rows), 2)
 
 
+@router.get("/accounts/ways")
+async def ways_to_pay(request: Request):
+    """Can a payment go through an overdraft account? The forms offer it only when there is one."""
+    await get_current_user(request)
+    return {"overdraft": bool(await money.open_overdrafts(db))}
+
+
 @router.get("/accounts/overview")
 async def accounts_overview(request: Request, location_id: Optional[str] = None):
-    """Cash, bank, what is owed, and this month's and the last six months' money in and out."""
+    """Cash, bank, the overdraft's limit, used and left, what is owed, and this month's and the last six months' money in and out."""
     user = await _reader(request)
     loc = location_scope_filter(user, location_id)
     today = today_ist()
@@ -230,7 +258,8 @@ async def accounts_overview(request: Request, location_id: Optional[str] = None)
     mi, mo = [r for r in ins if r["day"] >= this], [r for r in outs if r["day"] >= this]
     recent = sorted([{**r, "dir": "in"} for r in ins] + [{**r, "dir": "out"} for r in outs], key=lambda r: (r["day"], r["at"]), reverse=True)[:8]
     old = await _old_balance_entries()
-    return {"cash": await money.book(db, "cash"), "bank": await money.book(db, "bank"), "owed": money.owed_summary(await money.dues(db, loc)),
+    limits = await money.overdrafts(db) if user["role"] == "admin" or await check_module_permission(user, "module_loans", "view") else []
+    return {"cash": await money.book(db, "cash"), "bank": await money.book(db, "bank"), "overdrafts": limits, "owed": money.owed_summary(await money.dues(db, loc)),
             "month": {"label": today.strftime("%B"), "in": _total(mi), "out": _total(mo), "costs": _total([r for r in mo if r["cost"]]),
                       "by_in": _by(mi, "kind", lambda k: money.KIND_LABEL.get(k, k)), "by_out": _by(mo, "kind", lambda k: money.KIND_LABEL.get(k, k))},
             "months": months, "recent": _seen_by(user, recent), "looks_like_receipts": len(old), "bank_counted": any(m["bank"] for m in [{"bank": await money.latest_count(db, "bank")}])}
@@ -321,6 +350,7 @@ async def _target(user: Dict[str, Any], against: str, id_: Optional[str]) -> Dic
 
 
 async def _receive(user: Dict[str, Any], against: str, id_: Optional[str], amount: Any, mode: Any, day: Any, reference: str, notes: str, payer: str = "customer", category: Optional[str] = None) -> Dict[str, Any]:
+    await _has_overdraft({"paid_by": money.mode_of(mode)})
     if against == "other":
         doc = {**_entry({"entry_type": "money_in", "entry_date": day or today_ist().isoformat(), "amount": amount, "description": notes or reference, "paid_by": mode, "category": category}),
                "location_id": user.get("default_location_id"), "entered_by_id": user["id"], "entered_by": user.get("name", ""), "created_at": now_iso()}

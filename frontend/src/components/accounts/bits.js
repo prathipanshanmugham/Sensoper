@@ -1,9 +1,22 @@
 /* Small shared pieces of the Accounts screens: ways of paying, amounts, and the row of a movement. */
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { accountsAPI } from '../../utils/api';
 import { todayISO, box } from '../kit/PageBits';
 
 export const MODES = [['cash', 'Cash'], ['upi', 'UPI'], ['bank', 'Bank transfer'], ['cheque', 'Cheque'], ['card', 'Card']];
-export const modeLabel = (m) => (MODES.find(([k]) => k === m) || [m, 'Not noted'])[1];
+const OD = ['od', 'Overdraft'];
+export const modeLabel = (m) => ([...MODES, OD].find(([k]) => k === m) || [m, 'Not noted'])[1];
+let overdraft = null;          // is there one? asked once
+export const forgetOverdraft = () => { overdraft = null; };
+/** The ways of paying to offer: the overdraft account only when the company has one. */
+export function usePayModes() {
+  const [has, setHas] = useState(overdraft === true);
+  useEffect(() => {
+    if (overdraft !== null) { setHas(overdraft); return; }
+    accountsAPI.ways().then((r) => { overdraft = !!r.data.overdraft; setHas(overdraft); }).catch(() => {});
+  }, []);
+  return useMemo(() => (has ? [...MODES, OD] : MODES), [has]);
+}
 export const IN_KINDS = [['advance', 'Customer advance'], ['interest', 'Interest'], ['refund', 'Refund from a supplier'], ['scrap', 'Scrap or old items sold'], ['loan', 'Loan received'], ['capital', "Owner's money put in"], ['other', 'Other']];
 /** Exact rupees, paise only when there are some: ₹1,250 · ₹83.90 */
 export const money = (v) => { const n = Number(v) || 0; return `${n < 0 ? '−' : ''}₹${Math.abs(n).toLocaleString('en-IN', { minimumFractionDigits: Number.isInteger(Math.round(n * 100) / 100) ? 0 : 2, maximumFractionDigits: 2 })}`; };
@@ -19,6 +32,12 @@ export function Choice({ options, value, onChange, testid, label }) {
       ))}
     </div>
   );
+}
+
+/** "How was it paid?" as buttons, with the overdraft account when the company has one. */
+export function PayMode({ without = [], last = [], ...rest }) {
+  const modes = usePayModes();
+  return <Choice options={[...modes.filter(([k]) => !without.includes(k)), ...last]} {...rest} />;
 }
 
 /** A label above a group of buttons (a <label> would press the first one when tapped). */

@@ -6,6 +6,8 @@ Money in   customer payments (direct sales, projects, dues, maintenance contract
 Money out  expenses, supplier and subcontractor payments, GST paid, salaries paid through Payroll, loan payments, refunds
 Cash/bank  the last count (or bank balance) someone entered, plus everything received and less everything paid in that way
            since. Entering a new count starts the sum again from it, so a count always wins over the arithmetic.
+Overdraft  a third place money is paid from (`od`): the limit, how much of it is used, and what is left to use. The last bank
+           statement, plus what was paid from it and less what came into it since. It is never part of the bank balance.
 Dues       one row per unpaid bill: customer credit, a finished or invoiced project, a maintenance contract, a sale with a
            balance. Approved projects still being installed are listed separately ("to collect on running projects").
 """
@@ -24,10 +26,10 @@ from dates import add_months, between, days_between, ist_day, to_day, today_ist,
 from project_numbers import FIELDS, WON, _f, installed_day, project_price, project_subsidy, subsidy_paid_to_us, won_day
 
 # ───────────── how it was paid ─────────────
-MODES = ("cash", "upi", "bank", "card", "cheque")
-MODE_LABEL = {"cash": "Cash", "upi": "UPI", "bank": "Bank transfer", "card": "Card", "cheque": "Cheque", "other": "Not noted"}
+MODES = ("cash", "upi", "bank", "card", "cheque", "od")
+MODE_LABEL = {"cash": "Cash", "upi": "UPI", "bank": "Bank transfer", "card": "Card", "cheque": "Cheque", "od": "Overdraft account", "other": "Not noted"}
 _MODE_WORDS = {"bank_transfer": "bank", "banktransfer": "bank", "transfer": "bank", "neft": "bank", "rtgs": "bank", "imps": "bank", "online": "bank", "netbanking": "bank",
-               "gpay": "upi", "googlepay": "upi", "phonepe": "upi", "paytm": "upi", "credit_card": "card", "debit_card": "card", "check": "cheque", "dd": "cheque"}
+               "gpay": "upi", "googlepay": "upi", "phonepe": "upi", "paytm": "upi", "credit_card": "card", "debit_card": "card", "check": "cheque", "dd": "cheque", "overdraft": "od", "od_account": "od"}
 
 
 def mode_of(v: Any) -> str:
@@ -38,14 +40,14 @@ def mode_of(v: Any) -> str:
 
 
 def wallet_of(mode: str) -> str:
-    """Cash changes cash in hand; everything else goes through the bank."""
-    return "cash" if mode == "cash" else "bank"
+    """Cash changes cash in hand, the overdraft account its own used amount; everything else goes through the bank."""
+    return mode if mode in ("cash", "od") else "bank"
 
 
 def clean_mode(v: Any, default: str = "cash") -> str:
     m = mode_of(v or default)
     if m == "other":
-        raise HTTPException(status_code=400, detail="Paid by must be cash, UPI, bank, card or cheque")
+        raise HTTPException(status_code=400, detail="Paid by must be cash, UPI, bank, card, cheque or od (the overdraft account)")
     return m
 
 
@@ -85,11 +87,13 @@ def money(v: float) -> str:
 COUNTS = {"cash_on_hand": "cash", "account_balance": "bank"}
 EXPENSES = {"operational_expense": "Running costs", "marketing_expense": "Marketing", "partner_payment": "Subcontractors"}
 OUT_ENTRIES = {**EXPENSES, "vendor_payment": "Suppliers", "gst_payment": "GST paid", "other_payment": "Other payments"}
+WALLETS = {"cash": "Cash", "bank": "Bank", "od": "Overdraft"}
+TRANSFERS = {f"{a}_to_{b}": (a, b) for a in WALLETS for b in WALLETS if a != b}          # money moved between our own accounts
 IN_CATEGORIES = {"interest": "Interest", "loan": "Loan received", "capital": "Owner's money put in", "refund": "Refund from a supplier", "advance": "Customer advance",
                  "scrap": "Scrap or old items sold", "other": "Other"}
 NOT_INCOME = ("loan", "capital")                 # money that came in but wasn't earned
 ENTRY_TYPES = set(COUNTS) | set(OUT_ENTRIES) | {"money_in", "transfer", "gst_input", "gst_paid"}
-ENTRY_LABEL = {**OUT_ENTRIES, "cash_on_hand": "Cash counted", "account_balance": "Bank balance", "money_in": "Money received", "transfer": "Cash ↔ bank",
+ENTRY_LABEL = {**OUT_ENTRIES, "cash_on_hand": "Cash counted", "account_balance": "Bank balance", "money_in": "Money received", "transfer": "Between our accounts",
                "gst_input": "GST input (manual)", "gst_paid": "GST on sales (manual)"}
 # older partner payments and expenses carry no `paid_by`
 DEFAULT_PAID_BY = {"operational_expense": None, "marketing_expense": None}
@@ -181,7 +185,7 @@ async def receipts(db, loc: Optional[Dict[str, Any]] = None, start: Optional[str
                               None, "/dashboard/credits?section=in", e.get("location_id"), e.get("entered_by"), e["_id"], income=cat not in NOT_INCOME, category=cat))
     if not loc:
         async for p in db.loan_payments.find({"kind": "drawdown", **_date_q("date", start, end)}):
-            rows.append(_line("loan", str(p.get("date"))[:10], p.get("created_at"), _f(p.get("amount")), "bank", "Loan drawdown", p.get("reference"), "/dashboard/loans", None, p.get("by"), p["_id"], income=False))
+            rows.append(_line("loan", str(p.get("date"))[:10], p.get("created_at"), _f(p.get("amount")), _known(p.get("via")), "Taken from the overdraft", p.get("reference"), "/dashboard/loans", None, p.get("by"), p["_id"], income=False))
         async for p in db.investor_ledger.find({"type": "investment", **_date_q("date", start, end)}):
             rows.append(_line("capital", str(p.get("date"))[:10], p.get("created_at"), _f(p.get("amount")), _known(p.get("mode")), "Investor money", p.get("reference"), "/dashboard/investors", None,
                               p.get("created_by_name"), p["_id"], income=False))
@@ -278,7 +282,7 @@ async def _loan_rows(db, start, end) -> List[Dict[str, Any]]:
             name = (loans_.get(lid) or {}).get("lender") or "Loan"
             for amt, cost, what in ((interest, True, f"Loan interest: {name}"), (_f(p.get("amount")) - interest, False, f"Loan repaid: {name}")):
                 if amt > 0.004:
-                    out.append(_line("loan_interest" if cost else "loan_principal", day, p.get("created_at"), amt, "bank", what, p.get("reference"), "/dashboard/loans", None, p.get("by"), p["_id"], cost=cost))
+                    out.append(_line("loan_interest" if cost else "loan_principal", day, p.get("created_at"), amt, _known(p.get("via")), what, p.get("reference"), "/dashboard/loans", None, p.get("by"), p["_id"], cost=cost))
     return out
 
 
@@ -307,6 +311,11 @@ def after_count(day: str, at: str, count: Optional[Dict[str, Any]]) -> bool:
     return day > d if day != d else (at or "") > t
 
 
+def moved_words(a: str, b: str) -> str:
+    return {"cash_to_bank": "Cash put in the bank", "bank_to_cash": "Cash taken from the bank", "bank_to_od": "Paid into the overdraft", "od_to_bank": "Taken from the overdraft",
+            "cash_to_od": "Cash paid into the overdraft", "od_to_cash": "Cash taken from the overdraft"}[f"{a}_to_{b}"]
+
+
 async def book(db, wallet: str = "cash", with_lines: bool = False) -> Dict[str, Any]:
     """Cash in hand (or the bank balance): the last count, and every movement since."""
     count = await latest_count(db, wallet)
@@ -318,10 +327,10 @@ async def book(db, wallet: str = "cash", with_lines: bool = False) -> Dict[str, 
                 lines.append({"date": r["day"], "dir": direction, "amount": r["amount"], "what": ", ".join(x for x in (r["what"], r["ref"]) if x), "kind": KIND_LABEL.get(r["kind"], r["kind"]),
                               "mode": r["mode"], "ref": r["id"], "link": r["link"], "by": r["by"], "at": r["at"]})
     async for e in db.account_entries.find({"entry_type": "transfer", **_date_q("entry_date", since, None)}):
-        if after_count(e.get("entry_date") or "", e.get("created_at") or "", count):
-            into_bank = e.get("direction") != "bank_to_cash"
-            lines.append({"date": e.get("entry_date") or "", "dir": "in" if into_bank == (wallet == "bank") else "out", "amount": round(_f(e.get("amount")), 2),
-                          "what": e.get("description") or ("Cash put in the bank" if into_bank else "Cash taken from the bank"), "kind": "Cash ↔ bank", "mode": "transfer", "ref": str(e["_id"]),
+        a, b = TRANSFERS.get(e.get("direction") or "cash_to_bank", ("cash", "bank"))
+        if wallet in (a, b) and after_count(e.get("entry_date") or "", e.get("created_at") or "", count):
+            lines.append({"date": e.get("entry_date") or "", "dir": "in" if wallet == b else "out", "amount": round(_f(e.get("amount")), 2),
+                          "what": e.get("description") or moved_words(a, b), "kind": "Between our accounts", "mode": "transfer", "ref": str(e["_id"]),
                           "link": "/dashboard/credits?section=out", "by": e.get("entered_by") or "", "at": e.get("created_at") or ""})
     cash_in = round(sum(x["amount"] for x in lines if x["dir"] == "in"), 2)
     cash_out = round(sum(x["amount"] for x in lines if x["dir"] == "out"), 2)
@@ -339,8 +348,54 @@ async def book(db, wallet: str = "cash", with_lines: bool = False) -> Dict[str, 
     return out
 
 
+# ───────────── the overdraft ─────────────
+async def open_overdrafts(db) -> List[Dict[str, Any]]:
+    """The overdraft and cash-credit limits in use, oldest first. Payments marked "Overdraft account" belong to the first."""
+    from loans import REVOLVING
+    return await db.loans.find({"loan_type": {"$in": list(REVOLVING)}, "status": {"$in": [None, "active"]}}).sort([("created_at", 1), ("_id", 1)]).to_list(None)
+
+
+async def od_moves(db, loan: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """What the other pages paid from this overdraft, or put into it, as rows for its own history (loans.apply_payments): `spent`
+    raises what is used, `received` lowers it. What was entered on the Loans page itself is there already."""
+    first = await open_overdrafts(db)
+    if not first or first[0]["_id"] != loan["_id"]:
+        return []
+    since = ist_day(loan.get("disbursal_date")) or None
+    rows = []
+    for kind, moved in (("spent", await outflows(db, None, since)), ("received", await receipts(db, None, since))):
+        for r in moved:
+            if r["mode"] == "od" and r["kind"] not in ("loan", "loan_interest", "loan_principal"):
+                rows.append({"id": r["id"], "kind": kind, "auto": True, "amount": r["amount"], "date": r["day"], "created_at": r["at"], "by": r["by"], "link": r["link"],
+                             "what": ", ".join(x for x in (r["what"], r["ref"]) if x)})
+    return rows
+
+
+async def overdrafts(db) -> List[Dict[str, Any]]:
+    """Each overdraft in three figures that are never mixed: the limit the bank gave, how much of it is used, and what can still be
+    used. `entered` is False until somebody has typed what the bank statement says (a limit typed in as "used" isn't that)."""
+    from loans import apply_payments
+    out = []
+    for x in await open_overdrafts(db):
+        pays = await db.loan_payments.find({"loan_id": str(x["_id"])}).to_list(None)
+        out.append(overdraft_view(x, apply_payments(x, pays + await od_moves(db, x)), pays))
+    return out
+
+
+def overdraft_view(loan: Dict[str, Any], state: Dict[str, Any], pays: List[Dict[str, Any]]) -> Dict[str, Any]:
+    limit, used = _f(loan.get("principal")), state["balance"]
+    said = max((p for p in pays if p.get("kind") == "balance"), key=lambda p: (str(p.get("date")), str(p.get("created_at") or "")), default=None)
+    opening = _f(loan.get("disbursed_amount"))
+    entered = bool(said) or 0 <= opening < limit - 1 or not limit
+    as_of = ist_day((said or {}).get("date")) or ist_day(loan.get("disbursal_date"))
+    since = [p for p in state["payments"] if p.get("kind") != "balance" and (str(p.get("date"))[:10], str(p.get("created_at") or "")) > (as_of, str((said or loan).get("created_at") or ""))]
+    return {"id": str(loan["_id"]), "name": loan.get("lender") or "Overdraft", "limit": round(limit, 2), "used": round(used, 2), "available": round(limit - used, 2), "entered": entered,
+            "used_pct": round(used / limit * 100, 1) if limit else None, "over_limit": used > limit + 1, "as_of": as_of, "stated": round(_f(said["amount"]), 2) if said else round(opening, 2),
+            "moves": len(since), "rate": _f(loan.get("interest_rate")), "interest_month": round(max(used, 0) * _f(loan.get("interest_rate")) / 1200, 2)}
+
+
 KIND_LABEL = {"sale": "Direct sale", "project": "Project payment", "credit": "Customer due", "amc": "Maintenance contract", "online": "Online order", "other_in": "Other money received",
-              "loan": "Loan", "capital": "Investor", "refund": "Refund to a customer", "salary": "Salaries", "advance": "Salary advance", "loan_interest": "Loan interest", "loan_principal": "Loan repaid",
+              "loan": "Taken from the overdraft", "capital": "Investor", "refund": "Refund to a customer", "salary": "Salaries", "advance": "Salary advance", "loan_interest": "Loan interest", "loan_principal": "Loan repaid",
               "payout": "Investor payout", **OUT_ENTRIES, "operational_expense": "Expense", "marketing_expense": "Marketing", "partner_payment": "Subcontractor payment", "vendor_payment": "Supplier payment"}
 
 

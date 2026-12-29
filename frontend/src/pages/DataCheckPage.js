@@ -8,7 +8,7 @@ import { accountsAPI, dataCheckAPI } from '../utils/api';
 import { Button } from '../components/ui/button';
 import { Chip, Empty, Loading, PageHeader, errText, box } from '../components/kit/PageBits';
 import { confirmAction } from '../components/kit/confirm';
-import { IN_KINDS, MODES, money, num } from '../components/accounts/bits';
+import { IN_KINDS, money, num, usePayModes } from '../components/accounts/bits';
 import { useAuth } from '../contexts/AuthContext';
 
 const GROUPS = [['company', 'Company'], ['money', 'Money'], ['costs', 'Costs and purchases'], ['projects', 'Projects'], ['stock', 'Stock'], ['people', 'People']];
@@ -18,6 +18,7 @@ const selCls = box('h-10 w-auto max-w-full pr-8');
 function ReceiptFix({ row, onDone }) {
   const [to, setTo] = useState(row.suggest[0] ? '0' : row.interest ? 'interest' : 'other');
   const [mode, setMode] = useState(row.mode === 'cash' ? 'cash' : 'bank');
+  const modes = usePayModes();
   const [busy, setBusy] = useState(false);
   const save = async () => {
     const s = row.suggest[Number(to)];
@@ -31,7 +32,7 @@ function ReceiptFix({ row, onDone }) {
         {row.suggest.map((s, i) => <option key={s.id} value={String(i)}>{s.label}</option>)}
         {IN_KINDS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
       </select>
-      <select value={mode} onChange={(e) => setMode(e.target.value)} aria-label="How it was paid" className={selCls}>{MODES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
+      <select value={mode} onChange={(e) => setMode(e.target.value)} aria-label="How it was paid" className={selCls}>{modes.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
       <Button size="sm" className="h-10" disabled={busy} onClick={save} data-testid={`receipt-fix-${row.id}`}>{busy && <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />}Record as received</Button>
     </div>
   );

@@ -11,7 +11,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '
 import { Chip, Field, Loading, errText, fmtDate, inputCls, box } from '../kit/PageBits';
 import { askReason, confirmAction } from '../kit/confirm';
 import { channelLabel } from '../../lib/channels';
-import { AmountInput, Choice, Group, MODES, modeLabel, money, num } from '../accounts/bits';
+import { AmountInput, Group, PayMode, modeLabel, money, num } from '../accounts/bits';
 import { ReceiveDialog } from '../accounts/MoneyDialogs';
 import { qty } from '../stock/ItemPicker';
 import HardDeleteButton from '../HardDeleteButton';
@@ -56,7 +56,7 @@ function ReturnDialog({ sale, open, onClose, onDone }) {
         <Field label="Why? *"><input value={reason} onChange={(e) => setReason(e.target.value)} className={inputCls} data-testid="return-reason" /></Field>
         {sale.amount_paid > 0 && <>
           <Field label="Given back to the customer" hint={`Blank = ${money(suggested)}, what was paid beyond the new bill. 0 = nothing given back.`}><AmountInput value={refund} onChange={setRefund} placeholder={String(suggested)} testid="return-refund" /></Field>
-          {(refund === '' ? suggested : num(refund)) > 0 && <Group label="How?"><Choice options={MODES} value={mode} onChange={setMode} testid="return-mode" label="How was it given back" /></Group>}
+          {(refund === '' ? suggested : num(refund)) > 0 && <Group label="How?"><PayMode value={mode} onChange={setMode} testid="return-mode" label="How was it given back" /></Group>}
         </>}
         <DialogFooter className="flex-row justify-end gap-2"><Button variant="outline" className="h-11" onClick={onClose}>Go back</Button><Button onClick={save} disabled={busy} className="h-11" data-testid="return-save">{busy && <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />}Record the return</Button></DialogFooter>
       </DialogContent>

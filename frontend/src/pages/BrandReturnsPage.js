@@ -10,7 +10,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Card, Chip, Empty, Field, Loading, PageHeader, PillTabs, errText, fmtDate, inputCls } from '../components/kit/PageBits';
 import { askReason } from '../components/kit/confirm';
 import { useLiveRefresh } from '../lib/liveSync';
-import { AmountInput, Choice, Group, MODES, money, num } from '../components/accounts/bits';
+import { AmountInput, Choice, Group, PayMode, money, num } from '../components/accounts/bits';
 import ItemPicker, { qty } from '../components/stock/ItemPicker';
 import VendorPicker, { useVendorChoices } from '../components/procurement/VendorPicker';
 
@@ -74,7 +74,7 @@ function Answer({ ret, onClose, onDone }) {
         <DialogHeader className="text-left"><DialogTitle className="font-['Outfit']">What did {ret.supplier_name || 'they'} do?</DialogTitle><DialogDescription className="text-xs">{qty(ret.quantity)} {ret.item_name}</DialogDescription></DialogHeader>
         <Choice options={DONE} value={f.outcome} onChange={(outcome) => setF((x) => ({ ...x, outcome }))} testid="ret-outcome" label="What did they do" />
         {cash && <Field label={f.outcome === 'refunded' ? 'How much came back? *' : 'Credit note amount'}><AmountInput value={f.amount} onChange={(amount) => setF((x) => ({ ...x, amount }))} testid="ret-amount" /></Field>}
-        {f.outcome === 'refunded' && <Group label="Received by"><Choice options={MODES} value={f.mode} onChange={(mode) => setF((x) => ({ ...x, mode }))} testid="ret-mode" label="Received by" /></Group>}
+        {f.outcome === 'refunded' && <Group label="Received by"><PayMode value={f.mode} onChange={(mode) => setF((x) => ({ ...x, mode }))} testid="ret-mode" label="Received by" /></Group>}
         {back && <p className="text-sm text-slate-600">{qty(ret.quantity)} go back into stock.</p>}
         {f.outcome === 'refunded' && <p className="text-sm text-slate-600">It is added to money in, under Accounts.</p>}
         <Field label="Note"><input value={f.notes} onChange={(e) => setF((x) => ({ ...x, notes: e.target.value }))} className={inputCls} /></Field>

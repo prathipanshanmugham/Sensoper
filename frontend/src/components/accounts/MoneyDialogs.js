@@ -3,12 +3,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ChevronRight, Loader2, Search } from 'lucide-react';
 import { toast } from 'sonner';
-import { accountsAPI, amcAPI, paymentsAPI, salesAPI, vendorsAPI } from '../../utils/api';
+import { accountsAPI, amcAPI, loansAPI, paymentsAPI, salesAPI, vendorsAPI } from '../../utils/api';
 import { Button } from '../ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../ui/dialog';
 import { Chip, Field, errText, inputCls, todayISO, box } from '../kit/PageBits';
+import { confirmAction } from '../kit/confirm';
 import { PAID_CHANNELS, channelKey } from '../../lib/channels';
-import { AmountInput, Choice, Group, IN_KINDS, MODES, money, num } from './bits';
+import { AmountInput, Choice, Group, IN_KINDS, money, num, usePayModes } from './bits';
 
 const Shell = ({ title, sub, children, footer, testid }) => (
   <DialogContent className="flex max-h-[92dvh] max-w-md flex-col gap-0 p-0" data-testid={testid}>
@@ -35,6 +36,7 @@ const OWN = {
 };
 
 export function ReceiveDialog({ open, preset = null, own = false, onClose, onDone }) {
+  const modes = usePayModes();
   const [dues, setDues] = useState(null);
   const [find, setFind] = useState('');
   const [due, setDue] = useState(null);           // the bill it is for; { type: 'other' } for anything else
@@ -96,7 +98,7 @@ export function ReceiveDialog({ open, preset = null, own = false, onClose, onDon
           footer={<><Button variant="outline" className="h-11" onClick={() => (preset ? onClose() : setDue(null))}>{preset ? 'Cancel' : 'Back'}</Button><SaveButton busy={busy} onClick={save} testid="receive-save">Save payment</SaveButton></>}>
           {due.type === 'other' && <Group label="What was it?"><Choice options={IN_KINDS} value={f.category} onChange={set('category')} testid="receive-kind" label="What was it" /></Group>}
           <Field label="Amount received" hint={left == null ? undefined : left > 0.99 ? `${money(left)} will still be due` : left < -1 ? `That is ${money(-left)} more than is due` : 'Pays it in full'}><AmountInput value={f.amount} onChange={set('amount')} testid="receive-amount" autoFocus /></Field>
-          <Group label="How was it paid?"><Choice options={MODES} value={f.mode} onChange={set('mode')} testid="receive-mode" label="How was it paid" /></Group>
+          <Group label="How was it paid?"><Choice options={modes} value={f.mode} onChange={set('mode')} testid="receive-mode" label="How was it paid" /></Group>
           <div className="grid grid-cols-2 gap-3">
             <Field label="Received on"><input type="date" max={todayISO()} value={f.paid_on} onChange={set('paid_on')} className={inputCls} data-testid="receive-date" /></Field>
             <Field label="Reference"><input value={f.reference} onChange={set('reference')} placeholder="UPI or cheque no." className={inputCls} data-testid="receive-reference" /></Field>
@@ -108,17 +110,20 @@ export function ReceiveDialog({ open, preset = null, own = false, onClose, onDon
   );
 }
 
-const OUT_KINDS = [['operational_expense', 'Running cost'], ['marketing_expense', 'Marketing'], ['vendor_payment', 'Supplier'], ['gst_payment', 'GST paid'], ['transfer', 'Cash ↔ bank'], ['other_payment', 'Other']];
+const OUT_KINDS = [['operational_expense', 'Running cost'], ['marketing_expense', 'Marketing'], ['vendor_payment', 'Supplier'], ['gst_payment', 'GST paid'], ['transfer', 'Between our accounts'], ['other_payment', 'Other']];
+const ACCOUNTS = [['cash', 'Cash'], ['bank', 'Bank'], ['od', 'Overdraft']];
 const OUT_HINT = {
   operational_expense: 'Petrol, transport, rent, tools, office',
   marketing_expense: 'Counts towards what a new customer costs',
   vendor_payment: 'Pays a purchase order that is already entered. It isn’t counted as a cost again.',
   gst_payment: 'What was paid to the government for a month’s return',
-  transfer: 'Cash put in the bank, or drawn from it. Neither a cost nor income.',
+  transfer: 'Money moved from one of our own accounts to another. Neither a cost nor income.',
   other_payment: 'A deposit, money taken by the owner. Not counted as a running cost.',
 };
 
 export function SpendDialog({ open, entry = null, kind = 'operational_expense', onClose, onDone }) {
+  const modes = usePayModes();
+  const accounts = modes.some(([k]) => k === 'od') ? ACCOUNTS : ACCOUNTS.slice(0, 2);
   const [f, setF] = useState({});
   const [vendors, setVendors] = useState([]);
   const [busy, setBusy] = useState(false);
@@ -130,6 +135,11 @@ export function SpendDialog({ open, entry = null, kind = 'operational_expense', 
   }, [open, entry, kind]);
   useEffect(() => { if (open && f.entry_type === 'vendor_payment' && !vendors.length) vendorsAPI.list().then((r) => setVendors((r.data?.vendors || r.data || []).map((v) => v.name).filter(Boolean))).catch(() => {}); }, [open, f.entry_type, vendors.length]);
   const t = f.entry_type;
+  const move = (n, v) => setF((x) => {        // from and to are never the same account: picking one that is taken swaps them
+    const was = (x.direction || 'cash_to_bank').split('_to_'), now = [...was];
+    now[n] = v; if (now[0] === now[1]) now[1 - n] = was[n];
+    return { ...x, direction: now.join('_to_') };
+  });
   const type = (k) => setF((x) => ({ ...x, entry_type: k, paid_by: ['vendor_payment', 'gst_payment'].includes(k) ? 'bank' : x.paid_by || 'cash' }));
   const save = async () => {
     const amount = num(f.amount);
@@ -149,7 +159,13 @@ export function SpendDialog({ open, entry = null, kind = 'operational_expense', 
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
       <Shell title={entry ? 'Change this entry' : 'Money paid out'} testid="spend-form" footer={<><Button variant="outline" className="h-11" onClick={onClose}>Cancel</Button><SaveButton busy={busy} onClick={save} testid="spend-save">Save</SaveButton></>}>
         {(!entry || t !== 'partner_payment') && <Group label="What was it?" hint={OUT_HINT[t]}><Choice options={OUT_KINDS} value={t} onChange={type} testid="spend-kind" label="What was it" /></Group>}
-        {t === 'transfer' && <Choice options={[['cash_to_bank', 'Cash put in the bank'], ['bank_to_cash', 'Cash drawn from the bank']]} value={f.direction} onChange={set('direction')} testid="spend-direction" label="Direction" />}
+        {t === 'transfer' && (
+          <div className="grid grid-cols-2 gap-3">
+            {[['From', 0], ['To', 1]].map(([l, n]) => (
+              <Field key={l} label={l}><select value={(f.direction || 'cash_to_bank').split('_to_')[n]} onChange={(e) => move(n, e.target.value)} className={inputCls} data-testid={`spend-${l.toLowerCase()}`}>{accounts.map(([k, x]) => <option key={k} value={k}>{x}</option>)}</select></Field>
+            ))}
+          </div>
+        )}
         <Field label="Amount"><AmountInput value={f.amount ?? ''} onChange={set('amount')} testid="spend-amount" autoFocus /></Field>
         {t === 'vendor_payment' && (
           <div className="grid grid-cols-2 gap-3">
@@ -167,38 +183,50 @@ export function SpendDialog({ open, entry = null, kind = 'operational_expense', 
         <Field label={t === 'transfer' || t === 'vendor_payment' ? 'Note' : 'What was it for? *'} hint={/salar|wage/i.test(f.description || '') ? 'A salary marked as paid in Payroll is already counted. Enter it here only if this person isn’t in Payroll.' : undefined}>
           <input value={f.description || ''} onChange={set('description')} placeholder={{ operational_expense: 'Petrol for the van', marketing_expense: 'Diwali offer', gst_payment: 'GST for November' }[t] || ''} className={inputCls} data-testid="spend-what" />
         </Field>
-        {t !== 'transfer' && <Group label="Paid by"><Choice options={MODES} value={f.paid_by} onChange={set('paid_by')} testid="spend-mode" label="Paid by" /></Group>}
+        {t !== 'transfer' && <Group label="Paid by"><Choice options={modes} value={f.paid_by} onChange={set('paid_by')} testid="spend-mode" label="Paid by" /></Group>}
         <Field label="Date"><input type="date" max={todayISO()} value={f.entry_date || ''} onChange={set('entry_date')} className={inputCls} data-testid="spend-date" /></Field>
       </Shell>
     </Dialog>
   );
 }
 
-/** "I counted the cash" / "the bank statement says": everything after it is added and taken off by itself. */
-export function CountDialog({ open, wallet = 'cash', now = null, onClose, onDone }) {
+/** "I counted the cash" / "the bank statement says": everything after it is added and taken off by itself. An overdraft has a limit,
+ *  so the app may show what is used or what is left; either will do. */
+const COUNT = {
+  cash: { title: 'Count the cash', sub: 'All the notes and coins you have right now', label: 'Cash counted', day: 'Counted on' },
+  bank: { title: 'Bank balance', sub: 'What the bank app or statement shows right now', label: 'Balance', day: 'Balance on' },
+  od: { title: 'Overdraft balance', sub: 'What the bank app or statement shows for the overdraft account', label: 'Used', day: 'Balance on' },
+};
+export function CountDialog({ open, wallet = 'cash', now = null, od = null, onClose, onDone }) {
   const [amount, setAmount] = useState('');
+  const [shows, setShows] = useState('used');
   const [day, setDay] = useState(todayISO());
   const [busy, setBusy] = useState(false);
-  const cash = wallet === 'cash';
-  useEffect(() => { if (open) { setAmount(''); setDay(todayISO()); } }, [open, wallet]);
+  const cash = wallet === 'cash', limit = wallet === 'od' ? od?.limit || 0 : null;
+  const w = COUNT[wallet] || COUNT.cash;
+  useEffect(() => { if (open) { setAmount(''); setDay(todayISO()); setShows('used'); } }, [open, wallet]);
   const typed = num(amount);
-  const diff = now != null && Number.isFinite(typed) && day === todayISO() ? Math.round((typed - now) * 100) / 100 : null;
+  const value = limit != null && shows === 'left' ? Math.round((limit - typed) * 100) / 100 : typed;
+  const diff = now != null && Number.isFinite(value) && day === todayISO() ? Math.round((value - now) * 100) / 100 : null;
   const save = async () => {
     if (!Number.isFinite(typed)) { toast.error(cash ? 'Enter the cash you counted' : 'Enter the balance on the bank statement'); return; }
+    if (limit != null && shows === 'left' && typed > limit && !(await confirmAction({ title: 'More than the limit?', message: `The limit is ${money(limit)}. If this is right, nothing is used and the rest is your own money in the account.`, confirmLabel: 'Yes, save' }))) return;
     setBusy(true);
     try {
-      await accountsAPI.create({ entry_type: cash ? 'cash_on_hand' : 'account_balance', entry_date: day, amount: typed, description: cash ? 'Cash counted' : 'Bank statement balance' });
-      toast.success(cash ? `Cash in hand starts from ${money(typed)}` : `Bank balance starts from ${money(typed)}`);
+      if (limit != null) await loansAPI.addPayment(od.id, { kind: 'balance', amount: value, date: day });
+      else await accountsAPI.create({ entry_type: cash ? 'cash_on_hand' : 'account_balance', entry_date: day, amount: typed, description: cash ? 'Cash counted' : 'Bank statement balance' });
+      toast.success(limit != null ? `${money(value)} used, ${money(limit - value)} left to use` : cash ? `Cash in hand starts from ${money(typed)}` : `Bank balance starts from ${money(typed)}`);
       onDone?.(); onClose();
     } catch (e) { toast.error(errText(e, 'Could not save')); } finally { setBusy(false); }
   };
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
-      <Shell title={cash ? 'Count the cash' : 'Bank balance'} sub={cash ? 'All the notes and coins you have right now' : 'What the bank app or statement shows right now'} testid="count-form"
+      <Shell title={w.title} sub={w.sub} testid="count-form"
         footer={<><Button variant="outline" className="h-11" onClick={onClose}>Cancel</Button><SaveButton busy={busy} onClick={save} testid="count-save">Save</SaveButton></>}>
-        <Field label={cash ? 'Cash counted' : 'Balance'}><AmountInput value={amount} onChange={setAmount} testid="count-amount" autoFocus /></Field>
-        {diff != null && <p className="flex flex-wrap items-center gap-2 text-sm text-slate-600">The entries say {money(now)}. {Math.abs(diff) < 1 ? <Chip tone="green">It matches</Chip> : <Chip tone="amber">{money(Math.abs(diff))} {diff < 0 ? 'short' : 'more'}</Chip>}</p>}
-        <Field label={cash ? 'Counted on' : 'Balance on'}><input type="date" max={todayISO()} value={day} onChange={(e) => setDay(e.target.value)} className={inputCls} /></Field>
+        {limit != null && <Group label="Which figure are you typing?" hint={`The limit is ${money(limit)}`}><Choice options={[['used', 'What is used'], ['left', 'What is left to use']]} value={shows} onChange={setShows} testid="count-shows" label="Which figure" /></Group>}
+        <Field label={limit != null && shows === 'left' ? 'Left to use' : w.label} hint={limit != null && Number.isFinite(typed) ? (shows === 'left' ? `${money(value)} is used` : `${money(limit - value)} is left to use`) : undefined}><AmountInput value={amount} onChange={setAmount} testid="count-amount" autoFocus /></Field>
+        {diff != null && <p className="flex flex-wrap items-center gap-2 text-sm text-slate-600">The entries say {money(now)}{limit != null ? ' used' : ''}. {Math.abs(diff) < 1 ? <Chip tone="green">It matches</Chip> : <Chip tone="amber">{money(Math.abs(diff))} {diff < 0 ? (limit != null ? 'less' : 'short') : 'more'}</Chip>}</p>}
+        <Field label={w.day}><input type="date" max={todayISO()} value={day} onChange={(e) => setDay(e.target.value)} className={inputCls} /></Field>
         <p className="text-xs text-slate-500">Money received isn’t typed here. Use “Money received”, and it is added by itself.</p>
       </Shell>
     </Dialog>

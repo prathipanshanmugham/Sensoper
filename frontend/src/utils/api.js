@@ -496,6 +496,7 @@ export const accountsAPI = {
   update: (id, data) => api.put(`/accounts/${id}`, data),
   delete: (id) => api.delete(`/accounts/${id}`),
   cashBook: (wallet = 'cash') => api.get('/accounts/cash-book', { params: { wallet } }),
+  ways: () => api.get('/accounts/ways'),                                   // { overdraft: true } when payments can go through one
   overview: (params = {}) => api.get('/accounts/overview', { params }),
   moneyIn: (params = {}) => api.get('/accounts/money-in', { params }),
   moneyOut: (params = {}) => api.get('/accounts/money-out', { params }),

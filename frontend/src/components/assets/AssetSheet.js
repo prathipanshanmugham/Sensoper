@@ -12,7 +12,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '
 import { Chip, Field, Loading, addDaysISO, box, errText, fmtDate, inputCls, todayISO } from '../kit/PageBits';
 import { FormDialog } from '../kit/FormDialog';
 import { askReason, confirmAction } from '../kit/confirm';
-import { AmountInput, Choice, Group, MODES, money, num } from '../accounts/bits';
+import { AmountInput, Choice, Group, PayMode, money, num } from '../accounts/bits';
 import { Facts } from '../project/bits';
 import AssetForm from './AssetForm';
 import { CONDITIONS, STATE, kindLabel, paperText } from './bits';
@@ -72,7 +72,7 @@ function Service({ asset, onClose, onDone }) {
       <Field label="What was done?"><input value={f.description} onChange={set('description')} placeholder="Oil changed, brake pads" className={inputCls} data-testid="service-what" /></Field>
       <Field label="Who did it?"><input value={f.vendor} onChange={set('vendor')} placeholder="Workshop or person" className={inputCls} /></Field>
       <Field label="Cost"><AmountInput value={f.cost} onChange={set('cost')} testid="service-cost" /></Field>
-      {cost > 0 && <Group label="How was it paid?" hint={f.paid_by ? 'It is entered under Money paid out too, so don’t type it there again.' : 'Choose one to enter it under Money paid out as well.'}><Choice options={[...MODES, ['', 'Already entered']]} value={f.paid_by} onChange={set('paid_by')} testid="service-paid" label="How was it paid?" /></Group>}
+      {cost > 0 && <Group label="How was it paid?" hint={f.paid_by ? 'It is entered under Money paid out too, so don’t type it there again.' : 'Choose one to enter it under Money paid out as well.'}><PayMode last={[['', 'Already entered']]} value={f.paid_by} onChange={set('paid_by')} testid="service-paid" label="How was it paid?" /></Group>}
     </FormDialog>
   );
 }

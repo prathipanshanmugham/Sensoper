@@ -441,7 +441,7 @@ for m, pat in [("GET", "/api/inventory/items*"), ("GET", "/api/inventory/alerts"
                ("GET", "/api/inventory/storage-locations"), ("GET", "/api/material-kits*"), ("GET", "/api/kit-categories"),
                ("GET", "/api/vendors"), ("GET", "/api/partners/assignments/*"), ("GET", "/api/partners/project-scope/*"),
                ("GET", "/api/partners/meta/*"), ("GET", "/api/partners/tags/*"), ("GET", "/api/internal-teams"), ("GET", "/api/internal-teams/{team_id}"),
-               ("GET", "/api/alerts/project/*"), ("GET", "/api/accounts/marketing-summary"), ("GET", "/api/pricing-slabs*"),
+               ("GET", "/api/alerts/project/*"), ("GET", "/api/accounts/marketing-summary"), ("GET", "/api/accounts/ways"), ("GET", "/api/pricing-slabs*"),
                ("GET", "/api/catalogue/*"), ("GET", "/api/terms*"), ("GET", "/api/form-tabs"), ("GET", "/api/locations"), ("GET", "/api/company*"),
                ("GET", "/api/site-diaries/project/*"), ("GET", "/api/projects/{project_id}/*"), ("GET", "/api/projects/reference-candidates"),
                ("GET", "/api/projects/location-review/count"), ("GET", "/api/amc/contracts/{contract_id}"), ("GET", "/api/support/tickets/{ticket_id}"),

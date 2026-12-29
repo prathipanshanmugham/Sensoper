@@ -12,7 +12,7 @@ import { Button } from '../ui/button';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '../ui/sheet';
 import { Chip, Field, errText, inputCls, todayISO, box } from '../kit/PageBits';
 import { confirmAction } from '../kit/confirm';
-import { AmountInput, Choice, Group, MODES, money } from '../accounts/bits';
+import { AmountInput, Choice, Group, PayMode, money } from '../accounts/bits';
 import ItemPicker, { qty } from '../stock/ItemPicker';
 
 export const SALE_TYPES = [['counter', 'Counter'], ['b2b', 'Business'], ['online', 'Online'], ['service', 'Service'], ['amc', 'Maintenance']];
@@ -158,7 +158,7 @@ export default function SaleForm({ open, sale = null, quote = null, items, locat
           {!sale && <div className="space-y-3">
             <Group label="Was it paid?"><Choice options={[['full', 'Paid in full'], ['part', 'Part paid'], ['later', 'Pays later']]} value={paid} onChange={setPaid} testid="sale-paid" label="Was it paid" /></Group>
             {paid === 'part' && <Field label="Paid now" hint={num(amount) > 0 ? `${money(Math.max(t.grand - num(amount), 0))} goes to customer dues` : undefined}><AmountInput value={amount} onChange={setAmount} testid="sale-paid-amount" /></Field>}
-            {paid === 'later' ? <p className="text-sm text-slate-600">{money(t.grand)} goes to customer dues.</p> : paid && <div className="flex flex-wrap items-end gap-3"><Group label="How was it paid?"><Choice options={MODES} value={mode} onChange={setMode} testid="sale-mode" label="How was it paid" /></Group><Field label="On"><input type="date" max={todayISO()} value={paidOn} onChange={(e) => setPaidOn(e.target.value)} className={box('h-10')} /></Field></div>}
+            {paid === 'later' ? <p className="text-sm text-slate-600">{money(t.grand)} goes to customer dues.</p> : paid && <div className="flex flex-wrap items-end gap-3"><Group label="How was it paid?"><PayMode value={mode} onChange={setMode} testid="sale-mode" label="How was it paid" /></Group><Field label="On"><input type="date" max={todayISO()} value={paidOn} onChange={(e) => setPaidOn(e.target.value)} className={box('h-10')} /></Field></div>}
           </div>}
           {sale && <Field label="Why is it changed?"><input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Wrong price typed, one more panel…" className={inputCls} data-testid="sale-reason" /></Field>}
         </div>

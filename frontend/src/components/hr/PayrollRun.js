@@ -10,7 +10,7 @@ import { Switch } from '../ui/switch';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../ui/dialog';
 import { Card, Chip, Empty, Field, Loading, Tile, Tiles, errText, fmtDate, inr, inputCls, todayISO } from '../kit/PageBits';
 import { FormDialog } from '../kit/FormDialog';
-import { Choice, Group } from '../accounts/bits';
+import { Group, PayMode } from '../accounts/bits';
 import { MonthPicker, MoneyRows, RUN_STATUS, StatusChip, addMonth, monthLabel, n0, openPdf, saveFile, thisMonth } from './payBits';
 
 function LineDialog({ month, line, editable, onOpenChange, onSaved }) {
@@ -80,7 +80,7 @@ function PaidForm({ what, onClose, onSaved }) {
   const save = async () => { setBusy(true); try { await what.call(f); toast.success(what.done || 'Saved'); onSaved(); onClose(); } catch (e) { toast.error(errText(e, 'Could not save')); } finally { setBusy(false); } };
   return (
     <FormDialog open={!!what} onClose={onClose} title={what?.title || ''} text={what?.text} save="It is paid" busy={busy} onSave={save} testid="pay-paid">
-      <Group label="Paid from" hint={what?.hint}><Choice options={[['bank', 'Bank'], ['cash', 'Cash'], ['upi', 'UPI'], ['cheque', 'Cheque']]} value={f.mode} onChange={(mode) => setF((x) => ({ ...x, mode }))} testid="pay-paid-mode" label="Paid from" /></Group>
+      <Group label="Paid from" hint={what?.hint}><PayMode without={['card']} value={f.mode} onChange={(mode) => setF((x) => ({ ...x, mode }))} testid="pay-paid-mode" label="Paid from" /></Group>
       <div className="grid grid-cols-2 gap-3"><Field label="On"><input type="date" max={todayISO()} value={f.paid_on} onChange={(e) => setF((x) => ({ ...x, paid_on: e.target.value }))} className={inputCls} data-testid="pay-paid-on" /></Field><Field label="Reference"><input value={f.reference} onChange={(e) => setF((x) => ({ ...x, reference: e.target.value }))} placeholder="NEFT or challan number" className={inputCls} /></Field></div>
     </FormDialog>
   );

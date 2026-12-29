@@ -67,7 +67,7 @@ export async function generateCeoSummaryPDF({ data, company = {}, locationLabel 
     [`Gross profit${h.gross_profit.margin_pct != null ? `, ${h.gross_profit.margin_pct}%` : ''}`, h.gross_profit.known > 0 || h.gross_profit.value ? compact(h.gross_profit.value) : '—', h.gross_profit.unknown > 0 ? { text: `on ${compact(h.gross_profit.known)} with a known cost`, color: INK2 } : change(h.gross_profit.value, h.gross_profit.prev)],
     ['Spent', compact(h.spent.value), change(h.spent.value, h.spent.prev, false)],
     ['Cash in hand', compact(h.cash_in_hand.value), { text: h.cash_in_hand.counted_on ? `counted ${day(h.cash_in_hand.counted_on)}` : 'not counted yet', color: INK2 }],
-    ['In the bank', h.bank.counted == null ? '—' : compact(h.bank.value), { text: h.bank.counted == null ? 'not entered yet' : `entered ${day(h.bank.as_of)}`, color: INK2 }],
+    ['In the bank', h.bank.counted == null ? '—' : compact(h.bank.value), { text: h.overdraft?.entered ? `overdraft: ${compact(h.overdraft.available)} left of ${compact(h.overdraft.limit)}` : h.bank.counted == null ? 'not entered yet' : `entered ${day(h.bank.as_of)}`, color: INK2 }],
     ['Customers owe us', compact(h.owed_to_us.value), { text: `${compact(h.owed_to_us.overdue)} of it late`, color: INK2 }],
   ];
   const tx = M + 88, tw = (W - 88 - 4 * 2) / 3;

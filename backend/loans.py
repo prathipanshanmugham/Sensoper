@@ -3,6 +3,8 @@
 * Each loan keeps its terms (amount, rate, tenure, EMI day) and the payments made against it.
 * An EMI payment is split into interest (balance × monthly rate) and principal; a prepayment is all principal;
   interest-only and charges payments don't reduce the balance; a drawdown (OD / CC limit) raises it.
+* An overdraft has three figures: the limit, what is used and what is left. They start from the last bank statement and follow
+  what is paid from it and into it, also on other pages (money.overdrafts).
 * The schedule shows what is still to come (EMI, interest, principal, balance) from today's balance.
 * EMIs plan bell notes 3 days before; the event calendar shows every EMI date.
 """
@@ -17,6 +19,7 @@ from bson import ObjectId
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
+import money
 import notify
 from dates import ist_day
 from guard import not_twice
@@ -24,6 +27,7 @@ from guard import not_twice
 LOAN_TYPES = ("term_loan", "working_capital", "od_cc", "vehicle", "equipment", "business", "property", "other")
 REVOLVING = ("working_capital", "od_cc")
 PAY_KINDS = ("emi", "prepayment", "interest", "charges", "drawdown", "repayment", "balance")
+VIA = ("bank", "cash", "od")          # where the money of an entry came from or went to; od = the bank took it from the overdraft itself
 
 
 def _f(v, d: float = 0.0) -> float:
@@ -81,8 +85,12 @@ def apply_payments(loan: Dict[str, Any], payments: List[Dict[str, Any]]) -> Dict
     emi        → interest = balance × monthly rate (for each month since the last EMI, at least one), rest is principal
     prepayment → all principal          repayment (OD/CC) → all principal
     interest   → all interest            charges → neither          drawdown → balance goes up
-    balance    → what the bank statement of an OD / CC account says on that day; no money moves"""
+    balance    → what the bank statement of an OD / CC account says on that day; no money moves
+    spent / received → paid from, or put into, the overdraft on another page (money.od_moves)
+    An overdraft's own interest and charges are taken from the overdraft (via od), so they raise what is used. Its balance can go
+    below zero: that is money of ours in the account."""
     r = _f(loan.get("interest_rate")) / 1200
+    revolving = loan.get("loan_type") in REVOLVING
     bal = _f(loan["disbursed_amount"]) if loan.get("disbursed_amount") is not None else _f(loan.get("principal"))
     last = notify.to_date(loan.get("disbursal_date"))
     totals = {"interest_paid": 0.0, "principal_paid": 0.0, "charges_paid": 0.0, "drawn": 0.0}
@@ -102,19 +110,25 @@ def apply_payments(loan: Dict[str, Any], payments: List[Dict[str, Any]]) -> Dict
             last = d or last
             interest_settled = False
         elif kind in ("prepayment", "repayment"):
-            principal = round(min(amt, bal), 2)
+            principal = amt if revolving else round(min(amt, bal), 2)
+        elif kind == "received":
+            bal -= amt
         elif kind == "interest":
             interest = amt
             last = d or last          # interest is paid up to this date
             interest_settled = True
+            bal += amt if p.get("via") == "od" else 0
         elif kind == "drawdown":
             bal += amt
             totals["drawn"] += amt
+        elif kind == "spent":
+            bal += amt
         elif kind == "balance":
             bal = amt
         if kind == "charges":
             totals["charges_paid"] += amt
-        bal = round(max(bal - principal, 0.0), 2)
+            bal += amt if p.get("via") == "od" else 0
+        bal = round(bal - principal if revolving else max(bal - principal, 0.0), 2)
         totals["interest_paid"] += interest
         totals["principal_paid"] += principal
         split.append({**p, "interest_part": interest, "principal_part": principal, "balance_after": bal})
@@ -165,8 +179,9 @@ class LoanIn(BaseModel):
 
 class PaymentIn(BaseModel):
     date: str
-    amount: float = Field(ge=0)
+    amount: float                                    # a statement balance can be below zero: our own money in the account
     kind: str = "emi"
+    via: Optional[str] = None                        # overdraft: bank | cash | od; left out = the usual one for the kind
     reference: Optional[str] = None
     notes: Optional[str] = None
 
@@ -236,8 +251,12 @@ def create_router(db, get_current_user, require_role, create_audit_log, get_perm
     async def _payments(loan_id: str) -> List[Dict[str, Any]]:
         return [{**{k: v for k, v in p.items() if k != "_id"}, "id": str(p["_id"])} async for p in db.loan_payments.find({"loan_id": loan_id})]
 
-    def _summary(l: Dict[str, Any], pays: List[Dict[str, Any]], today: date) -> Dict[str, Any]:
-        st = apply_payments(l, pays)
+    async def _moves(l: Dict[str, Any]) -> List[Dict[str, Any]]:
+        """What other pages paid from an overdraft, or put into it."""
+        return await money.od_moves(db, l) if l.get("loan_type") in REVOLVING and l.get("status", "active") == "active" else []
+
+    def _summary(l: Dict[str, Any], pays: List[Dict[str, Any]], today: date, moves: List[Dict[str, Any]]) -> Dict[str, Any]:
+        st = apply_payments(l, pays + moves)
         out = {k: v for k, v in l.items() if k != "_id"}
         out["id"] = str(l["_id"])
         out.update({"outstanding": st["balance"] if l.get("status", "active") == "active" else 0.0, "interest_paid": st["interest_paid"],
@@ -266,11 +285,11 @@ def create_router(db, get_current_user, require_role, create_audit_log, get_perm
         else:
             out["emis_left"] = 0
             out["closes_on"] = None
-            out["interest_to_come"] = round(st["balance"] * _f(l.get("interest_rate")) / 100, 2) if l.get("loan_type") in REVOLVING and l.get("status", "active") == "active" else 0.0
+            out["interest_to_come"] = round(max(st["balance"], 0) * _f(l.get("interest_rate")) / 100, 2) if l.get("loan_type") in REVOLVING and l.get("status", "active") == "active" else 0.0
             out["interest_next_12m"] = out["interest_to_come"]
-        if l.get("loan_type") in REVOLVING:          # how fresh the figure is: an overdraft moves every day, and only the statement knows
-            out["balance_as_of"] = max([ist_day(p.get("date")) for p in pays if p.get("kind") in ("balance", "drawdown", "repayment")] + [ist_day(l.get("disbursal_date")) or ""])
-        out["utilisation_pct"] = round(st["balance"] / _f(l.get("principal")) * 100, 1) if l.get("loan_type") in REVOLVING and _f(l.get("principal")) else None
+        if l.get("loan_type") in REVOLVING:          # limit, used and what is left, and how fresh they are: only the bank statement really knows
+            v = money.overdraft_view(l, st, pays)
+            out.update({"limit": v["limit"], "available": v["available"], "utilisation_pct": v["used_pct"], "over_limit": v["over_limit"], "balance_entered": v["entered"], "balance_as_of": v["as_of"], "moves": v["moves"]})
         return out
 
     async def _plan_notes(l: Dict[str, Any]) -> None:
@@ -298,7 +317,7 @@ def create_router(db, get_current_user, require_role, create_audit_log, get_perm
         pays: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
         async for p in db.loan_payments.find({}):
             pays[p["loan_id"]].append({**{k: v for k, v in p.items() if k != "_id"}, "id": str(p["_id"])})
-        rows = [_summary(l, pays.get(str(l["_id"]), []), today) async for l in db.loans.find(q).sort("disbursal_date", -1)]
+        rows = [_summary(l, pays.get(str(l["_id"]), []), today, await _moves(l)) async for l in db.loans.find(q).sort("disbursal_date", -1)]
         active = [r for r in rows if r.get("status", "active") == "active"]
         total_out = sum(r["outstanding"] for r in active)
         months = []
@@ -311,7 +330,7 @@ def create_router(db, get_current_user, require_role, create_audit_log, get_perm
                 continue
             if not l.get("emi_amount"):         # an OD / CC limit: a month's interest on what is used today
                 for m in months:
-                    m["interest"] += l["outstanding"] * _f(l.get("interest_rate")) / 1200
+                    m["interest"] += max(l["outstanding"], 0) * _f(l.get("interest_rate")) / 1200
                 continue
             for r in schedule(l["outstanding"], _f(l.get("interest_rate")), _f(l.get("emi_amount")), notify.to_date(l["next_due"]) or today, emi_day=l.get("emi_day")):
                 k = r["date"][:7]
@@ -326,6 +345,8 @@ def create_router(db, get_current_user, require_role, create_audit_log, get_perm
         return {
             "rows": rows,
             "totals": {"active": len(active), "outstanding": round(total_out, 2),
+                       "limit": round(sum(r["limit"] for r in active if "limit" in r), 2), "used": round(sum(r["outstanding"] for r in active if "limit" in r), 2),
+                       "available": round(sum(r["available"] for r in active if "limit" in r), 2),
                        "monthly_emi": round(sum(_f(r.get("emi_amount")) for r in active if r["outstanding"] > 0), 2),
                        "interest_paid_fy": round(sum(r["interest_paid_fy"] for r in rows), 2),
                        "interest_next_12m": round(sum(r["interest_next_12m"] for r in active), 2),
@@ -345,7 +366,7 @@ def create_router(db, get_current_user, require_role, create_audit_log, get_perm
         await _plan_notes(doc)
         await create_audit_log(user["id"], user["name"], "loan_added", "loan", str(res.inserted_id), None,
                                {"lender": doc["lender"], "amount": doc["disbursed_amount"], "rate": doc["interest_rate"]})
-        return _summary(doc, [], notify.today_ist())
+        return _summary(doc, [], notify.today_ist(), await _moves(doc))
 
     @router.post("/loans/emi-preview")
     async def emi_preview(request: Request):
@@ -368,11 +389,11 @@ def create_router(db, get_current_user, require_role, create_audit_log, get_perm
     async def get_loan(loan_id: str, request: Request):
         await _gate(request)
         l = await _loan(loan_id)
-        pays = await _payments(loan_id)
+        pays, moves = await _payments(loan_id), await _moves(await _loan(loan_id))
         today = notify.today_ist()
-        out = _summary(l, pays, today)
-        st = apply_payments(l, pays)
-        out["payments"] = sorted(st["payments"], key=lambda p: str(p.get("date")), reverse=True)
+        out = _summary(l, pays, today, moves)
+        st = apply_payments(l, pays + moves)
+        out["payments"] = sorted(st["payments"], key=lambda p: (str(p.get("date")), str(p.get("created_at") or "")), reverse=True)
         out["schedule"] = (schedule(out["outstanding"], _f(l.get("interest_rate")), _f(l.get("emi_amount")), notify.to_date(out["next_due"]) or today, emi_day=l.get("emi_day"))
                            if l.get("emi_amount") and out["outstanding"] > 0 else [])
         return out
@@ -388,40 +409,49 @@ def create_router(db, get_current_user, require_role, create_audit_log, get_perm
         await _plan_notes(fresh)
         await create_audit_log(user["id"], user["name"], "loan_updated", "loan", loan_id, {"rate": cur.get("interest_rate"), "emi": cur.get("emi_amount")},
                                {"rate": doc["interest_rate"], "emi": doc.get("emi_amount")})
-        return _summary(fresh, await _payments(loan_id), notify.today_ist())
+        return _summary(fresh, await _payments(loan_id), notify.today_ist(), await _moves(fresh))
 
     @router.post("/loans/{loan_id}/payments")
     async def add_payment(loan_id: str, body: PaymentIn, request: Request):
         user = await _gate(request, "edit")
         l = await _loan(loan_id)
-        if body.kind not in PAY_KINDS:
+        doc = await record(l, body.kind, body.amount, body.date, user, body.via, body.reference, body.notes)
+        await create_audit_log(user["id"], user["name"], f"loan_{body.kind}", "loan", loan_id, None, {"amount": doc["amount"], "date": doc["date"]})
+        return await get_loan(loan_id, request)
+
+    async def record(l: Dict[str, Any], kind: str, amount: float, day: str, user: Dict[str, Any], via: Optional[str] = None, reference: Optional[str] = None, notes: Optional[str] = None) -> Dict[str, Any]:
+        """One entry on a loan. Accounts → Between our accounts uses it too, for money taken from or paid into the overdraft."""
+        loan_id, revolving = str(l["_id"]), l.get("loan_type") in REVOLVING
+        if kind not in PAY_KINDS:
             raise HTTPException(status_code=400, detail="Unknown payment kind")
-        if body.amount <= 0 and body.kind != "balance":
+        if not math.isfinite(amount) or abs(amount) > 1e12 or amount <= 0 and kind != "balance":
             raise HTTPException(status_code=400, detail="The amount must be more than ₹0")
-        d = notify.to_date(body.date)
+        if via not in (None, "") + VIA or via == "od" and (not revolving or kind not in ("interest", "charges")):
+            raise HTTPException(status_code=400, detail="Say whether it went through the bank account or cash")
+        via = via or ("od" if revolving and kind in ("interest", "charges") else "bank")
+        d = notify.to_date(day)
         if not d:
             raise HTTPException(status_code=400, detail="Payment date must be a date (YYYY-MM-DD)")
         if d > notify.today_ist():
             raise HTTPException(status_code=400, detail="That date is in the future")
         if d < (notify.to_date(l.get("disbursal_date")) or d):
             raise HTTPException(status_code=400, detail="That date is before the loan was disbursed")
-        if body.kind in ("drawdown", "balance") and l.get("loan_type") not in REVOLVING:
+        if kind in ("drawdown", "balance", "repayment") and not revolving:
             raise HTTPException(status_code=400, detail="That is for working-capital / OD / CC limits")
         if l.get("status", "active") != "active":
             raise HTTPException(status_code=400, detail="This loan is closed")
-        pays = await _payments(loan_id)
-        st = apply_payments(l, pays)
-        if body.kind == "drawdown" and st["balance"] + body.amount > _f(l.get("principal")) * 1.0001:
-            raise HTTPException(status_code=400, detail=f"That goes over the limit of ₹{_f(l.get('principal')):,.0f}")
-        if body.kind in ("prepayment", "repayment") and body.amount > st["balance"] + 1:
-            raise HTTPException(status_code=400, detail=f"More than the balance of ₹{st['balance']:,.0f}")
-        doc = {"loan_id": loan_id, "date": d.isoformat(), "amount": round(body.amount, 2), "kind": body.kind, "reference": body.reference,
-               "notes": body.notes, "by": user["name"], "created_at": notify.now_utc().isoformat()}
-        async with not_twice(db, f"loan:{loan_id}:{body.kind}:{doc['amount']}:{doc['date']}", "This entry"):
+        st = apply_payments(l, await _payments(loan_id) + await _moves(l))
+        if kind == "drawdown" and st["balance"] + amount > _f(l.get("principal")) * 1.0001:
+            left = max(_f(l.get("principal")) - st["balance"], 0)
+            raise HTTPException(status_code=400, detail=f"Only {money.money(left)} of the {money.money(_f(l.get('principal')))} limit is left to use. If that isn't right, enter today's balance from the bank statement first")
+        if kind in ("prepayment", "repayment") and amount > st["balance"] + 1:
+            raise HTTPException(status_code=400, detail=f"More than the balance of ₹{st['balance']:,.0f}" + (". If that isn't right, enter today's balance from the bank statement first" if revolving else ""))
+        doc = {"loan_id": loan_id, "date": d.isoformat(), "amount": round(amount, 2), "kind": kind, "via": via, "reference": reference,
+               "notes": notes, "by": user["name"], "created_at": notify.now_utc().isoformat()}
+        async with not_twice(db, f"loan:{loan_id}:{kind}:{doc['amount']}:{doc['date']}", "This entry"):
             await db.loan_payments.insert_one(doc)
         await _plan_notes(l)
-        await create_audit_log(user["id"], user["name"], f"loan_{body.kind}", "loan", loan_id, None, {"amount": doc["amount"], "date": doc["date"]})
-        return await get_loan(loan_id, request)
+        return doc
 
     @router.delete("/loans/{loan_id}/payments/{payment_id}")
     async def delete_payment(loan_id: str, payment_id: str, request: Request):
@@ -443,7 +473,7 @@ def create_router(db, get_current_user, require_role, create_audit_log, get_perm
         d = notify.to_date(body.closed_on)
         if not d or body.how not in ("closed", "foreclosed"):
             raise HTTPException(status_code=400, detail="Give the closing date (and closed / foreclosed)")
-        st = apply_payments(l, await _payments(loan_id))
+        st = apply_payments(l, await _payments(loan_id) + await _moves(l))
         if st["balance"] > 1 and body.how == "closed":
             raise HTTPException(status_code=400, detail=f"₹{st['balance']:,.0f} is still outstanding. Record the last payment, or choose foreclosed")
         await db.loans.update_one({"_id": l["_id"]}, {"$set": {"status": body.how, "closed_on": d.isoformat(), "close_notes": body.notes}})
@@ -478,4 +508,5 @@ def create_router(db, get_current_user, require_role, create_audit_log, get_perm
         return out
 
     router.calendar_items = calendar_items
+    router.record = record
     return router
