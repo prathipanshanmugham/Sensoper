@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 
 from fastapi import APIRouter, HTTPException, Request
 
+import consumption
 from core import db, features, get_current_user, logger, require_permission, role_ok
 from dates import days_between, today_ist
 from locations import location_scope_filter
@@ -41,10 +42,10 @@ TO_DO = {
 LEAKS = ("low_margin", "underpriced_quote", "material_variance")      # money lost, not money that is late
 
 
-def _generate_project_alerts(project, thresholds, due=None, usage=()):
+def _generate_project_alerts(project, thresholds, due=None, usage=None):
     """What needs attention on one project: a thin margin while the price can still change, an unpaid bill past its date, an
     installation or an approval that is taking too long, and material used beyond the estimate. `due` is the project's row from
-    money.dues(); `usage` its material-usage records."""
+    money.dues(); `usage` its row from consumption.of_projects()."""
     alerts, st = [], project.get("status")
     pr, taxable = project_profit(project), project_taxable(project)
     pct = margin_pct(pr["profit"], pr["known"])
@@ -75,11 +76,9 @@ def _generate_project_alerts(project, thresholds, due=None, usage=()):
     if st == "submitted" and days_between(project.get("submitted_at"), today) > 14:
         alerts.append({"type": "approval_delay", "severity": "low", "message": f"Waiting for approval for {days_between(project.get('submitted_at'), today)} days", "impact": 0})
 
-    # 4. material used beyond the estimate
-    for u in usage:
-        est, act = float(u.get("estimated_qty") or 0), float(u.get("actual_qty") or 0)
-        if est > 0 and act > 0 and (act - est) / est * 100 > thresholds["max_material_variance_pct"]:
-            alerts.append({"type": "material_variance", "severity": "medium", "message": f"{u.get('item_name', '')}: {round((act - est) / est * 100, 1)}% over estimated ({act:g} vs {est:g})", "impact": 0})
+    # 4. material taken beyond the estimate
+    for u in consumption.beyond(usage, thresholds["max_material_variance_pct"]) if usage else []:
+        alerts.append({"type": "material_variance", "severity": "medium", "message": f"{u['name']}: {u['pct']}% more than estimated, {u['text']}", "impact": u["value"]})
     return alerts
 
 
@@ -87,10 +86,8 @@ async def _alerts_for(projects):
     """{project id: alerts} — one look at the dues and the usage records for all of them."""
     thresholds = await _get_thresholds()
     due = {r["id"]: r for r in await dues(db) if r["type"] == "project" and r.get("payer") != "subsidy"}
-    usage = {}
-    async for u in db.material_usage_logs.find({"project_id": {"$in": [str(p["_id"]) for p in projects]}}):
-        usage.setdefault(u["project_id"], []).append(u)
-    return {str(p["_id"]): _generate_project_alerts(p, thresholds, due.get(str(p["_id"])), usage.get(str(p["_id"]), [])) for p in projects}
+    usage = await consumption.of_projects(db, projects)
+    return {str(p["_id"]): _generate_project_alerts(p, thresholds, due.get(str(p["_id"])), usage.get(str(p["_id"]))) for p in projects}
 
 
 def _calc_risk_score(alerts):

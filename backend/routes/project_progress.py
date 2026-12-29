@@ -4,7 +4,8 @@ from datetime import datetime, timezone
 
 from fastapi import APIRouter, HTTPException, Request
 
-from core import db, get_current_user, project_in_scope
+import consumption
+from core import check_module_permission, db, get_current_user, project_in_scope
 from models import MaterialUsageCreate
 from money import pay_day
 from money_moves import project_money
@@ -46,6 +47,20 @@ async def get_project_material_usage(project_id: str, request: Request):
     for l in logs:
         l["id"] = str(l.pop("_id"))
     return logs
+
+
+@router.get("/projects/{project_id}/material-use")
+async def material_use(project_id: str, request: Request):
+    """What the quotation needs of each material against what the job took. Rupees only for those who may see costs."""
+    user = await get_current_user(request)
+    project = await project_in_scope(user, project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    got = (await consumption.of_projects(db, [project]))[project_id]
+    if user["role"] != "admin" and not await check_module_permission(user, "module_pricelist", "view"):
+        hide = lambda r: {k: v for k, v in r.items() if k != "unit_cost" and not k.endswith("_value")}  # noqa: E731
+        got = {**{k: v for k, v in got.items() if k not in ("estimated", "actual", "over", "damaged", "missing", "at_site")}, "rows": [{**hide(r), **({"items": [hide(x) for x in r["items"]]} if r["lump"] else {})} for r in got["rows"]], "hidden": True}
+    return got
 
 
 # ================== DATA COMPLETENESS ==================

@@ -14,6 +14,7 @@ from typing import Any, Awaitable, Callable, Dict, Iterable, List, Optional
 from bson import ObjectId
 
 import channels
+import consumption
 import money
 from audit_rules import is_done, late_points, open_points
 from business_numbers import DEAD_ORDER, DEAD_SALE, STREAMS, by_person, is_stock_item, low_level, low_stock, online_line, person_key, sale_day, sale_net, sold, summary, total, win_rate
@@ -136,11 +137,7 @@ async def profit_leakage(a: Ask) -> Dict[str, Any]:
                      "profit": round(r["profit"]) if r["known"] else None, "margin_pct": pct, "cost_not_known": round(r["unknown"]) or None, "short_of_the_lowest_margin": leak or None,
                      "check": "Sold below cost" if pct is not None and pct < 0 else f"Below {floor:g}%" if leak else "Cost missing" if r["unknown"] else ""})
     s = summary(sales)
-    use: Dict[str, Dict[str, float]] = defaultdict(lambda: defaultdict(float))
-    async for u in a.db.material_usage_logs.find({}):
-        if a.has(u.get("created_at") or u.get("timestamp")):
-            for k, f in (("est", "estimated_qty"), ("act", "actual_qty"), ("waste", "wastage")):
-                use[_name(u.get("item_name"))][k] += _f(u.get(f))
+    use = consumption.by_item((await _material(a)).values())
     rates = await load_rate_inputs(a.db)
     late, per = [], defaultdict(lambda: {"records": 0, "balance": 0.0, "interest_cost": 0.0})
     for d in await money.dues(a.db, a.loc):
@@ -155,7 +152,7 @@ async def profit_leakage(a: Ask) -> Dict[str, Any]:
     held = sum(r["interest_cost"] for r in late)
     return _out("Profit & Leakage Report", {"sales_before_gst_value": round(s["net"]), "profit_value": round(s["profit"]), "margin_pct": s["margin_pct"] if s["margin_pct"] is not None else 0, "cost_not_known_value": round(s["unknown"]),
                                             "short_of_lowest_margin_value": round(short), "credit_interest_cost": round(held)},
-                {"profit": rows, "material_variance": [{"item": k, "estimated": round(v["est"], 1), "actual": round(v["act"], 1), "variance": round(v["act"] - v["est"], 1), "wastage": round(v["waste"], 1)} for k, v in use.items()],
+                {"profit": rows, "material_variance": [{"item": x["item"], "estimated": x["quoted"], "actual": x["actual"], "variance": round(x["actual"] - x["quoted"], 2), "wastage": round(x["damaged"] + x["missing"], 2)} for x in use],
                  "credit_interest": late, "credit_by_customer": sorted(({"customer": k, "bills": v["records"], "balance": round(v["balance"]), "interest_cost": round(v["interest_cost"])} for k, v in per.items()), key=lambda r: -r["interest_cost"])},
                 {"Profit": round(max(s["profit"], 0)), "Cost": round(s["known"] - s["profit"]), "Cost not known": round(s["unknown"]), "GST": round(s["value"] - s["net"]), "Short of the lowest margin": round(short), "Credit interest": round(held)})
 
@@ -445,11 +442,7 @@ async def inventory_material(a: Ask) -> Dict[str, Any]:
                       "stock_value": round(_f(i.get("quantity")) * _f(i.get("unit_price"))), "movement": "Fast" if r["times"] >= FAST else "Slow" if r["times"] else "Not moving"})
     moves.sort(key=lambda r: (-r["times_out"], -r["stock_value"]))
     asked = str(a.movement_type or "all").strip().lower().replace("_", " ")
-    use: Dict[str, Dict[str, float]] = defaultdict(lambda: defaultdict(float))
-    async for u in a.db.material_usage_logs.find({}):
-        if a.has(u.get("created_at") or u.get("timestamp")):
-            for k, f in (("est", "estimated_qty"), ("act", "actual_qty"), ("waste", "wastage")):
-                use[_name(u.get("item_name"))][k] += _f(u.get(f))
+    use = consumption.by_item((await _material(a)).values())
     cats: Dict[str, float] = defaultdict(float)
     for i in items:
         cats[shelf(i.get("category"))] += _f(i.get("quantity")) * _f(i.get("unit_price"))
@@ -459,8 +452,8 @@ async def inventory_material(a: Ask) -> Dict[str, Any]:
                                    "value": round(_f(i.get("quantity")) * _f(i.get("unit_price"))), "warn_below": low_level(i) or None, "low": "Yes" if str(i["_id"]) in low else ""} for i in sorted(items, key=lambda i: str(i.get("name")).lower())],
                  "low_stock": [{"name": i.get("name"), "quantity": _f(i.get("quantity")), "warn_below": low_level(i), "short_by": round(max(low_level(i) - _f(i.get("quantity")), 0), 2)} for i in items if str(i["_id"]) in low],
                  "movement": [m for m in moves if asked in ("all", m["movement"].lower())],
-                 "material_usage": [{"item": k, "estimated": round(v["est"], 1), "actual": round(v["act"], 1), "variance": round(v["act"] - v["est"], 1), "wastage": round(v["waste"], 1),
-                                     "status": "Excess" if v["act"] > v["est"] else "Short" if v["act"] < v["est"] else "OK"} for k, v in use.items()]}, dict(cats))
+                 "material_usage": [{"item": x["item"], "estimated": x["quoted"], "actual": x["actual"], "variance": round(x["actual"] - x["quoted"], 2), "wastage": round(x["damaged"] + x["missing"], 2),
+                                     "status": "Excess" if x["actual"] > x["quoted"] else "Short" if x["actual"] < x["quoted"] else "OK"} for x in use]}, dict(cats))
 
 
 async def inbound(a: Ask) -> Dict[str, Any]:
@@ -494,23 +487,25 @@ async def outbound(a: Ask) -> Dict[str, Any]:
                                     "distance_km_count": round(sum(r["distance_km"] for r in live))}, rows, Counter(str(r["status"]).capitalize() for r in rows))
 
 
+async def _material(a: Ask) -> Dict[str, Dict[str, Any]]:
+    """{project id: its material, quoted against taken} for the jobs won in the period that had goods sent, with the project itself."""
+    ps = [p async for p in a.db.projects.find({**a.loc, "status": {"$in": list(WON)}, "deleted_at": {"$exists": False}}, consumption.NEED) if a.has(won_day(p))]
+    got = await consumption.of_projects(a.db, ps)
+    return {str(p["_id"]): {**got[str(p["_id"])], "project": p} for p in ps if got[str(p["_id"])]["state"] != "none"}
+
+
 async def excess_material(a: Ask) -> Dict[str, Any]:
-    names = {str(p["_id"]): (p.get("customer") or {}).get("name") or p.get("reference_number") async for p in a.db.projects.find(a.loc, {"customer.name": 1, "reference_number": 1})}
-    rows, items, damaged = [], defaultdict(lambda: {"issued": 0.0, "used": 0.0, "missing": 0.0}), 0.0
-    async for d in a.db.material_reconciliation.find({}):
-        day = ist_day(d.get("reconciled_at") or d.get("submitted_at") or d.get("created_at"))
-        if str(d.get("project_id")) not in names or not a.has(day):
-            continue
-        lines = d.get("lines") or []
-        for ln in lines:
-            damaged += _f(ln.get("qty_damaged"))
-            i = items[_name(ln.get("name"))]
-            i["issued"], i["used"], i["missing"] = i["issued"] + _f(ln.get("qty_issued")), i["used"] + _f(ln.get("qty_consumed")), i["missing"] + _f(ln.get("variance"))
-        rows.append({"project": names[str(d["project_id"])], "status": d.get("status"), "closed_on": day, "not_accounted_for_value": round(sum(_f(ln.get("variance_value")) for ln in lines), 2),
-                     "left_at_site_value": round(sum(_f(ln.get("qty_at_site")) * _f(ln.get("unit_cost")) for ln in lines), 2)})
-    return _out("Excess Material Report", {"projects_count": len(rows), "left_at_site_value": round(sum(r["left_at_site_value"] for r in rows), 2), "not_accounted_for_value": round(sum(r["not_accounted_for_value"] for r in rows), 2),
-                                           "damaged_count": round(damaged, 2)},
-                {"projects": rows, "items": [{"item": k, **{x: round(y, 2) for x, y in v.items()}} for k, v in sorted(items.items(), key=lambda x: -abs(x[1]["missing"]))]}, {k: v["missing"] for k, v in items.items() if v["missing"] > 0})
+    """The material of every job: what the quotation allowed, what it took, and what was damaged, left behind or can't be accounted for."""
+    got = await _material(a)
+    rows = [{"project": (g["project"].get("customer") or {}).get("name") or g["project"].get("reference_number"), "number": g["project"].get("reference_number"), "won_on": won_day(g["project"]), "checked": "Yes" if g["state"] == "checked" else "No", "quoted_value": g["estimated"], "taken_value": g["actual"],
+             "more_than_quoted_value": g["over"], "damaged_value": g["damaged"], "left_at_site_value": g["at_site"], "not_accounted_for_value": g["missing"], "no_cost_for": ", ".join(g["no_cost"][:3])} for g in got.values()]
+    rows.sort(key=lambda r: -r["more_than_quoted_value"])
+    items = [{"item": x["item"], "projects": x["projects"], "quoted": x["quoted"], "taken": x["actual"], "difference_qty": round(x["actual"] - x["quoted"], 2), "damaged_qty": x["damaged"], "not_accounted_for_qty": x["missing"], "difference_value": x["value"]} for x in consumption.by_item(got.values())]
+    each = [{"project": (g["project"].get("customer") or {}).get("name"), "item": r["name"], "quoted": None if r["lump"] else r["quoted"], "taken": None if r["lump"] else r["actual"], "quoted_value": r["quoted_value"], "taken_value": r["actual_value"], "difference_value": r["over_value"], "difference_pct": r["over_pct"]} for g in got.values() for r in g["rows"] if r["started"]]
+    kw = [{"material": x["name"], "finished_projects": x["projects"], "quotations_allow_per_kw_amount": x["allowed_per_kw"], "jobs_took_per_kw_amount": x["took_per_kw"], "difference_per_kw_amount": x["took_per_kw"] - x["allowed_per_kw"]} for x in consumption.per_kw(got.values())]
+    t = lambda k: round(sum(r[k] for r in rows), 2)  # noqa: E731
+    return _out("Material: quoted and taken", {"projects_count": len(rows), "quoted_value": t("quoted_value"), "taken_value": t("taken_value"), "more_than_quoted_value": t("more_than_quoted_value"), "damaged_value": t("damaged_value"), "left_at_site_value": t("left_at_site_value"), "not_accounted_for_value": t("not_accounted_for_value")},
+                {"projects": rows, "items": items, "each_item": each, "per_kw": kw}, {r["project"]: r["more_than_quoted_value"] for r in rows if r["more_than_quoted_value"] > 0})
 
 
 async def brand_returns(a: Ask) -> Dict[str, Any]:

@@ -74,6 +74,7 @@ export const inboxAPI = {
 
 // Projects API
 export const projectsAPI = {
+  materialUse: (id) => api.get(`/projects/${id}/material-use`),            // each material: quoted against taken
   getAll: (status = null) => api.get('/projects', { params: status ? { status } : {} }),
   getOne: (id) => api.get(`/projects/${id}`),
   inverterPassword: (id) => api.get(`/projects/${id}/inverter-password`),
