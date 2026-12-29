@@ -7,11 +7,12 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { toast } from 'sonner';
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, AreaChart, Area, ReferenceDot } from 'recharts';
-import { Download, Loader2, ArrowUpRight, ArrowDownRight, Minus, Table2, LineChart as LineIcon, PieChart, ChevronRight } from 'lucide-react';
+import { Download, Loader2, ArrowUpRight, ArrowDownRight, Minus, Table2, LineChart as LineIcon, PieChart, ChevronRight, Sunset } from 'lucide-react';
 import { Button } from '../components/ui/button';
 import { errText } from '../components/kit/PageBits';
 import { statusLabel } from '../components/project/bits';
 import { reportsAPI, companyAPI } from '../utils/api';
+import { useAuth } from '../contexts/AuthContext';
 import { useLocationScope, LocationScopeSelect } from '../components/LocationScope';
 import { generateCeoSummaryPDF } from '../utils/ceoSummaryPDF';
 
@@ -46,6 +47,21 @@ function Delta({ cur, prev, goodUp = true, against }) {
       <Icon className="h-3.5 w-3.5" aria-hidden="true" />{flat ? 'Same' : `${pct > 0 ? '+' : '−'}${Math.abs(pct) >= 100 ? Math.round(Math.abs(pct)) : Math.abs(pct).toFixed(1)}%`}
       <span className="font-normal text-slate-500">&nbsp;vs {against}</span>
     </span>
+  );
+}
+
+/** Limit, used and left to use, each on its own: an overdraft is not money in the bank. */
+function OverdraftStat({ o }) {
+  const pct = o.limit ? Math.min(100, Math.max(0, (o.used / o.limit) * 100)) : 0;
+  return (
+    <Link to="/dashboard/credits" className="col-span-2 rounded-xl border border-slate-200 bg-white p-3 hover:border-slate-300 sm:p-4" data-testid="ceo-overdraft">
+      <p className="text-xs font-medium text-slate-500">Overdraft</p>
+      {o.entered ? <>
+        <div className="mt-1 grid grid-cols-3 gap-2">{[['Left to use', o.available], ['Used', o.used], ['Limit', o.limit]].map(([l, v]) => <div key={l}><p className={`font-['Outfit'] text-lg font-semibold tabular-nums tracking-tight sm:text-xl ${v < 0 ? 'text-rose-700' : 'text-slate-900'}`}>{compact(v)}</p><p className="text-xs text-slate-500">{l}</p></div>)}</div>
+        <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-slate-100"><div className={`h-full rounded-full ${pct >= 90 ? 'bg-rose-500' : 'bg-amber-500'}`} style={{ width: `${pct}%` }} /></div>
+        <p className="mt-1.5 text-xs text-slate-500">From the statement of {day(o.as_of)}, updated since</p>
+      </> : <p className="mt-1 text-sm text-slate-600">The limit is {compact(o.limit)}. Enter how much is used in Accounts.</p>}
+    </Link>
   );
 }
 
@@ -120,6 +136,8 @@ function EndLabel({ viewBox, value, name, color, offset = 0 }) {   // direct lab
 }
 
 export default function CeoReport({ embedded = false }) {
+  const { user, isAdmin, can } = useAuth();
+  const whole = isAdmin || !user?.location_ids?.length;          // the daily summary is about the whole company
   const scope = useLocationScope('ceo_location_scope');
   const [period, setPeriod] = useState(() => { try { return localStorage.getItem('sensoper.ceo.period') || 'this_month'; } catch { return 'this_month'; } });
   const [range, setRange] = useState({ start: '', end: '' });
@@ -183,6 +201,7 @@ export default function CeoReport({ embedded = false }) {
             </span>
           )}
           <div className="w-full sm:w-56"><LocationScopeSelect scope={scope} testIdPrefix="ceo-location" /></div>
+          {whole && <Button asChild variant="outline" className="h-9 gap-1.5"><Link to="/dashboard/daily-summary" data-testid="ceo-day"><Sunset className="h-4 w-4" />Daily summary</Link></Button>}
           <Button variant="outline" className="h-9 gap-1.5" onClick={pdf} disabled={!data || pdfBusy} data-testid="ceo-pdf">{pdfBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}PDF</Button>
         </div>
       </div>
@@ -226,7 +245,7 @@ export default function CeoReport({ embedded = false }) {
             </div>
           </section>
 
-          <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
+          <div className={`grid grid-cols-2 gap-3 ${h.overdraft ? 'md:grid-cols-4' : 'md:grid-cols-3 xl:grid-cols-6'}`}>
             <Stat label="Money received" value={compact(h.received.value)} to="/dashboard/credits?section=in" testid="ceo-received"><Delta cur={h.received.value} prev={h.received.prev} against="before" /></Stat>
             <Stat label={gp.margin_pct != null ? `Gross profit, ${gp.margin_pct}%` : 'Gross profit'} value={gp.known > 0 || gp.value ? compact(gp.value) : '—'} testid="ceo-profit">
               {gp.unknown > 0 ? <span className="text-xs text-slate-500">On the {compact(gp.known)} of sales whose cost is known</span> : <Delta cur={gp.value} prev={gp.prev} against="before" />}
@@ -241,6 +260,7 @@ export default function CeoReport({ embedded = false }) {
             <Stat label="Customers owe us" value={compact(h.owed_to_us.value)} to="/dashboard/credits?section=dues" testid="ceo-owed">
               <span className="text-xs text-slate-500">{compact(h.owed_to_us.overdue)} of it late{h.owed_to_us.running > 0 ? `; ${compact(h.owed_to_us.running)} more on ${h.owed_to_us.running_projects} running ${h.owed_to_us.running_projects === 1 ? 'project' : 'projects'}` : ''}</span>
             </Stat>
+            {h.overdraft && <OverdraftStat o={h.overdraft} />}
           </div>
 
           {todo.length > 0 && (
@@ -343,12 +363,12 @@ export default function CeoReport({ embedded = false }) {
             </Card>
 
             {data.consolidated && data.branches.length > 0 && (
-              <Card title="Branches" sub={`Revenue, ${data.period.label}`} testid="ceo-branches">
+              <Card title="Branches" sub={`Revenue, ${data.period.label}`} to="/dashboard/branch-profit" testid="ceo-branches">
                 <Bars rows={data.branches.map((b) => ({ key: b.id || 'none', label: b.name, value: b.revenue }))} colors={VIZ.s1} />
               </Card>
             )}
 
-            <Card title="Who sold the most" sub={`Direct sales and projects won, ${data.period.label}`} testid="ceo-people">
+            <Card title="Who sold the most" sub={`Direct sales and projects won, ${data.period.label}`} to={can('module_reports') ? '/dashboard/performance' : undefined} testid="ceo-people">
               {data.people.length ? <Bars rows={data.people.map((p) => ({ label: p.name, value: p.revenue }))} colors={VIZ.s1} /> : <p className="py-4 text-center text-sm text-slate-500">No sales in this period yet.</p>}
             </Card>
 

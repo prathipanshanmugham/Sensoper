@@ -1,4 +1,4 @@
-/* What the project earns (admins only): each part's price against its cost. A part without a cost on record is shown as "not
+/* What the quotation earns (admins only): each part's price against its cost. What the job really cost is project/ActualCostCard.js. A part without a cost on record is shown as "not
  * known" and left out of the margin, never counted as pure profit. */
 import { useEffect, useState } from 'react';
 import { Lock } from 'lucide-react';
@@ -7,7 +7,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { Card, errText } from './kit/PageBits';
 import { money } from './accounts/bits';
 
-export default function ProjectProfitCard({ project }) {
+export default function ProjectProfitCard({ project, won }) {
   const { isAdmin } = useAuth();
   const [d, setD] = useState(null);
   const [why, setWhy] = useState('');
@@ -15,7 +15,7 @@ export default function ProjectProfitCard({ project }) {
   useEffect(() => { if (isAdmin && price > 0) invoicingAPI.getProfit(id).then((r) => { setD(r.data); setWhy(''); }).catch((e) => setWhy(errText(e, 'Could not work it out'))); }, [id, isAdmin, price, at]);
   if (!isAdmin || !(price > 0)) return null;
   return (
-    <Card title={<span className="flex items-center gap-1.5">Profit<Lock className="h-3.5 w-3.5 text-slate-400" /></span>} sub="Only admins see this" testid="profit-calculator-card">
+    <Card title={<span className="flex items-center gap-1.5">{won ? 'Profit in the quotation' : 'Profit'}<Lock className="h-3.5 w-3.5 text-slate-400" /></span>} sub="Only admins see this" testid="profit-calculator-card">
       {why ? <p className="text-sm text-rose-700">{why}</p> : !d ? null : <>
         <div className="flex flex-wrap items-baseline gap-x-3"><span className={`font-['Outfit'] text-2xl font-semibold tabular-nums ${d.gross_profit < 0 ? 'text-rose-700' : 'text-slate-900'}`} data-testid="profit-gross-profit">{d.known > 0 ? money(Math.round(d.gross_profit)) : 'Not known'}</span>{d.gross_margin_pct != null && d.known > 0 && <span className="text-sm text-slate-600" data-testid="profit-gross-margin-pct">{d.gross_margin_pct}% of {money(Math.round(d.known))}</span>}</div>
         {d.unknown > 1 && <p className="mt-1 text-sm text-slate-600">{money(Math.round(d.unknown))} of the price has no cost on record{d.package ? ', because the system is sold at a package price' : ''}, so its profit isn’t known.</p>}

@@ -27,7 +27,7 @@ def _too_much(amount: float, due: float, what: str) -> None:
 
 
 # ───────────── customer credits ─────────────
-async def pay_credit(db, user: Dict[str, Any], credit: Dict[str, Any], amount: Any, mode: Any = "cash", day: Any = None, reference: str = "", notes: str = "") -> Dict[str, Any]:
+async def pay_credit(db, user: Dict[str, Any], credit: Dict[str, Any], amount: Any, mode: Any = "cash", day: Any = None, reference: str = "", notes: str = "", repeat_ok: bool = False, **extra) -> Dict[str, Any]:
     """A payment on a customer due. A due that came from a direct sale is paid on the sale itself, so the two always agree."""
     amount, mode, day = clean_amount(amount), clean_mode(mode), clean_day(day, "The payment date")
     if credit.get("status") not in CREDIT_OPEN:
@@ -36,21 +36,21 @@ async def pay_credit(db, user: Dict[str, Any], credit: Dict[str, Any], amount: A
         sale = await db.sales.find_one({"_id": ObjectId(str(credit["reference_id"]))})
         if sale:
             from sales import record_sale_payment
-            out = await record_sale_payment(db, sale, {"amount": amount, "mode": mode, "paid_on": day, "reference": reference or notes, "received_by": user.get("id"), "received_by_name": user.get("name")})
+            out = await record_sale_payment(db, sale, {"amount": amount, "mode": mode, "paid_on": day, "reference": reference or notes, "received_by": user.get("id"), "received_by_name": user.get("name"), "repeat_ok": repeat_ok, **extra})
             return {"id": out["id"], "balance": max(out["balance_due"], 0), "kind": "sale"}
     before = credit_paid(credit)
     _too_much(amount, round(_f(credit.get("total_amount")) - before, 2), "")
     paid = round(before + amount, 2)
     balance = round(max(_f(credit.get("total_amount")) - paid, 0), 2)
     now = now_iso()
-    async with not_twice(db, f"pay:credit:{credit['_id']}:{amount}:{mode}:{day}", "This payment"):
+    async with not_twice(db, f"pay:credit:{credit['_id']}:{amount}:{mode}:{day}", "This payment", again=repeat_ok):
         r = await db.customer_credits.update_one({"_id": credit["_id"], "amount_paid": credit.get("amount_paid"), "status": {"$in": list(CREDIT_OPEN)}},
                                                  {"$set": {"amount_paid": paid, "balance": balance, "status": "closed" if balance < 1 else "open", "updated_at": now,
                                                            **({"closed_at": now, "balance": 0} if balance < 1 else {})}})
         if not r.matched_count:
             raise HTTPException(status_code=409, detail="Someone else just changed this due. Reload the page and enter the payment again")
         doc = {"credit_id": str(credit["_id"]), "amount": amount, "payment_method": mode, "paid_on": day, "reference": reference or "", "notes": notes or "",
-               "recorded_by": user.get("name"), "recorded_by_id": user.get("id"), "created_at": now}
+               "recorded_by": user.get("name"), "recorded_by_id": user.get("id"), "created_at": now, **({"repeat_ok": True} if repeat_ok else {}), **extra}
         new = await db.credit_payments.insert_one(doc)
     await _log(db, user, "payment_received", "customer_credit", credit["_id"], None, {k: doc[k] for k in ("amount", "payment_method", "paid_on", "reference")}, credit.get("customer_name"))
     return {"id": str(new.inserted_id), "balance": 0.0 if balance < 1 else balance, "kind": "credit"}
@@ -82,14 +82,14 @@ async def pay_project(db, user: Dict[str, Any], project: Dict[str, Any], amount:
         _too_much(amount, m["subsidy_due"] if payer == "subsidy" else m["customer_due"], " on this project")
     doc = {"project_id": str(project["_id"]), "amount": amount, "payment_method": mode, "paid_on": day, "reference": reference or "", "notes": notes or "", "payer": payer,
            "recorded_by": user.get("id"), "recorded_by_name": user.get("name"), "created_at": now_iso(), **extra}
-    async with not_twice(db, f"pay:project:{doc['project_id']}:{amount}:{mode}:{day}:{payer}", "This payment"):
+    async with not_twice(db, f"pay:project:{doc['project_id']}:{amount}:{mode}:{day}:{payer}", "This payment", again=bool(extra.get("repeat_ok"))):
         r = await db.payments.insert_one(doc)
     await _log(db, user, "payment_received", "project", project["_id"], None, {k: doc[k] for k in ("amount", "payment_method", "paid_on", "reference", "payer")}, project.get("reference_number"))
     return {"id": str(r.inserted_id), "balance": round(max(m["due"] - amount, 0), 2), "kind": "project"}
 
 
 # ───────────── maintenance contracts ─────────────
-async def pay_amc(db, user: Dict[str, Any], contract: Dict[str, Any], amount: Any, mode: Any = "cash", day: Any = None, reference: str = "", notes: str = "") -> Dict[str, Any]:
+async def pay_amc(db, user: Dict[str, Any], contract: Dict[str, Any], amount: Any, mode: Any = "cash", day: Any = None, reference: str = "", notes: str = "", **extra) -> Dict[str, Any]:
     amount, mode, day = clean_amount(amount), clean_mode(mode), clean_day(day, "The payment date")
     if contract.get("status") == "cancelled":
         raise HTTPException(status_code=400, detail="This contract is cancelled. Nothing is due on it")
@@ -99,8 +99,8 @@ async def pay_amc(db, user: Dict[str, Any], contract: Dict[str, Any], amount: An
     if total > 0:
         _too_much(amount, round(total - paid, 2), " on this contract")
     doc = {"amc_contract_id": cid, "amount": amount, "payment_method": mode, "paid_on": day, "reference": reference or "", "notes": notes or "", "payer": "customer",
-           "recorded_by": user.get("id"), "recorded_by_name": user.get("name"), "created_at": now_iso()}
-    async with not_twice(db, f"pay:amc:{cid}:{amount}:{mode}:{day}", "This payment"):
+           "recorded_by": user.get("id"), "recorded_by_name": user.get("name"), "created_at": now_iso(), **extra}
+    async with not_twice(db, f"pay:amc:{cid}:{amount}:{mode}:{day}", "This payment", again=bool(extra.get("repeat_ok"))):
         r = await db.payments.insert_one(doc)
     await _log(db, user, "payment_received", "amc_contract", cid, None, {k: doc[k] for k in ("amount", "payment_method", "paid_on", "reference")}, contract.get("contract_number"))
     return {"id": str(r.inserted_id), "balance": round(max(total - paid - amount, 0), 2), "kind": "amc"}

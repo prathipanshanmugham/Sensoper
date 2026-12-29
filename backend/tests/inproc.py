@@ -7,6 +7,7 @@
             yield world
 """
 import asyncio
+import base64
 import os
 import pathlib
 import secrets
@@ -19,7 +20,7 @@ mongomock_motor = pytest.importorskip("mongomock_motor")
 httpx = pytest.importorskip("httpx")
 
 for _k, _v in {"MONGO_URL": "mongodb://localhost:27017", "DB_NAME": "inproc_test", "JWT_SECRET": "t" * 48, "ADMIN_EMAIL": "boss@example.com",
-               "ADMIN_PASSWORD": "t-" + secrets.token_hex(12), "STORAGE_ROOT": "/tmp/sensoper-inproc-test"}.items():
+               "ADMIN_PASSWORD": "t-" + secrets.token_hex(12), "STORAGE_ROOT": "/tmp/sensoper-inproc-test", "VAULT_MASTER_KEY": base64.urlsafe_b64encode(os.urandom(32)).decode()}.items():
     os.environ.setdefault(_k, _v)
 
 import motor.motor_asyncio as _m  # noqa: E402
@@ -43,6 +44,8 @@ class World:
     def __enter__(self):
         asyncio.set_event_loop(self.loop)          # a real MongoDB's client asks for it (the in-memory one doesn't)
         self.run(server.app.router.startup())
+        self.run(db.role_permissions.delete_many({}))          # the rights a new system has, whatever an earlier file switched on
+        core._PERM_CACHE.clear()
         self.admin = self.run(self.login(os.environ["ADMIN_EMAIL"], os.environ["ADMIN_PASSWORD"]))
         return self
 
@@ -61,7 +64,7 @@ class World:
         await db.users.delete_many({"email": {"$regex": self.tag}})
         for c in ("account_entries", "customer_credits", "credit_payments", "payments", "sales", "projects", "project_invoices", "material_quotes", "website_leads", "inventory_items", "inventory_movements",
                   "inventory_transactions", "purchase_orders", "deliveries", "amc_contracts", "amc_service_visits", "ecommerce_orders", "partners", "partner_assignments", "partner_payments", "loans", "loan_payments",
-                  "payroll_runs", "investor_ledger", "customers", "recent_saves", "action_requests", "deletion_requests", "approvals", "brand_returns", "vendors", "purchase_requests", "locations"):
+                  "payroll_runs", "investor_ledger", "customers", "recent_saves", "action_requests", "deletion_requests", "approvals", "brand_returns", "vendors", "purchase_requests", "locations", "serials", "serial_skips", "due_calls"):
             await db[c].delete_many({})
 
     def run(self, coro):

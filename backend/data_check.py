@@ -13,8 +13,14 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional
 from bson import ObjectId
 from fastapi import HTTPException
 
+import branch_profit
 import categories
 import money
+import gst_check
+import odoo_items
+import project_costs
+import serials
+import twice
 from business_numbers import is_stock_item, person_key, sell_price
 from buying import is_placed, line_amounts, pair_duplicates, po_day, po_total
 from dates import ist_day, now_iso, today_ist
@@ -67,9 +73,55 @@ async def no_mode(db) -> List[Dict[str, Any]]:
 
 async def _fix_mode(db, user, ids, body) -> int:
     mode = body.get("value")
-    if mode not in ("cash", "bank", "upi", "cheque", "card"):
-        raise HTTPException(status_code=400, detail="Say how it was paid: cash, bank, UPI, cheque or card")
+    if mode not in ("cash", "bank", "upi", "cheque", "card", "od"):
+        raise HTTPException(status_code=400, detail="Say how it was paid: cash, bank, UPI, cheque, card or the overdraft")
+    if mode == "od" and not await money.open_overdrafts(db):
+        raise HTTPException(status_code=400, detail="No overdraft is set up. Add it on the Loans page first")
     return (await db.account_entries.update_many({"_id": {"$in": ids}, "paid_by": {"$in": [None, "", "other"]}}, {"$set": {"paid_by": mode}})).modified_count
+
+
+async def entered_twice(db) -> List[Dict[str, Any]]:
+    """Payments, sales and purchases that look like one entered twice. A payment can be taken off here (it stays on the record,
+    crossed out); a sale or an order is opened, because its goods have to go back as well."""
+    def when(r: Dict[str, Any]) -> str:
+        d = money.to_day(r["day"])
+        return (d.strftime("%d %b") if d else "no date") + (f" by {r['by']}" if r.get("by") else "")
+
+    paid_there = {str(e["_id"]) async for e in db.account_entries.find({"partner_id": {"$nin": [None, ""]}}, {"_id": 1})}       # paid on the Subcontractors page: taken off there
+    out = []
+    for p in await twice.among(db):
+        a, b = p["first"], p["second"]
+        only_open = b["id"] in paid_there
+        out.append({"id": f"{b['kind']}:{b['id']}:{'' if b.get('item') is None else b['item']}", "title": f"{_inr(b['amount'])} {'from' if p['kind'] == 'in' else 'for'} {b['what']}",
+                    "detail": f"Entered for {when(a)}, and again for {when(b)}." + (" Both have the same reference." if twice.ref_key(a.get("reference")) and twice.ref_key(a.get("reference")) == twice.ref_key(b.get("reference")) else ""),
+                    "link": "/dashboard/partners" if only_open else b["link"], "open_only": only_open})
+    for p in await twice.bills_among(db):
+        a, b = p["first"], p["second"]
+        if p["kind"] == "sale":
+            out.append({"id": f"bill:{b['_id']}", "title": f"{b.get('invoice_number')} and {a.get('invoice_number')}: {(b.get('customer') or {}).get('name')}", "detail": f"Both {_inr(_f(b.get('grand_total')))}, billed on {a.get('sale_date')} and {b.get('sale_date')}. If it is one sale, cancel the second.",
+                        "link": f"/dashboard/sales?sale={b['_id']}", "open_only": True})
+        else:
+            out.append({"id": f"order:{b['_id']}", "title": f"{b.get('po_number')} and {a.get('po_number')}: {b.get('supplier_name')}", "detail": f"Both {_inr(po_total(b))}, ordered on {po_day(a)} and {po_day(b)}. If it is one purchase, cancel the second.",
+                        "link": f"/dashboard/purchase-inbound?tab=orders&po={b['_id']}", "open_only": True})
+    return out
+
+
+async def _fix_twice(db, user, ids, body) -> int:
+    from money_moves import _log, void_payment
+    known, n = {r["id"]: r for r in await entered_twice(db)}, 0
+    for i in ids:
+        row = known.get(i)
+        if not row or row["open_only"]:
+            continue
+        kind, id_, item = i.split(":")
+        if kind in ("sale", "project", "credit", "amc"):
+            await void_payment(db, user, kind, id_, int(item) if item else None, "Entered twice", lambda where: True)
+        else:
+            e = await db.account_entries.find_one({"_id": ObjectId(id_)})
+            await db.account_entries.delete_one({"_id": e["_id"]})
+            await _log(db, user, "delete", "account_entry", id_, e, None, "Entered twice")
+        n += 1
+    return n
 
 
 async def report_payments(db) -> List[Dict[str, Any]]:
@@ -124,11 +176,42 @@ async def _fix_move(db, user, ids, body) -> int:
 
 
 async def od_full(db) -> List[Dict[str, Any]]:
+    return [{"id": x["id"], "title": f"{x['name']}. Limit {_inr(x['limit'])}", "detail": "The whole limit counts as used. Enter the balance on today's bank statement.", "link": f"/dashboard/loans?loan={x['id']}"}
+            for x in await money.overdrafts(db) if not x["entered"]]
+
+
+async def site_costs(db) -> List[Dict[str, Any]]:
+    """Transport, labour and other running costs that name a customer with a project, but aren't entered for that project."""
     out = []
-    async for x in db.loans.find({"loan_type": {"$in": ["od_cc", "working_capital"]}, "status": {"$in": [None, "active"]}}):
-        if abs(_f(x.get("disbursed_amount")) - _f(x.get("principal"))) < 1 and not await db.loan_payments.find_one({"loan_id": str(x["_id"])}):
-            out.append({"id": str(x["_id"]), "title": f"{x.get('lender')}. Limit {_inr(_f(x.get('principal')))}", "detail": "The whole limit counts as owed. Record the balance on today's bank statement.", "link": f"/dashboard/loans?loan={x['_id']}"})
+    for r in await project_costs.unlinked(db):
+        e = r["entry"]
+        out.append({"id": str(e["_id"]), "title": f"{_inr(_f(e.get('amount')))}: {e.get('description')}", "detail": f"{e.get('entry_date')}, {project_costs.COST_TYPES[project_costs.guess_type(e.get('description'))][0].lower()}",
+                    "options": [{"id": str(p["_id"]), "label": project_costs.label(p)} for p in r["projects"]]})
     return out
+
+
+async def ndcr_subsidy(db) -> List[Dict[str, Any]]:
+    """NDCR panels on a project with a subsidy."""
+    out = []
+    for r in await serials.ndcr_on_subsidy(db):
+        p = r["project"]
+        out.append({"id": str(p["_id"]), "title": project_costs.label(p), "detail": f"{r['numbers']} NDCR panel{'s' if r['numbers'] != 1 else ''} at the site" if r["numbers"] else f"The quotation has {r['panel']}", "link": f"/dashboard/projects/{p['_id']}?tab=work"})
+    return out
+
+
+async def _fix_site_costs(db, user, ids, body) -> int:
+    """`value` is the project for all of them; without it each goes to the first one suggested."""
+    known, n = {r["id"]: r for r in await site_costs(db)}, 0
+    for i in ids:
+        row = known.get(str(i))
+        want = str(body.get("value") or "") or (row["options"][0]["id"] if row else "")
+        p = await db.projects.find_one({"_id": ObjectId(want)}, {"location_id": 1}) if row and ObjectId.is_valid(want) else None
+        e = await db.account_entries.find_one({"_id": i}) if p else None
+        if not e:
+            continue
+        await db.account_entries.update_one({"_id": i}, {"$set": {"project_id": want, "cost_type": project_costs.guess_type(e.get("description")), **({"location_id": p["location_id"]} if p.get("location_id") else {}), "updated_at": now_iso()}})
+        n += 1
+    return n
 
 
 # ───────────── costs and purchases ─────────────
@@ -261,6 +344,27 @@ async def project_size_missing(db) -> List[Dict[str, Any]]:
             async for p in db.projects.find({"status": {"$in": list(WON)}, "deleted_at": {"$exists": False}}, FIELDS) if project_kw(p) <= 0]
 
 
+async def same_item(db) -> List[Dict[str, Any]]:
+    """An item of ours and the one the Odoo sync made for the same thing."""
+    out = []
+    for r in await odoo_items.twice(db):
+        i, best = r["item"], r["near"][0][1]
+        busy = await odoo_items.used_here(db, r["id"])
+        count = lambda x: f"{_f(x.get('quantity')):g} in stock"  # noqa: E731
+        out.append({"id": r["id"], "title": f"{i.get('name')} ({i.get('sku_code')})", "detail": f"From Odoo, {count(i)}. Ours: {best.get('name')}, {count(best)}" + (". People have worked with both, so one has to be cleared by hand" if busy else ""),
+                    "options": odoo_items.options(r), **({"open_only": True, "link": "/dashboard/inventory"} if busy else {})})
+    return out
+
+
+async def _fix_same_item(db, user, ids, body) -> int:
+    known, n = {r["id"]: odoo_items.options(r) for r in await odoo_items.twice(db)}, 0
+    for i in map(str, ids):
+        want = str(body.get("value") or "") or (known[i][0]["id"] if i in known else "")
+        if i in known and any(o["id"] == want for o in known[i]):
+            n += await odoo_items.join(db, user, i, want)
+    return n
+
+
 async def category(db) -> List[Dict[str, Any]]:
     out = []
     async for i in db.inventory_items.find({"active": {"$ne": False}}, {"name": 1, "category": 1}):
@@ -323,27 +427,43 @@ async def _fix_company(db, user, ids, body) -> int:
 
 # ───────────── the list ─────────────
 class Check:
-    def __init__(self, key: str, group: str, title: str, why: str, find: Callable[[Any], Awaitable[List[Dict[str, Any]]]], fix: Optional[Callable] = None, action: Optional[Dict[str, Any]] = None, ok: Optional[Callable] = None):
+    def __init__(self, key: str, group: str, title: str, why: str, find: Callable[[Any], Awaitable[List[Dict[str, Any]]]], fix: Optional[Callable] = None, action: Optional[Dict[str, Any]] = None, ok: Optional[Callable] = None,
+                 plain_ids: bool = False):
         self.key, self.group, self.title, self.why, self.find, self.fix, self.action, self.ok = key, group, title, why, find, fix, action, ok
+        self.plain_ids = plain_ids          # its rows aren't one record each, so `fix` gets their ids as they are
 
 
 CHECKS = [
     Check("old_receipts", "money", "Money received, typed as a balance", "It set the bank or cash balance instead of being added to it, and the customer still shows as owing it.", old_receipts, action={"kind": "receipt", "label": "Record as received"}),
     Check("bank_today", "money", "Bank balance", "Enter it once from your bank app. After that it follows every receipt and payment by itself.", bank_today),
+    Check("entered_twice", "money", "Looks entered twice", "The same customer or supplier, the same amount, a few days apart. Take the second one off, or say it is another one.", entered_twice, _fix_twice,
+          {"kind": "button", "label": "Take the second off"}, plain_ids=True),
     Check("no_mode", "money", "Payments that don't say how they were paid", "Cash in hand and the bank balance leave these out.", no_mode, _fix_mode,
-          {"kind": "choose", "label": "Paid by", "choices": [["cash", "Cash"], ["bank", "Bank transfer"], ["upi", "UPI"], ["cheque", "Cheque"], ["card", "Card"]], "all": True}),
+          {"kind": "choose", "label": "Paid by", "choices": [["cash", "Cash"], ["bank", "Bank transfer"], ["upi", "UPI"], ["cheque", "Cheque"], ["card", "Card"], ["od", "Overdraft account"]], "all": True}),
     Check("finished_unpaid", "money", "Finished projects with no payment", "Record what the customer paid, and the rest shows as due.", finished_unpaid),
     Check("due_is_project", "money", "A due and a project for the same customer", "If it is the same money it is counted twice in what customers owe.", due_is_project, _fix_move, {"kind": "option", "label": "Move to this project"}),
     Check("report_payments", "money", "Payments written only in a daily report", "A daily report is a note. The money counts once it is entered in Accounts or on the project.", report_payments),
     Check("od_full", "money", "Overdraft counted as fully used", "Loans show the whole limit as owed.", od_full),
+    Check("site_costs", "projects", "Site costs that aren't on their project", "Transport and labour count in a project's real profit only when they are entered for it.", site_costs, _fix_site_costs, {"kind": "option", "label": "Put on this project", "all": True}),
     Check("cost_gst", "costs", "Item costs that include GST", "Quotations add GST again on top, and sales show a loss that isn't there.", cost_gst, _fix_cost_gst, {"kind": "cost", "label": "Take GST off", "all": True}),
     Check("no_cost", "costs", "Items without a cost", "Their profit and stock value can't be worked out. Older sales of the item get this cost too.", no_cost, _fix_no_cost, {"kind": "amount", "label": "Save cost", "hint": "Cost of one, before GST"}),
     Check("below_cost", "costs", "Items that sell for less than they cost", "Their margin is below zero, so every sale of them loses money. Correct the cost or the margin.", below_cost),
     Check("same_purchase", "costs", "The same purchase here and in Odoo", "Spending would count it twice.", same_purchase, _fix_same, {"kind": "button", "label": "Same purchase", "all": True}, _ok_same),
+    Check("gst_item_rate", "gst", "Items without a GST rate", "Quotations and bills can't work out the tax on them.", gst_check.item_rate, gst_check.fix_rate, {"kind": "option", "label": "Set the rate", "many": "Set the usual rates", "all": True}),
+    Check("gst_item_old", "gst", "Items at a rate that isn't there any more", "12% and 28% ended on 22 September 2025. Bills made with them are wrong.", gst_check.item_rate_old, gst_check.fix_rate, {"kind": "option", "label": "Set the rate", "many": "Set the usual rates", "all": True}),
+    Check("gst_item_code", "gst", "Rates that don't fit the HSN code", "One of the two is probably wrong. Ask the accountant when you aren't sure.", gst_check.item_rate_code, gst_check.fix_rate, {"kind": "option", "label": "Set the rate"}),
+    Check("gst_item_hsn", "gst", "Items without a proper HSN code", "Bills to a business must print it.", gst_check.item_hsn, gst_check.fix_hsn, {"kind": "option", "label": "Use this code", "many": "Use the codes suggested", "all": True}),
+    Check("gst_purchases", "gst", "Purchases whose GST can't be claimed", "They have no GST rate, or one that has ended.", gst_check.purchases),
+    Check("gst_bills", "gst", "Bills with something wrong in the tax", "A line without GST, a rate that has ended, or CGST and SGST where IGST belongs.", gst_check.bills),
+    Check("gst_numbers", "gst", "GSTINs that are missing or mistyped", "Input credit is lost when the number on a bill is wrong.", gst_check.gstins),
+    Check("gst_odoo", "gst", "Bills in Odoo without GST", "They are matched here as they are, so correct them in Odoo.", gst_check.in_odoo),
     Check("project_price", "projects", "Won projects without a full price or GST", "Their GST invoice can't be made and the sales figures are too low.", project_price_missing),
+    Check("ndcr_subsidy", "projects", "NDCR panels where a subsidy was promised", "PM Surya Ghar and PM-KUSUM pay only for DCR panels. Mark the panels right, or take the subsidy out.", ndcr_subsidy),
     Check("project_size", "projects", "Won projects without a system size", "The kW figures leave them out.", project_size_missing),
+    Check("same_item", "stock", "The same item, ours and Odoo’s", "Its stock, cost and sales are split over two. Joined, ours stays with its stock and cost, and Odoo’s orders point to it.", same_item, _fix_same_item, {"kind": "option", "label": "It is this one"}),
     Check("category", "stock", "Items without a proper category", "The calculator and kits look for panels, inverters and batteries in their own category.", category, _fix_category, {"kind": "button", "label": "Move", "all": True}),
     Check("low_level", "stock", "Low-stock warnings still at the old 10", "Every new item used to warn at 10, so real shortages were hard to see.", low_level, _fix_level, {"kind": "number", "label": "Set", "hint": "Warn at (0 = never)", "all": True}),
+    Check("no_branch", "company", "Records without a branch", "Branch profit leaves them out. What every branch shares can stay without one: tap “It’s right”.", branch_profit.without_branch, branch_profit.give_branch, {"kind": "option", "label": "Give this branch", "many": "Give the branches suggested", "all": True}, plain_ids=True),
     Check("company", "company", "Company details", "These are printed on every invoice and quotation.", company_details, _fix_company, {"kind": "button", "label": "Use the PAN in the GSTIN"}),
     Check("same_person", "people", "One person, two logins", "Their sales, reports and attendance are split.", same_person),
 ]
@@ -358,10 +478,11 @@ async def hidden(db) -> Dict[str, set]:
 
 
 async def run(db) -> Dict[str, Any]:
-    seen, out = await hidden(db), []
+    seen, out, has_od = await hidden(db), [], bool(await money.open_overdrafts(db))
     for c in CHECKS:
         rows = [r for r in await c.find(db) if str(r["id"]) not in seen[c.key]]
-        out.append({"key": c.key, "group": c.group, "title": c.title, "why": c.why, "action": c.action, "count": len(rows), "rows": rows[:300]})
+        action = c.action if has_od or not (c.action or {}).get("choices") else {**c.action, "choices": [x for x in c.action["choices"] if x[0] != "od"]}
+        out.append({"key": c.key, "group": c.group, "title": c.title, "why": c.why, "action": action, "count": len(rows), "rows": rows[:300]})
     return {"checks": out, "total": sum(c["count"] for c in out), "checked_at": now_iso()}
 
 
@@ -369,7 +490,7 @@ async def fix(db, user: Dict[str, Any], key: str, body: Dict[str, Any]) -> int:
     c = BY_KEY.get(key)
     if not c or not c.fix:
         raise HTTPException(status_code=404, detail="Nothing to correct here by itself")
-    ids = [ObjectId(str(i)) for i in body.get("ids") or [] if ObjectId.is_valid(str(i))]
+    ids = [str(i) for i in body.get("ids") or []] if c.plain_ids else [ObjectId(str(i)) for i in body.get("ids") or [] if ObjectId.is_valid(str(i))]
     if not ids:
         raise HTTPException(status_code=400, detail="Pick at least one row")
     return await c.fix(db, user, ids, body)

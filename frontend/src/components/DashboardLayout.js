@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { NAV_SECTIONS, canSee, routeInfo, activeHref, defaultPins } from '../lib/navigation';
 import { useLiveRefresh } from '../lib/liveSync';
+import { loadWhatsApp, openWhatsApp, setWhatsAppNavigate } from '../lib/whatsapp';
 import { useHotkeys, GO_TO, MOD } from '../lib/hotkeys';
 import CommandPalette from './CommandPalette';
 import ShortcutsHelp from './ShortcutsHelp';
@@ -291,13 +292,20 @@ export default function DashboardLayout({ children }) {
     } catch { /* optional */ }
   }, [seesAlerts]);
   useEffect(() => { fetchStats(); fetchAlerts(); }, [fetchStats, fetchAlerts]);
-  useLiveRefresh(['projects', 'approvals', 'inventory', 'purchases', 'amc', 'action-requests', 'hr', 'calendar', 'loans', 'brands', 'crm', 'public'], () => { fetchStats(); fetchAlerts(); }, { enabled: !!user });
+  useLiveRefresh(['projects', 'approvals', 'inventory', 'purchases', 'amc', 'action-requests', 'hr', 'calendar', 'loans', 'brands', 'crm', 'public', 'whatsapp'], () => { fetchStats(); fetchAlerts(); }, { enabled: !!user });
   useEffect(() => { window.addEventListener('sensoper:leads-changed', fetchStats); return () => window.removeEventListener('sensoper:leads-changed', fetchStats); }, [fetchStats]);
   useEffect(() => { setDrawerOpen(false); window.scrollTo?.(0, 0); }, [location.pathname]);
+  // a WhatsApp button anywhere opens the chat here when the company's number is linked (lib/whatsapp.js); links marked data-device never do
+  useEffect(() => { setWhatsAppNavigate(navigate); loadWhatsApp(); }, [navigate]);
+  useEffect(() => {
+    const onClick = (e) => { const a = e.target.closest?.('a[href^="https://wa.me/"]'); if (a && a.dataset.device === undefined && !e.ctrlKey && !e.metaKey && openWhatsApp(a.href, {}, true)) e.preventDefault(); };
+    document.addEventListener('click', onClick, true);
+    return () => document.removeEventListener('click', onClick, true);
+  }, []);
 
   const sections = useMemo(() => NAV_SECTIONS
-    .map((s) => ({ ...s, items: s.items.filter((i) => canSee(i, user?.role, perms)) }))
-    .filter((s) => s.items.length > 0), [user?.role, perms]);
+    .map((s) => ({ ...s, items: s.items.filter((i) => canSee(i, user?.role, perms, user?.location_ids)) }))
+    .filter((s) => s.items.length > 0), [user?.role, user?.location_ids, perms]);
   const visible = useMemo(() => sections.flatMap((s) => s.items), [sections]);
   const active = activeHref(location.pathname, visible);
   const info = routeInfo(location.pathname);

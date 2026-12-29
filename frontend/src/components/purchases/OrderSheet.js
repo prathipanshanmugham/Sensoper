@@ -12,6 +12,7 @@ import { askReason, confirmAction } from '../kit/confirm';
 import { money, num } from '../accounts/bits';
 import { qty } from '../stock/ItemPicker';
 import HardDeleteButton from '../HardDeleteButton';
+import SerialsCard from '../serials/SerialsCard';
 import { StepChip, TO_RECEIVE, unitPrice } from './bits';
 
 const D = { day: 'numeric', month: 'short', year: 'numeric' };
@@ -63,7 +64,7 @@ export default function OrderSheet({ po, orders, onClose, onCorrect, onReceive, 
   return (
     <Sheet open onOpenChange={(o) => !o && onClose()}>
       <SheetContent side="right" className="w-full overflow-y-auto sm:max-w-lg" data-testid="po-sheet">
-        <SheetHeader className="text-left"><SheetTitle className="flex flex-wrap items-center gap-2 pr-6 font-['Outfit']">{po.supplier_name}<StepChip po={po} /></SheetTitle><SheetDescription className="text-xs">{po.po_number}, {fmtDate(po.day, D)}{po.expected_delivery && TO_RECEIVE.includes(po.status) ? `, expected ${fmtDate(po.expected_delivery, D)}` : ''}{odoo ? ', from Odoo' : ''}</SheetDescription></SheetHeader>
+        <SheetHeader className="text-left"><SheetTitle className="flex flex-wrap items-center gap-2 pr-6 font-['Outfit']">{po.supplier_name}<StepChip po={po} /></SheetTitle><SheetDescription className="text-xs">{po.po_number}, {fmtDate(po.day, D)}{po.expected_delivery && TO_RECEIVE.includes(po.status) ? `, expected ${fmtDate(po.expected_delivery, D)}` : ''}{po.bill_number ? `, bill ${po.bill_number}` : ''}{odoo ? ', from Odoo' : ''}</SheetDescription></SheetHeader>
         <div className="mt-4 space-y-5">
           <ul className="divide-y divide-slate-100 text-sm">
             {(po.items || []).map((l, i) => { const u = unitPrice(l); const got = num(l.received_qty ?? l.qty_received) || 0; return (
@@ -71,6 +72,7 @@ export default function OrderSheet({ po, orders, onClose, onCorrect, onReceive, 
             <li className="space-y-1 py-2.5"><p className="flex justify-between text-slate-600"><span>Before GST</span><span className="tabular-nums">{money(po.net)}</span></p><p className="flex justify-between text-slate-600"><span>GST</span><span className="tabular-nums">{noRate && !po.gst ? 'Not entered' : money(po.gst)}</span></p><p className="flex justify-between text-base font-semibold"><span>Total</span><span className="tabular-nums">{money(po.total)}</span></p></li>
           </ul>
           {noRate && !['rejected', 'cancelled'].includes(po.status) && <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950">The GST of this bill isn’t entered, so it can’t be claimed in the GST figures.{isAdmin || po.status === 'pending' ? ' Press Correct to add it.' : ' An admin can add it.'}</p>}
+          {['part_received', 'completed'].includes(po.status) && !(odoo && po.same_as) && <SerialsCard place="po" id={po.id} bare />}
           {!odoo && <div className="flex flex-wrap gap-2">
             {po.status === 'pending' && can('can_approve_purchase') && <><Button className="h-10 bg-emerald-600 text-white hover:bg-emerald-700" disabled={busy} onClick={() => act(() => purchaseOrdersAPI.approve(po.id), 'Approved')} data-testid={`approve-${po.id}`}><CheckCircle2 className="mr-1.5 h-4 w-4" />Approve</Button><Button variant="outline" className="h-10" disabled={busy} onClick={() => why({ title: `Don’t approve ${po.po_number}?`, confirmLabel: 'Don’t approve' }, purchaseOrdersAPI.reject, 'Not approved')} data-testid={`reject-${po.id}`}>Don’t approve</Button></>}
             {TO_RECEIVE.includes(po.status) && can('module_purchase_inbound', 'create') && <Button className="h-10 bg-emerald-600 text-white hover:bg-emerald-700" onClick={() => onReceive(po)} data-testid={`receive-${po.id}`}><PackageCheck className="mr-1.5 h-4 w-4" />Goods came in</Button>}
@@ -81,7 +83,7 @@ export default function OrderSheet({ po, orders, onClose, onCorrect, onReceive, 
             {po.status === 'pending' && can('module_purchase_inbound', 'delete') && <Button variant="ghost" className="h-10 text-rose-700" disabled={busy} onClick={remove} data-testid={`delete-po-${po.id}`}><Trash2 className="mr-1.5 h-4 w-4" />Delete</Button>}
             {(isAdmin || isManager) && po.status !== 'pending' && <HardDeleteButton type="purchase_order" id={po.id} onDeleted={() => { onChanged(); onClose(); }} testid={`hard-delete-po-${po.id}`} />}
           </div>}
-          {odoo && <p className="text-sm text-slate-600">This order came from Odoo. Approve, receive and pay it there; the next sync brings the change here.</p>}
+          {odoo && <p className="text-sm text-slate-600">This order came from Odoo. Approve, receive and pay it there; the next sync brings the change here.{po.odoo_bill ? ` Supplier’s bill ${po.odoo_bill.numbers.join(', ')}: ${money(po.odoo_bill.total)}, ${po.odoo_bill.left >= 1 ? `${money(po.odoo_bill.left)} still to pay` : 'paid in full'}.` : po.odoo_bill === null && ['part_received', 'completed'].includes(po.status) ? ' The goods came in, but the supplier’s bill isn’t entered there.' : ''}</p>}
           {po.same_as ? <div className="rounded-lg bg-slate-50 p-3 text-sm text-slate-700" data-testid="po-same-as"><p><Link2 className="mr-1 inline h-4 w-4 text-slate-400" />The same purchase as {po.same_as.po_number}{twin ? ` (${money(twin.total)}, ${fmtDate(twin.day, D)})` : ''} {odoo ? 'entered here' : 'in Odoo'}, so it is counted once.</p>{can('module_purchase_inbound', 'edit') && <button type="button" className="mt-1 text-slate-600 underline" disabled={busy} onClick={() => pair(false, po.same_as.id)} data-testid="po-not-same">They are two different purchases</button>}</div>
             : free.length > 0 && !['rejected', 'cancelled', 'pending'].includes(po.status) && can('module_purchase_inbound', 'edit') && (pairing ? <label className="block text-sm"><span className="mb-1 block text-xs font-medium text-slate-700">Which order {odoo ? 'here' : 'in Odoo'} is the same purchase?</span><select className={box()} defaultValue="" onChange={(e) => e.target.value && pair(true, e.target.value)} data-testid="po-pair"><option value="">Choose…</option>{free.map((o) => <option key={o.id} value={o.id}>{o.po_number}, {o.supplier_name}, {money(o.total)}, {fmtDate(o.day, D)}</option>)}</select></label>
               : <button type="button" className="text-sm text-slate-600 underline" onClick={() => setPairing(true)}>{odoo ? 'Was this also entered here?' : 'Is this order also in Odoo?'}</button>)}

@@ -8,11 +8,12 @@ import { useAuth } from '../contexts/AuthContext';
 import { useLiveRefresh } from '../lib/liveSync';
 import { Button } from '../components/ui/button';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '../components/ui/sheet';
-import { Card, Chip, Empty, Field, Loading, PageHeader, StarInput, box, errText, fmtDate, inputCls, todayISO } from '../components/kit/PageBits';
+import { Card, Chip, Empty, Field, Loading, PageHeader, errText, fmtDate, inputCls } from '../components/kit/PageBits';
 import { FormDialog, FormSheet } from '../components/kit/FormDialog';
 import { confirmAction } from '../components/kit/confirm';
 import { Choice, Group } from '../components/accounts/bits';
 import { Facts } from '../components/project/bits';
+import MarkDialog from '../components/people/MarkDialog';
 
 const ROLES = [['staff', 'Staff'], ['manager', 'Manager'], ['admin', 'Admin']];
 const CAN = { admin: 'Sees and changes everything, in every branch.', manager: 'Runs projects, stock, sales and approvals. What exactly is set under Permissions.', staff: 'Site visits, daily work and their own things. What exactly is set under Permissions.' };
@@ -54,14 +55,6 @@ function NewPassword({ user, onClose, onDone }) {
   useEffect(() => { if (user) setV(makePassword()); }, [user]);
   const save = async () => { setBusy(true); try { await usersAPI.update(user.id, { password: v }); toast.success('Saved. Pass it on to them.'); onDone(); onClose(); } catch (e) { toast.error(errText(e, 'Could not save')); } finally { setBusy(false); } };
   return <FormDialog open={!!user} onClose={onClose} title="New password" text={user?.name} busy={busy} onSave={save} testid="user-pw"><Field label="Password" hint="8 characters or more. They are asked to choose their own after signing in."><input value={v} onChange={(e) => setV(e.target.value)} autoComplete="off" className={inputCls} data-testid="user-new-password" /></Field></FormDialog>;
-}
-
-function Mark({ user, onClose, onDone }) {
-  const [f, setF] = useState({ period: todayISO().slice(0, 7), score: 0, notes: '' });
-  const [busy, setBusy] = useState(false);
-  useEffect(() => { if (user) setF({ period: todayISO().slice(0, 7), score: 0, notes: '' }); }, [user]);
-  const save = async () => { if (!f.score) { toast.error('Tap the stars'); return; } setBusy(true); try { await employeeScoresAPI.create({ user_id: user.id, period: f.period, score: f.score, notes: f.notes.trim() }); toast.success('Saved'); onDone(); onClose(); } catch (e) { toast.error(errText(e, 'Could not save')); } finally { setBusy(false); } };
-  return <FormDialog open={!!user} onClose={onClose} title={`How did ${user?.name || ''} do?`} text="One mark a month. It shows in the staff report." busy={busy} onSave={save} testid="score"><Field label="Month"><input type="month" max={todayISO().slice(0, 7)} value={f.period} onChange={(e) => setF({ ...f, period: e.target.value })} className={inputCls} data-testid="score-period-input" /></Field><Group label="Mark"><StarInput label="Mark" value={f.score} onChange={(score) => setF((x) => ({ ...x, score }))} testid="score-stars" /></Group><Field label="Note"><textarea rows={2} value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} className={box('h-auto py-2')} data-testid="score-notes-input" /></Field></FormDialog>;
 }
 
 export default function UserManagement() {
@@ -109,7 +102,7 @@ export default function UserManagement() {
       </SheetContent></Sheet>}
       <UserForm open={dlg === 'new' || dlg === 'edit'} user={dlg === 'edit' ? u : null} branches={branches} onClose={() => setDlg('')} onDone={(id) => { load(); if (id) go(id); }} />
       <NewPassword user={dlg === 'password' ? u : null} onClose={() => setDlg('')} onDone={load} />
-      <Mark user={dlg === 'mark' ? u : null} onClose={() => setDlg('')} onDone={loadScores} />
+      <MarkDialog user={dlg === 'mark' ? u : null} onClose={() => setDlg('')} onDone={loadScores} />
     </div>
   );
 }

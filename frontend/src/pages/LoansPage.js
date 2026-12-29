@@ -1,6 +1,6 @@
 /* Loans: the company's borrowings — what is still owed, EMIs, interest paid and still to come. */
 import { useCallback, useEffect, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { AlertTriangle, CalendarClock, HandCoins, Landmark, Loader2, Pencil, Percent, Plus, Trash2, Wallet } from 'lucide-react';
@@ -15,10 +15,12 @@ import { useLiveRefresh } from '../lib/liveSync';
 import { Card, Chip, Empty, Field, FileAttach, Loading, PageHeader, PillTabs, Tile, Tiles, errText, fmtDate, inputCls, inr, inrShort, todayISO } from '../components/kit/PageBits';
 
 import { confirmAction } from '../components/kit/confirm';
+import { forgetOverdraft } from '../components/accounts/bits';
 const TYPES = [['term_loan', 'Term loan'], ['working_capital', 'Working capital'], ['od_cc', 'OD / CC limit'], ['vehicle', 'Vehicle loan'], ['equipment', 'Equipment loan'],
   ['business', 'Business loan'], ['property', 'Property loan'], ['other', 'Other']];
 const REVOLVING = ['working_capital', 'od_cc'];
-const KINDS = [['emi', 'EMI'], ['balance', 'Balance on the bank statement'], ['prepayment', 'Paid extra (reduces the loan)'], ['interest', 'Interest only'], ['repayment', 'Paid back into the account'], ['drawdown', 'Taken out of the account'], ['charges', 'Charges or penalty']];
+const KINDS = [['emi', 'EMI'], ['balance', 'Balance on the bank statement'], ['prepayment', 'Paid extra (reduces the loan)'], ['interest', 'Interest only'], ['repayment', 'Paid into the overdraft'], ['drawdown', 'Taken from the overdraft'], ['charges', 'Charges or penalty'], ['spent', 'Paid from it'], ['received', 'Received into it']];
+const VIA = [['bank', 'Bank account'], ['cash', 'Cash']];
 const SPAN = 31 * 864e5;
 /** An overdraft's figure is only as good as the last statement entered. */
 const stale = (l) => REVOLVING.includes(l.loan_type) && l.status === 'active' && (!l.balance_as_of || Date.now() - new Date(`${l.balance_as_of}T00:00:00`).getTime() > SPAN);
@@ -45,7 +47,7 @@ function LoanForm({ initial, onSaved, onCancel }) {
     const n = (v) => (v === '' || v == null ? null : Number(v));
     const body = { ...f, principal: Number(f.principal), disbursed_amount: n(f.disbursed_amount), interest_rate: Number(f.interest_rate), tenure_months: revolving ? null : n(f.tenure_months),
       emi_amount: revolving ? null : n(f.emi_amount), emi_day: n(f.emi_day), first_emi_date: f.first_emi_date || null, processing_fee: n(f.processing_fee) };
-    try { const r = f.id ? await loansAPI.update(f.id, body) : await loansAPI.create(body); toast.success('Loan saved'); onSaved(r.data); }
+    try { const r = f.id ? await loansAPI.update(f.id, body) : await loansAPI.create(body); toast.success('Loan saved'); forgetOverdraft(); onSaved(r.data); }
     catch (e) { toast.error(errText(e, 'Could not save')); } finally { setSaving(false); }
   };
   return (
@@ -86,14 +88,15 @@ function PaymentDialog({ loan, open, onOpenChange, onSaved }) {
   const [f, setF] = useState({});
   const [saving, setSaving] = useState(false);
   useEffect(() => {
-    if (open && loan) setF({ date: loan.next_due && loan.next_due <= todayISO() ? loan.next_due : todayISO(), amount: loan.emi_amount || '', kind: revolving ? 'balance' : 'emi', reference: '', notes: '' });
+    if (open && loan) setF({ date: loan.next_due && loan.next_due <= todayISO() ? loan.next_due : todayISO(), amount: loan.emi_amount || '', kind: revolving ? 'balance' : 'emi', via: 'bank', reference: '', notes: '' });
   }, [open, loan, revolving]);
   const save = async () => {
     setSaving(true);
-    try { const r = await loansAPI.addPayment(loan.id, { ...f, amount: Number(f.amount) }); toast.success(f.kind === 'balance' ? 'Balance saved' : 'Payment recorded'); onSaved(r.data); onOpenChange(false); }
+    try { const r = await loansAPI.addPayment(loan.id, { ...f, via: moved ? f.via : undefined, amount: Number(f.amount) }); toast.success(f.kind === 'balance' ? 'Balance saved' : 'Payment recorded'); onSaved(r.data); onOpenChange(false); }
     catch (e) { toast.error(errText(e, 'Could not record')); } finally { setSaving(false); }
   };
-  const kinds = KINDS.filter(([k]) => (revolving ? !['emi', 'prepayment'].includes(k) : !['repayment', 'drawdown', 'balance'].includes(k)));
+  const kinds = KINDS.filter(([k]) => !['spent', 'received'].includes(k) && (revolving ? !['emi', 'prepayment'].includes(k) : !['repayment', 'drawdown', 'balance'].includes(k)));
+  const moved = revolving && ['repayment', 'drawdown'].includes(f.kind);
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-sm" data-testid="loan-payment-dialog">
@@ -104,11 +107,35 @@ function PaymentDialog({ loan, open, onOpenChange, onSaved }) {
             <Field label="Date"><input type="date" value={f.date || ''} max={todayISO()} onChange={(e) => setF((x) => ({ ...x, date: e.target.value }))} className={inputCls} data-testid="loan-pay-date" /></Field>
             <Field label={f.kind === 'balance' ? 'Used on that day (₹)' : 'Amount (₹)'}><Input type="number" inputMode="decimal" value={f.amount ?? ''} onChange={(e) => setF((x) => ({ ...x, amount: e.target.value }))} className="h-11" data-testid="loan-pay-amount" /></Field>
           </div>
+          {moved && <Field label={f.kind === 'drawdown' ? 'Where did it go?' : 'Where did it come from?'}><select value={f.via || 'bank'} onChange={(e) => setF((x) => ({ ...x, via: e.target.value }))} className={inputCls} data-testid="loan-pay-via">{VIA.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></Field>}
+          {revolving && ['interest', 'charges'].includes(f.kind) && <p className="text-xs text-slate-500">The bank takes it from the overdraft itself, so what is used goes up.</p>}
           <Field label="Bank reference (optional)"><Input value={f.reference || ''} onChange={(e) => setF((x) => ({ ...x, reference: e.target.value }))} className="h-11" /></Field>
         </div>
         <DialogFooter><Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button><Button onClick={save} disabled={saving || (f.kind === 'balance' ? f.amount === '' : !(Number(f.amount) > 0)) || !f.date} className="bg-emerald-600 text-white" data-testid="loan-pay-save">{saving ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Save'}</Button></DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** The overdraft's own statement: what the bank said, what was paid from it and what came in, with the used amount after each. */
+function OverdraftEntries({ rows, isAdmin, onRemove }) {
+  const up = (p) => ['spent', 'drawdown', 'interest', 'charges'].includes(p.kind);
+  return (
+    <ul className="divide-y divide-slate-100 rounded-xl border border-slate-200 px-3 text-sm" data-testid="od-entries">
+      {rows.map((p) => {
+        const what = p.what || (KINDS.find(([k]) => k === p.kind) || [p.kind, p.kind])[1];
+        return (
+          <li key={`${p.kind}-${p.id}`} className="flex items-start gap-3 py-2.5">
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-slate-800">{p.link ? <Link to={p.link} className="hover:underline">{what}</Link> : what}</p>
+              <p className="text-xs text-slate-500">{fmtDate(p.date, SHORT)}{p.kind === 'spent' ? ', paid from it' : p.kind === 'received' ? ', received into it' : p.reference ? `, ${p.reference}` : ''}{p.by ? `, ${p.by}` : ''}</p>
+            </div>
+            <div className="shrink-0 text-right tabular-nums"><p className={p.kind === 'balance' ? 'text-slate-500' : up(p) ? 'text-slate-900' : 'text-emerald-700'}>{p.kind === 'balance' ? 'Bank says' : `${up(p) ? '+' : '−'}${inr(p.amount)}`}</p><p className="text-xs text-slate-500">{inr(p.balance_after)} used</p></div>
+            {isAdmin && (p.auto ? <span className="w-3.5" /> : <button type="button" onClick={() => onRemove(p)} className="text-slate-400 hover:text-rose-600" aria-label="Remove this entry"><Trash2 className="h-3.5 w-3.5" /></button>)}
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 
@@ -138,10 +165,16 @@ function LoanSheet({ loanId, onOpenChange, onChanged, canEdit, isAdmin }) {
               <SheetDescription>{[l.reference, `${l.interest_rate}% ${l.rate_type}`, l.purpose, `since ${fmtDate(l.disbursal_date)}`].filter(Boolean).join(', ')}</SheetDescription>
             </SheetHeader>
             <div className="grid grid-cols-2 gap-2">
-              <Tile label="Still owed" value={inr(l.outstanding)} sub={REVOLVING.includes(l.loan_type) ? `${l.utilisation_pct ?? 0}% of the limit used` : `${paidPct}% of the principal repaid`} tone="warn" />
-              <Tile label={REVOLVING.includes(l.loan_type) ? 'Interest a year (now)' : 'EMI'} value={REVOLVING.includes(l.loan_type) ? inr(l.interest_to_come) : inr(l.emi_amount)} sub={l.next_due ? `next on ${fmtDate(l.next_due)}` : ''} />
+              {REVOLVING.includes(l.loan_type) ? <>
+                <Tile label="Used" value={inr(l.outstanding)} sub={l.balance_entered ? `${l.utilisation_pct ?? 0}% of the limit` : 'not entered yet'} tone="warn" testid="od-used" />
+                <Tile label="Left to use" value={inr(l.available)} sub={`of the ${inr(l.limit)} limit`} tone={l.available < 0 ? 'bad' : 'good'} testid="od-left" />
+                <Tile label="Interest a month (now)" value={inr(l.interest_to_come / 12)} sub={`${inr(l.interest_to_come)} a year`} />
+              </> : <>
+                <Tile label="Still owed" value={inr(l.outstanding)} sub={`${paidPct}% of the principal repaid`} tone="warn" />
+                <Tile label="EMI" value={inr(l.emi_amount)} sub={l.next_due ? `next on ${fmtDate(l.next_due)}` : ''} />
+              </>}
               <Tile label="Interest paid" value={inr(l.interest_paid)} sub={`${inr(l.interest_paid_fy)} this financial year`} />
-              <Tile label="Interest still to come" value={inr(l.interest_to_come)} sub={l.closes_on ? `${l.emis_left} EMIs, ends ${fmtDate(l.closes_on)}` : ''} />
+              {!REVOLVING.includes(l.loan_type) && <Tile label="Interest still to come" value={inr(l.interest_to_come)} sub={l.closes_on ? `${l.emis_left} EMIs, ends ${fmtDate(l.closes_on)}` : ''} />}
             </div>
             {!REVOLVING.includes(l.loan_type) && <div><div className="flex justify-between text-xs text-slate-500"><span>Principal repaid</span><span>{inr(l.principal_paid)} of {inr(l.disbursed_amount)}</span></div><div className="mt-1 h-2 rounded-full bg-slate-100"><div className="h-2 rounded-full bg-emerald-500" style={{ width: `${paidPct}%` }} /></div></div>}
             {stale(l) && <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950" data-testid="loan-stale">{l.balance_as_of ? `The balance is from ${fmtDate(l.balance_as_of)}.` : 'No balance was entered yet.'} Enter what the bank statement says now, so the dues and the interest are right.</p>}
@@ -152,8 +185,9 @@ function LoanSheet({ loanId, onOpenChange, onChanged, canEdit, isAdmin }) {
               <Button variant="ghost" onClick={close} data-testid="loan-close">Close loan</Button>
               {isAdmin && <Button variant="ghost" className="text-rose-600" onClick={removeLoan}><Trash2 className="h-4 w-4" /></Button>}
             </div>}
-            <PillTabs value={tab} onChange={setTab} testid="loan-tab" tabs={[['payments', `Payments (${l.payments.length})`], ['schedule', `EMIs left (${l.schedule.length})`], ['papers', 'Papers']]} />
-            {tab === 'payments' && (l.payments.length === 0 ? <p className="py-6 text-center text-sm text-slate-500">No payments recorded yet</p> : (
+            <PillTabs value={tab} onChange={setTab} testid="loan-tab" tabs={[['payments', `${REVOLVING.includes(l.loan_type) ? 'Entries' : 'Payments'} (${l.payments.length})`], !REVOLVING.includes(l.loan_type) && ['schedule', `EMIs left (${l.schedule.length})`], ['papers', 'Papers']]} />
+            {tab === 'payments' && REVOLVING.includes(l.loan_type) && l.payments.length > 0 && <OverdraftEntries rows={l.payments} isAdmin={isAdmin} onRemove={removePay} />}
+            {tab === 'payments' && !(REVOLVING.includes(l.loan_type) && l.payments.length > 0) && (l.payments.length === 0 ? <p className="py-6 text-center text-sm text-slate-500">No payments recorded yet</p> : (
               <div className="overflow-x-auto rounded-xl border border-slate-200"><table className="w-full text-sm">
                 <thead className="bg-slate-50 text-xs text-slate-500"><tr><th className="p-2 text-left font-medium">Date</th><th className="p-2 text-left font-medium">Kind</th><th className="p-2 text-right font-medium">Paid</th><th className="p-2 text-right font-medium">Interest</th><th className="p-2 text-right font-medium">Principal</th><th className="p-2 text-right font-medium">Balance</th>{isAdmin && <th />}</tr></thead>
                 <tbody className="divide-y divide-slate-100">{l.payments.map((p) => (
@@ -198,7 +232,8 @@ export default function LoansPage() {
         {data.rows.length === 0 ? <Empty icon={Landmark} title="No loans recorded" text="Add each bank loan, vehicle loan or OD / CC limit. The EMIs, interest and balance are worked out for you." /> : <>
           <Tiles>
             <Tile label="Still owed" value={inrShort(t.outstanding)} sub={`${t.active} active loan${t.active === 1 ? '' : 's'}`} icon={Wallet} testid="loan-kpi-outstanding" />
-            <Tile label="EMIs a month" value={inr(t.monthly_emi)} sub={t.next_due ? `next on ${fmtDate(t.next_due)}` : 'no EMI due'} icon={CalendarClock} testid="loan-kpi-emi" />
+            {t.limit > 0 && !t.monthly_emi ? <Tile label="Overdraft, left to use" value={inrShort(t.available)} sub={`${inrShort(t.used)} used of ${inrShort(t.limit)}`} icon={Landmark} testid="loan-kpi-od" />
+              : <Tile label="EMIs a month" value={inr(t.monthly_emi)} sub={t.next_due ? `next on ${fmtDate(t.next_due)}` : 'no EMI due'} icon={CalendarClock} testid="loan-kpi-emi" />}
             <Tile label="Interest paid this year" value={inr(t.interest_paid_fy)} sub={`about ${inr(t.interest_next_12m)} in the next 12 months`} icon={Percent} />
             <Tile label={t.missed ? 'EMIs not recorded' : 'Average rate'} value={t.missed ? t.missed : (t.avg_rate != null ? `${t.avg_rate}%` : '—')} sub={t.missed ? 'months with no EMI entered' : 'weighted by what is owed'} icon={t.missed ? AlertTriangle : Percent} tone={t.missed ? 'bad' : undefined} testid="loan-kpi-missed" />
           </Tiles>
@@ -232,8 +267,11 @@ export default function LoansPage() {
                 <button key={l.id} type="button" onClick={() => setOpen(l.id)} className="rounded-xl border border-slate-200 bg-white p-3 text-left hover:border-emerald-300" data-testid={`loan-card-${l.id}`}>
                   <div className="flex flex-wrap items-center gap-2"><p className="font-medium text-slate-900">{l.lender}</p><Chip>{typeLabel(l.loan_type)}</Chip>{l.missed_emis?.length > 0 && <Chip tone="red">{l.missed_emis.length} EMI not entered</Chip>}{l.status !== 'active' && <Chip tone="green">Closed</Chip>}</div>
                   <p className="text-xs text-slate-500">{[l.reference, `${l.interest_rate}%`, l.purpose].filter(Boolean).join(', ')}</p>
-                  <p className="mt-2 font-['Outfit'] text-xl font-bold tabular-nums text-slate-900">{inr(l.outstanding)} <span className="text-xs font-normal text-slate-500">owed</span></p>
-                  {REVOLVING.includes(l.loan_type) ? <p className={`text-xs ${stale(l) ? 'text-amber-800' : 'text-slate-500'}`}>{l.utilisation_pct ?? 0}% of the {inr(l.principal)} limit{l.balance_as_of ? `, on ${fmtDate(l.balance_as_of, SHORT)}` : ''}{stale(l) ? '. Enter the balance of now' : ''}</p> : <>
+                  <p className="mt-2 font-['Outfit'] text-xl font-bold tabular-nums text-slate-900">{inr(l.outstanding)} <span className="text-xs font-normal text-slate-500">{REVOLVING.includes(l.loan_type) ? 'used' : 'owed'}</span></p>
+                  {REVOLVING.includes(l.loan_type) ? <>
+                    <div className="mt-1 h-1.5 rounded-full bg-slate-100"><div className="h-1.5 rounded-full bg-amber-500" style={{ width: `${Math.min(100, Math.max(0, l.utilisation_pct || 0))}%` }} /></div>
+                    <p className={`mt-1 text-xs ${stale(l) || !l.balance_entered ? 'text-amber-800' : 'text-slate-500'}`}>{l.balance_entered ? `${inr(l.available)} left of ${inr(l.principal)}, on ${fmtDate(l.balance_as_of, SHORT)}` : `The whole ${inr(l.principal)} limit counts as used`}{stale(l) || !l.balance_entered ? '. Enter the balance of now' : ''}</p>
+                  </> : <>
                     <div className="mt-1 h-1.5 rounded-full bg-slate-100"><div className="h-1.5 rounded-full bg-emerald-500" style={{ width: `${pct}%` }} /></div>
                     <p className="mt-1 text-xs text-slate-500">EMI {inr(l.emi_amount)}{l.next_due ? `, next ${fmtDate(l.next_due)}` : ''}{l.closes_on ? `, ends ${fmtDate(l.closes_on, { month: 'short', year: 'numeric' })}` : ''}</p></>}
                 </button>

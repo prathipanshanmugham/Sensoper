@@ -2,10 +2,11 @@
 import { useEffect, useState } from 'react';
 import { Loader2, LocateFixed, Ruler } from 'lucide-react';
 import { toast } from 'sonner';
-import { formTabsAPI, siteGeoAPI } from '../../utils/api';
+import { formTabsAPI, projectsAPI, siteGeoAPI } from '../../utils/api';
 import { getPosition, mapsLink } from '../../lib/geo';
 import { Button } from '../ui/button';
-import { Card, errText, fmtDate } from '../kit/PageBits';
+import { Card, box, errText, fmtDate } from '../kit/PageBits';
+import { useBranches } from '../accounts/bits';
 import { Facts, withUnit } from './bits';
 
 const cap = (v) => (v ? String(v).replace(/[_-]/g, ' ').replace(/^./, (c) => c.toUpperCase()) : null);
@@ -20,6 +21,14 @@ function Pin({ id, onSaved }) {
     catch (e) { toast.error(e.response ? errText(e, 'Could not save the location') : e.message); } finally { setBusy(false); }
   };
   return <Button variant="outline" size="sm" className="h-9 shrink-0" onClick={go} disabled={busy} data-testid="pin-location-btn">{busy ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : <LocateFixed className="mr-1.5 h-4 w-4" />}{busy ? 'Finding you…' : 'I’m at the site'}</Button>;
+}
+
+/** The branch whose job this is: its sales and its cost count there. Managers can hand it to another one. */
+function BranchOf({ id, branch, may, onSaved }) {
+  const list = useBranches(), [busy, setBusy] = useState(false), now = list.find((b) => b.id === branch);
+  const change = async (e) => { setBusy(true); try { await projectsAPI.update(id, { location_id: e.target.value }); toast.success('Moved to that branch'); onSaved(); } catch (x) { toast.error(errText(x, 'Could not change it')); } finally { setBusy(false); } };
+  if (!may || list.length < 2) return now?.short || null;
+  return <select value={branch || ''} disabled={busy} onChange={change} aria-label="Branch" className={box('-my-1 h-9 w-auto pr-8')} data-testid="project-branch">{!now && <option value="">{branch ? 'Another branch' : 'None yet'}</option>}{list.map((b) => <option key={b.id} value={b.id}>{b.short}</option>)}</select>;
 }
 
 const said = (v, kind) => (v === true ? 'Yes' : v === false ? (kind === 'checkbox' ? 'No' : null) : Array.isArray(v) ? v.join(', ') : v && typeof v === 'object' ? null : kind === 'date' && v ? fmtDate(v) : v);
@@ -38,7 +47,7 @@ function Answers({ answers }) {
   });
 }
 
-export default function SiteTab({ project: p, mayPin, onSaved }) {
+export default function SiteTab({ project: p, mayPin, mayMove, onSaved }) {
   const loc = p.location || {}, m = p.mounting || {}, el = p.electrical || {}, ad = p.additional || {}, sm = p.site_measurements || {}, ps = p.custom_fields?.proposed_solution || {};
   const st = ps.system_type || p.solar_system?.system_type, kw = p.cost_estimation?.system_size_kw || ps.system_size_kw;
   const roof = sm.roof || {}, turn = sm.orientation || {}, shade = sm.shadow || {}, e2 = sm.electrical || {}, load = sm.load || {}, inv = sm.inverter || {}, acc = sm.access || {};
@@ -54,7 +63,7 @@ export default function SiteTab({ project: p, mayPin, onSaved }) {
   return (
     <div className="grid items-start gap-4 lg:grid-cols-2">
       <Card title="Customer"><Facts rows={[['Name', p.customer?.name], ['Phone', p.customer?.phone && <a className="text-emerald-700 hover:underline" href={`tel:${p.customer.phone}`}>{p.customer.phone}</a>], ['Email', p.customer?.email], ['GSTIN', p.customer?.gstin], ['Address', p.customer?.address]]} /></Card>
-      <Card title="Site" action={mayPin && <Pin id={p.id} onSaved={onSaved} />}><Facts rows={[['Address', loc.address], ['District', loc.district], ['PIN code', loc.pincode], ['On the map', loc.latitude && loc.longitude && <a className="text-emerald-700 hover:underline" href={mapsLink(loc.latitude, loc.longitude)} target="_blank" rel="noreferrer">Open in Maps</a>], ['Roof', cap(m.roof_type)], ['Structure', cap(m.structure_type)], ['Tilt', withUnit(m.tilt_angle, '°')], ['Difficulty', cap(ad.installation_complexity)]]} /></Card>
+      <Card title="Site" action={mayPin && <Pin id={p.id} onSaved={onSaved} />}><Facts rows={[['Address', loc.address], ['District', loc.district], ['PIN code', loc.pincode], ['Branch', (mayMove || p.location_id) && <BranchOf id={p.id} branch={p.location_id} may={mayMove} onSaved={onSaved} />], ['On the map', loc.latitude && loc.longitude && <a className="text-emerald-700 hover:underline" href={mapsLink(loc.latitude, loc.longitude)} target="_blank" rel="noreferrer">Open in Maps</a>], ['Roof', cap(m.roof_type)], ['Structure', cap(m.structure_type)], ['Tilt', withUnit(m.tilt_angle, '°')], ['Difficulty', cap(ad.installation_complexity)]]} /></Card>
       <Card title="System"><Facts rows={[['Type', SYSTEM[st] || cap(st)], ['Size', withUnit(kw, 'kW')], ['Panels', withUnit(ps.panel_count, 'nos')], ['Battery', p.solar_system?.battery_required ? 'Yes' : null], ...kind]} /></Card>
       <Card title="Electricity"><Facts rows={[['Service', cap(el.service_type)], ['Phase', cap(el.connection_phase)], ['Sanctioned load', withUnit(el.sanction_load_kw, 'kW')], ['Connected load', withUnit(el.connected_load_kw ?? load.connected_load, 'kW')], ['Uses', withUnit(el.monthly_consumption_units ?? load.monthly_units, 'units a month')], ['Tariff', el.eb_tariff ? `₹${el.eb_tariff} a unit` : null], ['Roof to DB', withUnit(ad.cable_length_meters, 'm')], ['Inverter to panels', withUnit(ad.inverter_to_panel_distance, 'm')]]} /></Card>
       <Answers answers={p.custom_fields} />

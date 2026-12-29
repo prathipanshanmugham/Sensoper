@@ -30,6 +30,8 @@ from pydantic import BaseModel
 import notify
 from companies import company_of
 from money import pay_day
+import paperwork
+import serials
 from project_numbers import annual_units as units_a_year, project_kw, project_price, project_subsidy, subsidy_paid_to_us
 from support import open_ticket
 from vault import decrypt_secret, encrypt_secret
@@ -205,6 +207,7 @@ async def project_dashboard(db, p: Dict[str, Any]) -> Dict[str, Any]:
 
     diaries = await db.site_diaries.find({"project_id": pid}).sort("date", 1).to_list(500)
     stages_done = {s for dd in diaries for s in (dd.get("stages_done") or [])}
+    papers = await paperwork.record(db, pid) or {}
     progress = max([_num(dd.get("progress_pct")) for dd in diaries if dd.get("progress_pct") is not None] or [0])
     if p.get("status") == "completed":
         progress = 100
@@ -218,7 +221,7 @@ async def project_dashboard(db, p: Dict[str, Any]) -> Dict[str, Any]:
          "active": bool(diaries) and not completed, "date": diaries[0]["date"] if diaries else (p.get("installation_date") or None),
          "detail": (f"{round(progress)}% done" + (f", {diaries[-1]['stages_done'][-1]}" if diaries and diaries[-1].get("stages_done") else "")) if diaries else None},
         {"key": "commissioned", "label": "Switched on", "done": bool(commissioned and commissioned <= today), "date": p.get("commissioning_date")},
-        {"key": "netmeter", "label": "Net meter", "done": "Net-meter applied" in stages_done, "date": None},
+        {"key": "netmeter", "label": "Net meter", "done": bool(papers.get("net_meter_installation_date")) or paperwork.DIARY_STAGE in stages_done, "date": papers.get("net_meter_installation_date")},
         {"key": "handover", "label": "Handed over", "done": completed, "date": None},
     ]
     # A later step being done means the earlier ones are too (net meter runs on its own DISCOM timeline)
@@ -241,6 +244,12 @@ async def project_dashboard(db, p: Dict[str, Any]) -> Dict[str, Any]:
         amc = {"contract_type": c.get("contract_type"), "start_date": c.get("start_date"), "end_date": c.get("end_date"),
                "visits_per_year": c.get("visits_per_year"), "next_visit": (upcoming[0].get("scheduled_date") if upcoming else None),
                "last_visit": ((done[-1].get("actual_date") or done[-1].get("scheduled_date")) if done else None)}
+
+    pieces: Dict[str, Dict[str, Any]] = {}
+    for s in await serials.view(db, await serials.at_place(db, "project", pid)):
+        row = pieces.setdefault(s["item_name"] or "Equipment", {"name": s["item_name"], "kind": s["kind"], "serials": [], "warranty_until": s["warranty"]["until"]})
+        row["serials"].append(s["serial"])
+    look = paperwork.look(p, papers, await paperwork.settings(db)) if p.get("status") in ("approved", "completed") and any(papers.get(f) for f in paperwork.DATES) else None
 
     stype = ps.get("system_type") or (p.get("solar_system") or {}).get("system_type") or "on-grid"
     interested = {i["offer_id"] async for i in db.offer_interests.find({"project_id": pid}, {"offer_id": 1})}
@@ -269,7 +278,8 @@ async def project_dashboard(db, p: Dict[str, Any]) -> Dict[str, Any]:
                     "battery": ({"count": ps.get("battery_count"), "name": names.get("battery_item_id")} if ps.get("battery_count") else None),
                     "project_date": p.get("project_date"), "installation_date": p.get("installation_date"),
                     "commissioning_date": p.get("commissioning_date"), "status": p.get("status")},
-        "journey": journey, "progress_pct": round(progress),
+        "journey": journey, "progress_pct": round(progress), "equipment": list(pieces.values()),
+        "papers": {"title": look["track_label"], "now": look["now_text"], "finished": look["finished"], "application_number": papers.get("application_number"), "steps": [{"label": x["label"] if x["done"] else x["next"], "done": x["done"], "date": x["done_on"]} for x in look["steps"]]} if look and look["steps"] else None,
         **{k: nums[k] for k in ("money", "savings", "energy")},
         "amc": amc, "offers": offers, "tickets": tickets,
         "ticket_categories": [{"value": k, "label": v} for k, v in TICKET_CATEGORIES.items()],

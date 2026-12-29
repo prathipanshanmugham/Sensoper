@@ -733,7 +733,7 @@ def create_router(db, get_current_user, require_role, create_audit_log, hash_pas
         if doc["end_date"] < (notify.today_ist() - timedelta(days=7)).isoformat():
             raise HTTPException(status_code=400, detail="That was more than a week ago. Ask your manager to enter it.")
         own = user["role"] == "admin"          # nobody is above an admin to ask
-        doc.update({"status": "planned" if own else "asked", "location_id": user.get("default_location_id"), "created_by": user["name"], "created_by_id": user["id"], "created_at": notify.now_utc().isoformat()})
+        doc.update({"status": "planned" if own else "asked", "location_id": user.get("branch_id"), "created_by": user["name"], "created_by_id": user["id"], "created_at": notify.now_utc().isoformat()})
         async with not_twice(db, f"leave:{user['id']}:{doc['start_date']}", "This leave"):
             doc["_id"] = (await db.hr_covers.insert_one(doc)).inserted_id
         if not own:

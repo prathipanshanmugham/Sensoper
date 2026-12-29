@@ -8,9 +8,10 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '
 import { Field, box, errText, inputCls } from '../kit/PageBits';
 import { money, num } from '../accounts/bits';
 import PhotoStrip from '../PhotoStrip';
+import { hsnProblem, rateHint, suggestHsn } from '../../lib/gst';
 import { isPanel } from '../../lib/stockItem';
 
-const BLANK = { name: '', sku_code: '', category: '', location_id: '', zone: '', aisle: '', shelf: '', rack: '', bin_location: '', quantity: '', quantity_reason: '', unit_price: '', gst_percentage: '', margin_pct: '', hsn_code: '', supplier: '', brand_id: '', reorder_level: '', wattage: '', is_service: false, active: true, photos: [], image_url: '', qc_checklist: [] };
+const BLANK = { name: '', sku_code: '', category: '', location_id: '', zone: '', aisle: '', shelf: '', rack: '', bin_location: '', quantity: '', quantity_reason: '', unit_price: '', gst_percentage: '', margin_pct: '', hsn_code: '', supplier: '', brand_id: '', reorder_level: '', wattage: '', is_service: false, active: true, photos: [], image_url: '', qc_checklist: [], dcr: '', warranty: '', power_warranty: '' };
 const PLACES = [['zone', 'Zone'], ['aisle', 'Aisle'], ['shelf', 'Shelf'], ['rack', 'Rack'], ['bin_location', 'Bin']];
 const text = (v) => (v == null ? '' : String(v));
 const code = (name) => name.trim().toUpperCase().replace(/[^A-Z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 24);
@@ -22,11 +23,12 @@ export default function ItemForm({ open, item = null, categories, locations, bra
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     if (!open) return;
-    setF(item ? { ...BLANK, ...Object.fromEntries(Object.keys(BLANK).map((k) => [k, typeof BLANK[k] === 'string' ? text(item[k]) : item[k] ?? BLANK[k]])), quantity_reason: '', wattage: text(item.specs?.wattage) } : { ...BLANK, category: categories[0]?.slug || '' });
+    setF(item ? { ...BLANK, ...Object.fromEntries(Object.keys(BLANK).map((k) => [k, typeof BLANK[k] === 'string' ? text(item[k]) : item[k] ?? BLANK[k]])), quantity_reason: '', wattage: text(item.specs?.wattage), dcr: item.specs?.is_dcr == null || item.specs.is_dcr === '' ? '' : [true, 'true', 'yes', 1].includes(item.specs.is_dcr) ? 'yes' : 'no', warranty: text(item.specs?.warranty_years), power_warranty: text(item.specs?.power_warranty_years) } : { ...BLANK, category: categories[0]?.slug || '' });
     setMore(!!item && !!(item.zone || item.bin_location || item.brand_id || item.supplier)); setCheck('');
   }, [open, item, categories]);
   const set = (k) => (e) => setF((x) => ({ ...x, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value }));
-  const panel = isPanel(f.category), moved = !!item && num(f.quantity) !== num(item.quantity) && f.quantity !== '';
+  const panel = isPanel(f.category), numbered = panel || /inverter|batter/i.test(f.category), moved = !!item && num(f.quantity) !== num(item.quantity) && f.quantity !== '';
+  const tax = rateHint({ pct: f.gst_percentage, hsn: f.hsn_code, category: f.category, service: f.is_service }), hsnBad = hsnProblem(f.hsn_code);
   const cost = num(f.unit_price), margin = num(f.margin_pct), gst = num(f.gst_percentage);
   const sell = cost > 0 ? cost * (1 + (margin || 0) / 100) : 0;
   const addCheck = () => { const v = check.trim(); if (v) { setF((x) => ({ ...x, qc_checklist: [...x.qc_checklist, v] })); setCheck(''); } };
@@ -37,7 +39,8 @@ export default function ItemForm({ open, item = null, categories, locations, bra
     if (wrong) { toast.error(wrong); return; }
     setBusy(true);
     const pct = (v) => (v === '' ? null : num(v));
-    const specs = { ...(item?.specs || {}) }; if (panel) specs.wattage = num(f.wattage);
+    const specs = { ...(item?.specs || {}) }; if (panel) { specs.wattage = num(f.wattage); if (f.dcr) specs.is_dcr = f.dcr === 'yes'; else delete specs.is_dcr; }
+    [['warranty_years', f.warranty], ['power_warranty_years', panel ? f.power_warranty : '']].forEach(([k, v]) => { if (numbered && num(v) > 0) specs[k] = num(v); else delete specs[k]; });
     const body = { ...Object.fromEntries(['name', 'category', 'location_id', 'zone', 'aisle', 'shelf', 'rack', 'bin_location', 'supplier', 'brand_id', 'image_url'].map((k) => [k, String(f[k] || '').trim()])), hsn_code: f.hsn_code.trim(), unit_price: num(f.unit_price) || 0, gst_percentage: pct(f.gst_percentage), margin_pct: pct(f.margin_pct), reorder_level: num(f.reorder_level) || 0, is_service: f.is_service, active: f.active, photos: f.photos, qc_checklist: f.qc_checklist, specs };
     try {
       if (item) { await inventoryAPI.updateItem(item.id, { ...body, ...(moved && !f.is_service ? { quantity: num(f.quantity), quantity_was: item.quantity, quantity_reason: f.quantity_reason.trim() } : {}) }); onSaved(item.id); }
@@ -55,6 +58,9 @@ export default function ItemForm({ open, item = null, categories, locations, bra
             <Field label="Code" hint={item ? undefined : f.sku_code || !f.name ? undefined : `Blank = ${code(f.name)}`}><input value={f.sku_code} onChange={set('sku_code')} disabled={!!item} className={`${inputCls} disabled:bg-slate-50 disabled:text-slate-500`} data-testid="item-sku-input" /></Field>
             <Field label="Category *"><select value={f.category} onChange={set('category')} className={inputCls} data-testid="item-category-select"><option value="">Choose…</option>{categories.map((c) => <option key={c.id} value={c.slug}>{c.name}</option>)}{f.category && !categories.some((c) => c.slug === f.category) && <option value={f.category}>{f.category.replace(/_/g, ' ')}</option>}</select></Field>
             {panel && <Field label="Watts of one panel *"><input type="number" min="1" inputMode="numeric" value={f.wattage} onChange={set('wattage')} className={inputCls} data-testid="item-wattage-input" /></Field>}
+            {panel && <Field label="DCR or NDCR" hint="A subsidy is paid only for DCR"><select value={f.dcr} onChange={set('dcr')} className={inputCls} data-testid="item-dcr"><option value="">Not said</option><option value="yes">DCR</option><option value="no">NDCR</option></select></Field>}
+            {numbered && <Field label="Warranty, in years"><input type="number" min="0" max="40" step="any" value={f.warranty} onChange={set('warranty')} className={inputCls} data-testid="item-warranty" /></Field>}
+            {panel && <Field label="Output warranty, in years"><input type="number" min="0" max="40" step="any" value={f.power_warranty} onChange={set('power_warranty')} className={inputCls} /></Field>}
           </div>
           <label className="flex items-start gap-2 text-sm text-slate-700"><input type="checkbox" checked={f.is_service} onChange={set('is_service')} className="mt-0.5 h-4 w-4 accent-emerald-600" data-testid="item-service" /><span>It is a service or labour, not something kept in stock</span></label>
           <div className="space-y-2 rounded-xl bg-slate-50 p-4">
@@ -63,6 +69,7 @@ export default function ItemForm({ open, item = null, categories, locations, bra
               <Field label="Margin %"><input type="number" step="any" inputMode="decimal" value={f.margin_pct} onChange={set('margin_pct')} className={inputCls} data-testid="item-margin-input" /></Field>
               <Field label="GST %"><input type="number" min="0" step="any" inputMode="decimal" value={f.gst_percentage} onChange={set('gst_percentage')} className={inputCls} data-testid="item-gst-input" /></Field>
             </div>
+            {tax && <p className={`text-xs ${tax.bad ? 'text-amber-800' : 'text-slate-500'}`} data-testid="item-gst-hint">{tax.text}</p>}
             <p className="text-sm text-slate-700" data-testid="item-sells-for">{cost > 0 ? <>Sells for <b className="font-semibold">{money(Math.round(sell * 100) / 100)}</b>{gst >= 0 ? <> + GST = <b className="font-semibold">{money(Math.round(sell * (1 + gst / 100) * 100) / 100)}</b></> : ' before GST'}{f.margin_pct === '' ? ', without a margin' : ''}.{margin < 0 && <span className="mt-1 block text-rose-700">That is {money(Math.round((cost - sell) * 100) / 100)} below its cost. If the cost was typed with GST in it, take the GST off instead.</span>}</> : 'The selling price is worked out from these.'}</p>
           </div>
           {!f.is_service && <div className="grid grid-cols-2 gap-3">
@@ -75,7 +82,7 @@ export default function ItemForm({ open, item = null, categories, locations, bra
           {more && <div className="space-y-4">
             {!f.is_service && <div className="grid grid-cols-5 gap-2">{PLACES.map(([k, l]) => <label key={k}><span className="mb-0.5 block text-[11px] text-slate-500">{l}</span><input value={f[k]} onChange={(e) => setF((x) => ({ ...x, [k]: e.target.value.toUpperCase() }))} className={box('h-10 px-1 text-center')} data-testid={`item-${k}-input`} /></label>)}</div>}
             <div className="grid grid-cols-2 gap-3">
-              <Field label="HSN code"><input value={f.hsn_code} maxLength={10} onChange={set('hsn_code')} className={inputCls} data-testid="item-hsn-input" /></Field>
+              <Field label="HSN code" hint={hsnBad || (!f.hsn_code && suggestHsn(f.category, f.is_service) ? `Usually ${suggestHsn(f.category, f.is_service)}` : undefined)}><input value={f.hsn_code} maxLength={10} onChange={set('hsn_code')} className={inputCls} data-testid="item-hsn-input" /></Field>
               <Field label="Brand"><select value={f.brand_id} onChange={set('brand_id')} className={inputCls} data-testid="item-brand-select"><option value="">No brand</option>{brands.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select></Field>
               <Field label="Usual supplier"><input value={f.supplier} onChange={set('supplier')} className={inputCls} data-testid="item-supplier-input" /></Field>
               {locations.length > 0 && <Field label="Branch"><select value={f.location_id} onChange={set('location_id')} className={inputCls} data-testid="item-location-select"><option value="">Every branch sees it</option>{locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</select></Field>}

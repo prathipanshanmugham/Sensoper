@@ -1,5 +1,42 @@
 # Sensoper — change log
 
+## December 2026 · Odoo's books matched, real cost of every project, WhatsApp, each branch and each day
+
+### Money
+- **Match with Odoo** (Money). Invoices, credit notes, supplier bills and payments come in from Odoo by branch, and every one is
+  put beside what is entered here: the same, different, only there, only here. One tap settles each. A switch counts Odoo's money
+  in Accounts, each once. Also as a report.
+- Products that share a code in Odoo no longer fold into one item here, so their orders find the right cost. Items that are here twice,
+  ours and Odoo's, are listed on Data check and made one with a tap.
+- **Overdraft.** Limit, used and left to use, each on its own, kept up to date by the payments that go through it.
+- **Nothing twice.** A payment, bill or purchase that looks like one already in (the same UTR, or the same name and amount within a
+  few days) is asked about first. The same bill of a supplier is refused. Older doubles are on Data check.
+- **Customer dues** by customer: how old the money is, promises to pay and whether they were kept, who to ask today, every call
+  noted, reminders in English and Tamil.
+- **GST check.** Items without a rate, with a rate that has ended (12% and 28%), or one that doesn't fit the HSN code; bills and
+  GSTINs with something wrong. Hints while typing.
+
+### Projects and stock
+- **Real cost and profit** of every project: material sent, labour, transport and other costs against the quotation. What nobody
+  has entered counts as quoted, and says so.
+- **Serial numbers** of panels, inverters and batteries: scanned in with the purchase and out with the delivery or sale. DCR or
+  NDCR against the subsidy, warranty, claims, and the list for the EB.
+- **Subsidy and net meter.** The steps from the application to the money, whose turn it is, how long it waits. The customer sees them
+  on their page.
+- **Material, quoted and taken**, item by item and per kW, with what was damaged or went missing.
+
+### Customers
+- **Every open lead has a next day.** It is asked for with each call; late ones come up every morning.
+- **WhatsApp** (Sell). The company's number in the ERP and on the phone at the same time (Coexistence): chats, new numbers become
+  leads, approved messages, reminders for dues, promised days, visits and renewals. Works once the number is linked.
+
+### For the owner (Reports)
+- **Daily summary.** Sales, money received, spending and profit of the day, what is in hand and what needs a look. Kept every evening
+  and told in the bell; on WhatsApp when the number is linked.
+- **Branch profit.** What each branch sold, what that cost, what it spent to run, what is left. New records get the branch of the
+  person who enters them; an expense can be for one branch or shared by all.
+- **Team performance.** Sales, visits, installations, calls and daily reports of each person, with everything they did.
+
 ## December 2026 · One source for every number, every page rebuilt
 
 What was wrong, and what is so now. How the code is laid out: README.md.

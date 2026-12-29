@@ -113,7 +113,7 @@ async def _leads(db, loc, S, E, PS, PE) -> Dict[str, Any]:
     return {"new": new, "stage": stage, "lost": lost}
 
 
-async def _checks(db, loc, now: Dict[str, Any], bank: Dict[str, Any], cash: Dict[str, Any], today: date) -> List[Dict[str, str]]:
+async def _checks(db, loc, now: Dict[str, Any], bank: Dict[str, Any], cash: Dict[str, Any], limits: List[Dict[str, Any]], today: date) -> List[Dict[str, str]]:
     """What would make these figures better, in one line each with where to fix it."""
     out = []
     if now["unknown"] > 0:
@@ -122,6 +122,11 @@ async def _checks(db, loc, now: Dict[str, Any], bank: Dict[str, Any], cash: Dict
         out.append({"text": "No bank balance has been entered yet. Enter it once and it keeps itself up to date.", "link": "/dashboard/credits"})
     if cash["amount"] < 0:
         out.append({"text": "Cash in hand is below zero. Count the cash again.", "link": "/dashboard/credits"})
+    for x in limits:
+        if not x["entered"]:
+            out.append({"text": f"Nobody has entered how much of the {x['name']} overdraft is used, so its whole limit counts as used.", "link": f"/dashboard/loans?loan={x['id']}"})
+        elif x["over_limit"]:
+            out.append({"text": f"The {x['name']} overdraft is {money.money(-x['available'])} over its limit.", "link": f"/dashboard/loans?loan={x['id']}"})
     if not loc:
         untold = sum(1 for r in await money.outflows(db, {}, (today - timedelta(days=60)).isoformat()) if r["mode"] == "other")
         if untold:
@@ -164,7 +169,7 @@ async def build(db, user: Dict[str, Any], p: Dict[str, Any], location_id: Option
     q_lost = [q for q in quotes if q.get("status") == "rejected" and between(ist_day(q.get("rejected_at")), S, E)]
 
     stock = await db.inventory_items.find(loc, {"quantity": 1, "unit_price": 1, "category": 1, "active": 1, "is_service": 1}).to_list(None)
-    cash, bank = await money.book(db, "cash"), await money.book(db, "bank")
+    cash, bank, limits = await money.book(db, "cash"), await money.book(db, "bank"), await money.overdrafts(db)
     names = {str(x["_id"]): x.get("name") for x in await db.locations.find({}, {"name": 1}).to_list(None)}
     branch: Dict[str, float] = defaultdict(float)
     items: Dict[str, Dict[str, float]] = defaultdict(lambda: {"revenue": 0.0, "units": 0.0})
@@ -196,6 +201,8 @@ async def build(db, user: Dict[str, Any], p: Dict[str, Any], location_id: Option
             "spent": _pair(_sum(costs, S, E), _sum(costs, PS, PE), all_out=_r(_sum(outs, S, E))),
             "cash_in_hand": {"value": cash["amount"], "counted": cash["counted"], "counted_on": cash["counted_on"]},
             "bank": {"value": bank["amount"], "as_of": bank["counted_on"], "counted": bank["counted"], "movements": bank["movements"]},
+            "overdraft": {"limit": _r(sum(x["limit"] for x in limits)), "used": _r(sum(x["used"] for x in limits)), "available": _r(sum(x["available"] for x in limits)), "entered": all(x["entered"] for x in limits),
+                          "as_of": min(x["as_of"] for x in limits), "interest_month": _r(sum(x["interest_month"] for x in limits))} if limits else None,
             "owed_to_us": {"value": owed["total"], "customers": owed["customers"], "overdue": owed["overdue"], "running": owed["running"], "running_projects": owed["running_projects"]},
             "new_leads": _pair(leads["new"]["cur"], leads["new"]["prev"]),
             "kw_won": _pair(kw_won(S, E), kw_won(PS, PE)),
@@ -220,7 +227,7 @@ async def build(db, user: Dict[str, Any], p: Dict[str, Any], location_id: Option
         "approvals": await pending_count(db, user),
         "branches": sorted(({"id": k or None, "name": names.get(k) or ("No branch set" if not k else "Branch"), "revenue": _r(v)} for k, v in branch.items() if v), key=lambda x: -x["revenue"]),
         "people": [{"name": x["name"], "revenue": x["value"], "count": x["count"]} for x in by_person(cur)[:5]],
-        "checks": await _checks(db, loc, now, bank, cash, today),
+        "checks": await _checks(db, loc, now, bank, cash, limits, today),
     }
 
 

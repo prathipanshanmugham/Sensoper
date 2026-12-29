@@ -9,12 +9,46 @@ visible to everyone so existing data is never orphaned by turning this on.
 from __future__ import annotations
 import re
 from datetime import datetime, timezone
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
+
+from bson import ObjectId
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 from guard import oid
 
 LOCATION_TYPES = ["branch", "warehouse", "business_unit", "head_office"]
+
+
+# ───────────── which branch a new record belongs to ─────────────
+async def home_branch(db, user: Dict[str, Any]) -> Optional[str]:
+    """The branch of what this person enters: their own, else the only one they work at, else the head office. (Records without a
+    branch are left out of every branch's figures.)"""
+    ids = user.get("location_ids") or []
+    if user.get("default_location_id"):
+        return user["default_location_id"]
+    if len(ids) == 1:
+        return ids[0]
+    head = await db.locations.find_one({"type": "head_office", "active": {"$ne": False}, **({"_id": {"$in": [ObjectId(i) for i in ids if ObjectId.is_valid(str(i))]}} if ids else {})}, {"_id": 1})
+    return str(head["_id"]) if head else None
+
+
+async def all_branches(db) -> List[Dict[str, Any]]:
+    """[{id, name, short, district, type}]. When every name begins with the company's ("Sensoper_Salem"), the short one leaves it out."""
+    rows = [{"id": str(b["_id"]), "name": str(b.get("name") or "Branch"), "district": str(b.get("district") or "").strip(), "type": b.get("type") or "branch"} async for b in db.locations.find({"active": {"$ne": False}}).sort("name", 1)]
+    words = [re.split(r"[\s_\-]+", b["name"].strip()) for b in rows]
+    same = len(rows) > 1 and all(len(w) > 1 and w[0].lower() == words[0][0].lower() for w in words)
+    return [{**b, "short": " ".join(w[1:] if same else w)} for b, w in zip(rows, words)]
+
+
+def branch_at(branches: List[Dict[str, Any]], *places: Any) -> Optional[str]:
+    """The branch in the same district or town, from the words of an address; the surest place first (district, town, address). None
+    when no place names just one branch."""
+    for place in places:
+        text = str(place or "").lower()
+        hits = {b["id"] for b in branches if b["type"] != "warehouse" for w in {b["district"].lower(), b["short"].lower()} if len(w) > 3 and re.search(rf"\b{re.escape(w)}\b", text)}
+        if len(hits) == 1:
+            return next(iter(hits))
+    return None
 
 
 class OrgLocationCreate(BaseModel):
@@ -60,7 +94,8 @@ def create_router(db, get_current_user, require_role, create_audit_log):
     async def list_locations(request: Request):
         user = await get_current_user(request)
         docs = await db.locations.find({"active": {"$ne": False}}).sort("name", 1).to_list(500)
-        result = [_strip_id(d) for d in docs]
+        short = {b["id"]: b["short"] for b in await all_branches(db)}
+        result = [{**d, "short": short.get(d["id"]) or d.get("name")} for d in map(_strip_id, docs)]
         if user.get("role") != "admin" and user.get("location_ids"):
             result = [l for l in result if l["id"] in user["location_ids"]]
         return result

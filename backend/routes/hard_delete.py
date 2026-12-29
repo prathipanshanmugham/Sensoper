@@ -6,6 +6,7 @@ from typing import Any, Dict, Optional
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
+import serials
 import stock
 from core import create_audit_log, db, require_role
 from dates import add_months, month_start, to_day, today_ist
@@ -87,5 +88,6 @@ async def hard_delete_delivery(delivery_id: str, payload: HardDeletePayload, req
         back = _stock_items(d.get("items")) if claimed.matched_count else {}
         await stock.put(db, back)
         await stock.log(db, [{"item": k, "qty": q, "kind": "delivery_cancelled", "ref_type": "delivery", "ref_id": delivery_id, "note": f"{_where(d)}. Deleted: {reason}"} for k, q in back.items()], user)
+    await serials.back(db, user, "delivery_id", delivery_id, f"Delivery {d.get('number') or ''} deleted")
     await _gone(user, "deliveries", "delivery", d, reason)
     return {"status": "deleted", "message": "Delivery deleted" + ("; its goods are back in stock" if back else "")}

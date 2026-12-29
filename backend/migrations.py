@@ -124,6 +124,21 @@ async def _calc_table(db) -> Dict[str, int]:
     return {"settings": n}
 
 
+async def _odoo_books(db) -> Dict[str, int]:
+    """Where Odoo is connected already, its bills and payments start coming in with the next sync. Its products are read once more,
+    because those that share a code used to fold into one item; its leads, orders and purchases too, so that each gets the branch of
+    its Odoo company and its own items."""
+    s = await db.odoo_settings.find_one({"_id": "main", "key_enc": {"$nin": [None, ""]}}, {"syncs": 1})
+    if not s:
+        return {"syncs": 0}
+    syncs = s.get("syncs") or {}
+    upd = {f"syncs.{k}.enabled": True for k in ("invoices", "payments") if "enabled" not in (syncs.get(k) or {})}
+    upd |= {f"syncs.{k}.cursor": None for k in ("products", "leads", "orders", "purchases") if (syncs.get(k) or {}).get("enabled")}
+    if upd:
+        await db.odoo_settings.update_one({"_id": "main"}, {"$set": upd})
+    return {"syncs": len(upd)}
+
+
 async def _logo_home(db) -> Dict[str, int]:
     """The logo was a picture on the server of the tool the first version was made with, fetched again for every PDF."""
     r = await db.company_profiles.update_many({"logo_url": {"$regex": "emergentagent\\.com"}}, {"$set": {"logo_url": OWN_LOGO}})
@@ -132,7 +147,7 @@ async def _logo_home(db) -> Dict[str, int]:
 
 ALL: List[Tuple[str, Callable[[Any], Awaitable[Dict[str, int]]]]] = [
     ("won_dates_v1", _won_dates), ("ce_numbers_v2", _estimates), ("due_words_v1", _due_words), ("deletion_flag_v1", _deletion_flag), ("categories_v1", _categories),
-    ("placeholders_v1", _placeholders), ("calc_table_v1", _calc_table), ("asset_people_v1", _asset_people), ("logo_home_v1", _logo_home)]
+    ("placeholders_v1", _placeholders), ("calc_table_v1", _calc_table), ("asset_people_v1", _asset_people), ("logo_home_v1", _logo_home), ("odoo_books_v1", _odoo_books)]
 
 
 async def run(db) -> Dict[str, Any]:

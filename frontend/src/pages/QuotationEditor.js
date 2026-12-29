@@ -20,6 +20,7 @@ import { QUOTE_TONE } from './QuotationsPage';
 import { num, r2, priceIt } from '../utils/quoteMath';
 import FromOdoo, { odooLink } from '../components/odoo/FromOdoo';
 import ConfirmBillDialog from '../components/crm/ConfirmBillDialog';
+import { openWhatsApp } from '../lib/whatsapp';
 
 const money = (v) => `₹${(Number(v) || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const blankCustomer = { name: '', phone: '', email: '', company: '', address: '', state: 'Tamil Nadu', gstin: '' };
@@ -321,7 +322,7 @@ export default function QuotationEditor() {
       if (navigator.canShare?.({ files: [file] })) { await navigator.share({ files: [file], text: msg }); }
       else {
         const a = document.createElement('a'); a.href = URL.createObjectURL(made.blob); a.download = made.filename; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
-        if (q.customer?.phone) window.open(waLink(q.customer.phone, msg), '_blank', 'noopener');
+        if (q.customer?.phone) openWhatsApp(waLink(q.customer.phone, msg));
         toast.message('The PDF is downloaded. Attach it in the WhatsApp chat.');
       }
       if (q.status === 'draft' && !q.read_only) await setStatus('sent', '', q);

@@ -11,14 +11,22 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '
 import { Chip, Field, Loading, errText, fmtDate, inputCls, box } from '../kit/PageBits';
 import { askReason, confirmAction } from '../kit/confirm';
 import { channelLabel } from '../../lib/channels';
-import { AmountInput, Choice, Group, MODES, modeLabel, money, num } from '../accounts/bits';
+import { AmountInput, Group, PayMode, modeLabel, money, num } from '../accounts/bits';
 import { ReceiveDialog } from '../accounts/MoneyDialogs';
+import SerialsCard from '../serials/SerialsCard';
 import { qty } from '../stock/ItemPicker';
 import HardDeleteButton from '../HardDeleteButton';
 
 const D = { day: 'numeric', month: 'short', year: 'numeric' };
+/** An order confirmed in Odoo: how its invoice stands there (`odoo_bill`: null = looked, and there is none). */
+function odooBill(s) {
+  const b = s.odoo_bill;
+  if (b === undefined) return ['From Odoo', 'violet'];
+  if (!b) return ['No invoice in Odoo', 'amber'];
+  return b.left >= 1 ? [`${money(Math.round(b.left))} due in Odoo`, 'amber'] : ['Paid in Odoo', 'green'];
+}
 export function saleState(s) {
-  if (s.source === 'odoo') return ['From Odoo', 'violet'];
+  if (s.source === 'odoo') return odooBill(s);
   if (s.status === 'cancelled') return ['Cancelled', 'slate'];
   if (s.status === 'returned') return ['Returned', 'slate'];
   if ((s.balance_due || 0) >= 1) return [(s.amount_paid || 0) > 0 ? `${money(Math.round(s.balance_due))} due` : 'Not paid', (s.amount_paid || 0) > 0 ? 'amber' : 'red'];
@@ -56,7 +64,7 @@ function ReturnDialog({ sale, open, onClose, onDone }) {
         <Field label="Why? *"><input value={reason} onChange={(e) => setReason(e.target.value)} className={inputCls} data-testid="return-reason" /></Field>
         {sale.amount_paid > 0 && <>
           <Field label="Given back to the customer" hint={`Blank = ${money(suggested)}, what was paid beyond the new bill. 0 = nothing given back.`}><AmountInput value={refund} onChange={setRefund} placeholder={String(suggested)} testid="return-refund" /></Field>
-          {(refund === '' ? suggested : num(refund)) > 0 && <Group label="How?"><Choice options={MODES} value={mode} onChange={setMode} testid="return-mode" label="How was it given back" /></Group>}
+          {(refund === '' ? suggested : num(refund)) > 0 && <Group label="How?"><PayMode value={mode} onChange={setMode} testid="return-mode" label="How was it given back" /></Group>}
         </>}
         <DialogFooter className="flex-row justify-end gap-2"><Button variant="outline" className="h-11" onClick={onClose}>Go back</Button><Button onClick={save} disabled={busy} className="h-11" data-testid="return-save">{busy && <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />}Record the return</Button></DialogFooter>
       </DialogContent>
@@ -119,7 +127,8 @@ export default function SaleSheet({ id, onClose, onEdit, onChanged }) {
               {live && <Button variant="ghost" className="h-10 text-rose-700" onClick={cancel} data-testid="sale-cancel"><XCircle className="mr-1.5 h-4 w-4" />Cancel sale</Button>}
               {!odoo && (isAdmin || isManager) && <HardDeleteButton type="sale" id={s.id} label="Delete for good" onDeleted={() => { onChanged(); onClose(); }} testid={`hard-delete-sale-${s.id}`} />}
             </div>
-            {odoo ? <p className="text-sm text-slate-600">This order was confirmed in Odoo. Its stock and payments are handled there.</p> : (
+            {live && <SerialsCard place="sale" id={s.id} bare />}
+            {odoo ? <p className="text-sm text-slate-600">This order was confirmed in Odoo. Its stock and payments are handled there.{s.odoo_bill ? ` Invoice ${s.odoo_bill.numbers.join(', ')}: ${money(s.odoo_bill.total)}, ${s.odoo_bill.left >= 1 ? `${money(s.odoo_bill.left)} still to be paid` : 'paid in full'}.` : s.odoo_bill === null ? ' No invoice was made for it there yet.' : ''}</p> : (
               <div>
                 <p className="mb-1 text-sm font-semibold">Payments</p>
                 {!(s.payments || []).length && !(s.refunds || []).length ? <p className="text-sm text-slate-500">None yet.</p> : <ul className="divide-y divide-slate-100 text-sm">

@@ -5,6 +5,8 @@
  *   await confirmAction({ title: 'Relieve Ravi now?', message: 'Their login is switched off.', confirmLabel: 'Relieve', tone: 'danger' })
  *   const why = await askReason({ title: 'Remove this payment?', confirmLabel: 'Remove' });   // the words typed, or null when they went back
  *
+ *   items: [{title, day, by, link}] shows the records the question is about, each opening in a new tab.
+ *
  * A plain message is split into a title (its first question or sentence) and the rest as detail; the button
  * is named after the message's first word when that word is an action ("Delete", "Archive", "Approve" …). */
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -14,6 +16,8 @@ import { AlertDialog, AlertDialogContent, AlertDialogDescription, AlertDialogFoo
 
 const DANGER = new Set(['delete', 'remove', 'purge', 'disconnect', 'delist', 'archive', 'retire', 'relieve', 'reject', 'cancel', 'turn', 'permanently', 'revoke', 'discard', 'clear', 'reset']);
 const ACTIONS = new Set([...DANGER, 'approve', 'seed', 'make', 'send', 'mark', 'close', 'restore', 'publish', 'replace', 'continue']);
+
+const dayWords = (d) => { const t = d && new Date(`${String(d).slice(0, 10)}T00:00:00`); return t && !Number.isNaN(t.getTime()) ? t.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : ''; };
 
 let host = null;
 const waiting = [];
@@ -82,6 +86,9 @@ export function ConfirmHost() {
             {d.message
               ? <AlertDialogDescription className="whitespace-pre-line text-sm leading-relaxed text-slate-600">{d.message}</AlertDialogDescription>
               : <AlertDialogDescription className="sr-only">Confirm or go back</AlertDialogDescription>}
+            {cur.items?.length > 0 && <ul className="divide-y divide-slate-100 rounded-lg border border-slate-200 text-left text-sm" data-testid="confirm-items">
+              {cur.items.map((it, i) => <li key={i} className="px-3 py-2">{it.link ? <a href={it.link} target="_blank" rel="noreferrer" className="font-medium text-emerald-700 hover:underline">{it.title}</a> : <span className="font-medium text-slate-900">{it.title}</span>}<span className="block text-xs text-slate-500">{[dayWords(it.day), it.by && `entered by ${it.by}`].filter(Boolean).join(', ')}</span></li>)}
+            </ul>}
           </div>
         </AlertDialogHeader>
         {cur.input && (

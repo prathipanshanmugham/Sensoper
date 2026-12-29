@@ -10,7 +10,7 @@ import { Switch } from '../ui/switch';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../ui/dialog';
 import { Field, errText, inr, inputCls, todayISO } from '../kit/PageBits';
-import { Choice, Group, MODES } from '../accounts/bits';
+import { Group, PayMode } from '../accounts/bits';
 import { EMPLOYMENT, KIND, MoneyRows, PersonPick, monthLabel, n0, thisMonth } from './payBits';
 
 const COMP = [['basic', 'Basic *'], ['da', 'Dearness allowance (DA)'], ['hra', 'HRA'], ['conveyance', 'Conveyance'], ['special', 'Special allowance']];
@@ -247,7 +247,7 @@ export function AdvanceDialog({ open, people, presetUser, onOpenChange, onSaved 
           <Field label="Recover a month (₹)" hint={months ? `About ${months} month${months > 1 ? 's' : ''}` : ''}><Input value={f.monthly} onChange={(e) => setF((x) => ({ ...x, monthly: e.target.value }))} inputMode="decimal" className="h-11" data-testid="pay-adv-monthly" /></Field>
           <Field label="Start recovering in"><input type="month" value={f.start_month} onChange={(e) => setF((x) => ({ ...x, start_month: e.target.value }))} className={inputCls} /></Field>
           <Field label="Reason" className="col-span-2"><Input value={f.reason} onChange={(e) => setF((x) => ({ ...x, reason: e.target.value }))} className="h-11" /></Field>
-          <div className="col-span-2"><Group label="How was it given?" hint={f.paid_by ? 'It counts as money paid out, so don’t enter it in Accounts too.' : 'Nothing is added to the accounts.'}><Choice options={[...MODES, ['', 'Entered already']]} value={f.paid_by} onChange={(paid_by) => setF((x) => ({ ...x, paid_by }))} testid="pay-adv-mode" label="How was it given?" /></Group></div>
+          <div className="col-span-2"><Group label="How was it given?" hint={f.paid_by ? 'It counts as money paid out, so don’t enter it in Accounts too.' : 'Nothing is added to the accounts.'}><PayMode last={[['', 'Entered already']]} value={f.paid_by} onChange={(paid_by) => setF((x) => ({ ...x, paid_by }))} testid="pay-adv-mode" label="How was it given?" /></Group></div>
         </div>
         <DialogFooter><Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
           <Button onClick={save} disabled={saving || !f.user_id || n0(f.amount) <= 0 || n0(f.monthly) <= 0} className="bg-emerald-600 text-white hover:bg-emerald-700" data-testid="pay-adv-save">{saving ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Save'}</Button></DialogFooter>

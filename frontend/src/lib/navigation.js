@@ -5,15 +5,17 @@
  *            role may "view" it (admins see everything)
  *  action  — an extra action the item needs (New project needs "create")
  *  badge   — key in /dashboard/stats used for the red count bubble
+ *  whole   — only for people who see the whole company, not some branches
  *  help    — { what, steps[], tip }  shown in the Help panel
  */
 import {
+  MessageCircle,
   Home, CalendarCheck, NotebookPen, Activity, ClipboardList, FolderPlus, FolderKanban, ClipboardCheck, ShoppingCart,
   ShoppingBag, RefreshCw, Package, Boxes, PackageOpen, Truck, Undo2, Store, Tags, HardHat, Users, Wrench,
   CreditCard, AlertTriangle, BarChart3, MapPin, Building2, UserCog, Shield, Map, SlidersHorizontal, ScrollText,
   Layers, History, KeyRound, LockKeyhole, FileText, UserRound, Clock, Network, Gift, Landmark,
   LifeBuoy, CalendarDays, BadgeCheck, IdCard, HandCoins, Bot, Wallet, Banknote, MessageCircleQuestion, Globe, Contact, FileSpreadsheet, CloudDownload,
-  Sun, PieChart, SearchCheck,
+  Sun, PieChart, SearchCheck, GitCompareArrows, Barcode, Plug, Sunset, Trophy,
 } from 'lucide-react';
 
 // Every page, with its help. The menu itself is NAV_SECTIONS below: the same pages grouped by the job they're for.
@@ -116,10 +118,21 @@ const RAW_SECTIONS = [
         help: {
           what: 'Every enquiry in one list: calls, walk-ins, WhatsApp, referrals and the website, sorted so the people to call today come first.',
           steps: ['Press N (or “New lead”) the moment someone calls: the number is enough, add when to call back.',
-            'Open a lead, tap Call or WhatsApp, then log what happened in two taps and pick when to call again.',
+            'Open a lead, tap Call or WhatsApp, then log what happened in two taps and pick the next day. An open lead always has one.',
             'Move it along: Called → Site visit → Quote sent → Won or Lost (with the reason). The board view lets you drag.',
             'From a lead, make a material quotation or start a project. Their details fill in by themselves.'],
-          tip: 'Follow-ups ring in your bell at the time you set. Press ? to see every keyboard shortcut.',
+          tip: 'Follow-ups ring in your bell at the time you set, and late ones come up every morning until someone calls. Press ? to see every keyboard shortcut.',
+        },
+      },
+      {
+        href: '/dashboard/whatsapp', label: 'WhatsApp', icon: MessageCircle, module: 'module_whatsapp', badge: 'wa_unread',
+        keywords: 'whatsapp chat message inbox reminder template coexistence business number customer reply',
+        help: {
+          what: 'Every chat of the company’s WhatsApp number, with the lead or customer it belongs to. WhatsApp on the phone goes on as before; what is written there shows here too.',
+          steps: ['Tap a chat to read and answer it. Their project, sale or dues are one tap away at the top.', 'A new number that writes becomes a lead by itself, with a day to call.',
+            'More than 24 hours after their last message, WhatsApp allows only approved messages from here. From the phone you can always write.',
+            'Reminders: switch on what should go by itself. Late payments, promised days, maintenance visits, contracts that end, thanks for an enquiry.'],
+          tip: 'Admins link the number once under Connection.',
         },
       },
       {
@@ -154,8 +167,21 @@ const RAW_SECTIONS = [
           steps: ['Search by name, phone or number, or pick a status.',
             'Open one: Overview has the price and what was paid, Site the survey, Work the material, crew and progress, Papers the quotation PDF, GST invoice and handover.',
             'Send it for approval when the price is right. Approving it makes it a sale.',
-            'Receive payments on the project’s page. They show in Accounts by themselves.'],
+            'Receive payments on the project’s page. They show in Accounts by themselves.',
+            '“Real cost and profit” adds up material sent, labour, transport and other costs against the quotation. The Work tab shows what material was quoted and what the job took.'],
           tip: 'A saved quotation keeps its price. When stock prices have changed since, the edit page shows both prices and asks which one to use.',
+        },
+      },
+      {
+        href: '/dashboard/subsidy', label: 'Subsidy & meter', icon: Plug, module: 'module_projects',
+        keywords: 'subsidy net meter pm surya ghar kusum eb discom tangedco tnpdcl feasibility inspection commissioning application papers',
+        help: {
+          what: 'The papers of every won project, from the application to the subsidy in the bank: which step it is at, whose turn it is and how long it has waited.',
+          steps: ['A home with a subsidy goes through all the steps; other plants only need their net meter. Off-grid jobs aren’t listed.',
+            'Open one and tap “Done” when a step is done. The day, the application number or the amount go with it.',
+            'Called the EB? Write a note and the day to look again. Until then it isn’t shown as late.',
+            'Admins: “Days and person” sets how long each step may take and who is reminded every morning.'],
+          tip: 'The same steps are on the project’s page, under Work.',
         },
       },
       {
@@ -261,7 +287,8 @@ const RAW_SECTIONS = [
         help: {
           what: 'Buying material: a purchase request gets quotes from at least 3 vendors, you compare and choose one, and the purchase order is made from it → approve → receive → QC → into stock.',
           steps: ['Purchase requests: list what you need and by when.', 'Add each vendor’s quote (price per line, GST, freight, delivery days). The table shows the cheapest and what we paid last time.',
-            'Choose the vendor. If it isn’t the cheapest, say why. The PO is made for you.', 'Purchase orders: type the prices as on the bill, tick whether they include GST, approve, then receive. Received items go into stock and set the item’s cost before GST.', 'Only part of it came? Receive that much; the order stays open for the rest.'],
+            'Choose the vendor. If it isn’t the cheapest, say why. The PO is made for you.', 'Purchase orders: type the prices as on the bill, tick whether they include GST, approve, then receive. Received items go into stock and set the item’s cost before GST.', 'Only part of it came? Receive that much; the order stays open for the rest.',
+            'Type the supplier’s bill number: the same bill can’t be entered twice. Scan the serial numbers of panels and inverters while receiving.'],
           tip: 'Only an admin can raise a PO without quotes (with a reason). The minimum number of quotes is in purchase settings.',
         },
       },
@@ -271,6 +298,18 @@ const RAW_SECTIONS = [
         help: {
           what: 'Material dispatched from the store to a project or customer.',
           steps: ['Create a delivery for a project and pick the items from stock.', '“Take out of stock” is on: the quantity leaves stock when you save.', 'Mark it delivered when it reaches the site. Cancelling a delivery puts the material back.'],
+        },
+      },
+      {
+        href: '/dashboard/serials', label: 'Serial numbers', icon: Barcode, module: 'module_inventory',
+        keywords: 'serial number barcode scan panel inverter battery dcr ndcr warranty claim tracking',
+        help: {
+          what: 'Every panel, inverter and battery by its number: which purchase it came with, whose roof it is on, DCR or NDCR, and until when the warranty runs.',
+          steps: ['Goods came in? Open the purchase and press “Enter numbers”: paste them, scan them, or fill in a run.',
+            'Sending or selling some? On the delivery or the sale, tick the ones that leave. They move there by themselves.',
+            'On a project, “List for the EB” makes the PDF the electricity board and the subsidy portal ask for.',
+            'One doesn’t work? Open its number and press “Doesn’t work”. The claim waits under Brand returns, and a replacement takes its place.'],
+          tip: 'Say DCR or NDCR and the warranty years once on the stock item. NDCR panels on a subsidy project are pointed out.',
         },
       },
       {
@@ -392,14 +431,30 @@ const RAW_SECTIONS = [
     id: 'money', label: 'Finance & insights', items: [
       {
         href: '/dashboard/credits', label: 'Accounts', icon: CreditCard, module: 'module_credits',
-        keywords: 'credits receivables payments expenses dues outstanding cash in hand bank balance gst receipt petty',
+        keywords: 'credits receivables payments expenses dues outstanding ageing promise collection overdraft od cash in hand bank balance gst receipt petty',
         help: {
           what: 'Cash in hand, the bank balance, every rupee in and out, what customers still owe, and the GST to pay.',
           steps: ['Money received: pick the customer’s bill, and it comes off what they owe. Interest, loans and advances go under “Something else”.',
             'Money paid out: petrol, transport, marketing, a supplier, GST. Say how it was paid, so cash and bank stay right.',
             'Count the cash or enter the bank balance now and then. It should match; if not, something wasn’t entered.',
-            'Customer dues lists every unpaid bill once, from sales, projects and maintenance contracts. Tap one to remind them or record a payment.'],
-          tip: 'Payments entered on a sale or a project are already here. Don’t type them twice.',
+            'Customer dues is one line per customer, the ones to ask today first. Tap one to call or remind them, note when they promised to pay, or record a payment.',
+            'An overdraft shows its limit, what is used and what is left, each on its own.',
+            'Say which branch a cost is for, or that all of them share it. Transport or labour for a site goes on its project.',
+            'GST lists what is wrong in items and bills: a missing or ended rate, a wrong GSTIN.'],
+          tip: 'Payments entered on a sale or a project are already here. If something looks entered before, you are asked first.',
+        },
+      },
+      {
+        href: '/dashboard/odoo-match', label: 'Match with Odoo', icon: GitCompareArrows, module: 'module_credits',
+        keywords: 'odoo reconcile reconciliation match invoices payments credit notes difference compare tally',
+        help: {
+          what: 'Odoo’s invoices, credit notes, supplier bills and payments beside the ones entered here. Whatever isn’t the same in both is listed until someone settles it.',
+          steps: ['Pick a kind at the top. The number beside it says how many are still to settle.',
+            '“Maybe the same” has only the amount in common: say if it is one or two.',
+            'A bill that is only in Odoo can be added here as a due. A payment that is only in Odoo can be recorded on the bill it pays.',
+            'Right as it is? “Leave it” with a word why, and it isn’t listed again.',
+            'Admins: “Count Odoo’s money in Accounts” adds what is only in Odoo to customer dues, money in and money out, each once.'],
+          tip: 'Nothing is ever changed in Odoo. Odoo’s own link opens the record there.',
         },
       },
       {
@@ -408,7 +463,8 @@ const RAW_SECTIONS = [
         help: {
           what: 'The company’s loans: what is still owed, EMIs, interest paid this year and the interest still to come.',
           steps: ['Add a loan with the amount, rate and tenure. The EMI is worked out for you.', 'Record each EMI (or a prepayment); it is split into interest and principal.',
-            'The schedule shows every EMI left; you get a note 3 days before each one.'],
+            'The schedule shows every EMI left; you get a note 3 days before each one.',
+            'An overdraft is a loan of the type “OD / CC limit”: enter the limit, and now and then what is used today. Payments made through it are added by themselves.'],
         },
       },
       {
@@ -430,6 +486,41 @@ const RAW_SECTIONS = [
             'Some have parts: tap the tabs above the table.',
             'Download gives the same figures as Excel or PDF.'],
           tip: 'The figures are the same as on the pages they come from. If two don’t match, tell us.',
+        },
+      },
+      {
+        href: '/dashboard/daily-summary', label: 'Daily summary', icon: Sunset, module: 'module_ceo_dashboard', whole: true,
+        keywords: 'daily report ceo day today evening revenue expenses collections profit whatsapp automatic',
+        help: {
+          what: 'One day on one page: sales, money received, spending and profit, what is in hand, and what needs a look.',
+          steps: ['It opens on today, worked out from what is entered so far. The arrows go to other days.',
+            'Every evening the day is kept as it stood, and you get a note in the bell with the figures.',
+            '“Share” sends it as a message.',
+            'Admins choose the hour under “Every evening”, and the phone numbers that get it on WhatsApp.'],
+          tip: 'Something entered late? Open that day and tap “Work it out again”.',
+        },
+      },
+      {
+        href: '/dashboard/branch-profit', label: 'Branch profit', icon: Store, module: 'module_ceo_dashboard',
+        keywords: 'branch wise profitability erode salem karur namakkal tiruppur coimbatore profit loss location',
+        help: {
+          what: 'What each branch sold, what that cost, what the branch spent to run, and what is left.',
+          steps: ['Pick the period. The best branch is at the top; red means its costs were more than its profit.',
+            'Tap a branch to see how the figure comes about, sale by sale and cost by cost.',
+            'Costs that belong to no branch can be shared out by sales with the switch above the list.',
+            'Sales or costs without a branch are listed at the top. Give them one on Data check.'],
+          tip: 'Set each person’s branch under Users: their salary and what they enter then go to the right one.',
+        },
+      },
+      {
+        href: '/dashboard/performance', label: 'Team performance', icon: Trophy, module: 'module_reports',
+        keywords: 'employee performance dashboard staff sales visits installations calls marks kpi',
+        help: {
+          what: 'What each person sold, whom they visited and called, the installations they were part of, and their daily reports.',
+          steps: ['Pick the period, and what to order by: sales, visits, installations, calls or daily reports.',
+            'Tap a person for their last six months and a list of everything they did.',
+            'Managers give a mark once a month, with a note.'],
+          tip: 'Nothing is typed for this page. It counts what people enter in their work.',
         },
       },
       {
@@ -470,8 +561,8 @@ const RAW_SECTIONS = [
         keywords: 'staff accounts employees',
         help: {
           what: 'Everyone who can sign in, their role and their branch.',
-          steps: ['New user: name, email, role and a first password. They choose their own after signing in.', 'Choose branches to limit what they see. None chosen means every branch.',
-            'When someone leaves, switch the login off. Everything they entered stays. A login is deleted only when it was made by mistake.', '“Mark for the month” gives 1 to 5 stars; it shows in the staff report.'],
+          steps: ['New user: name, email, role and a first password. They choose their own after signing in.', 'Choose branches to limit what they see. None chosen means every branch. What they enter, and their salary, count for their branch.',
+            'When someone leaves, switch the login off. Everything they entered stays. A login is deleted only when it was made by mistake.', '“Mark for the month” gives 1 to 5 stars; it shows in Team performance.'],
           tip: 'There is always at least one admin: the last one can’t be switched off or changed.',
         },
       },
@@ -489,6 +580,7 @@ const RAW_SECTIONS = [
           what: 'Our branches and warehouses, and who works at which.',
           steps: ['Add each branch with its district and its position on the map.',
             'Tap a person to choose where they work. They then see that branch’s projects, stock and sales only.'],
+          tip: 'With its district set, a branch gets the projects of that district by itself.',
         },
       },
       {
@@ -504,8 +596,8 @@ const RAW_SECTIONS = [
         href: '/dashboard/odoo', label: 'Odoo sync', icon: CloudDownload, module: 'module_odoo_sync',
         keywords: 'odoo import sync erp contacts products crm leads quotations api key',
         help: {
-          what: 'Copies contacts, products, CRM leads and quotations from Odoo into Sensoper. One way, nothing in Odoo changes. It runs every hour and whenever you press Sync.',
-          steps: ['An admin pastes the Odoo address and an API key, then presses Connect and test.', 'Switch on what should come in and press Preview to see it first.', 'Press Sync everything now. Use Set up to map stages and salespeople, or add extra Odoo fields.', 'Add any other Odoo table (Studio or custom apps) to see and download it here.'],
+          what: 'Copies contacts, products, CRM leads, quotations, purchase orders, invoices, bills and payments from Odoo into Sensoper. One way, nothing in Odoo changes. It runs every hour and whenever you press Sync.',
+          steps: ['An admin pastes the Odoo address and an API key, then presses Connect and test.', 'Switch on what should come in and press Preview to see it first.', 'Press Sync everything now. Use Set up to map stages and salespeople, or add extra Odoo fields.', 'Each Odoo company goes with the branch of the same name. Correct one under “Odoo companies and our branches”.', 'Add any other Odoo table (Studio or custom apps) to see and download it here.'],
           tip: 'If you change a field in Sensoper, the next sync keeps your change. Archived Odoo records never come in; anything deleted or archived in Odoo later is removed here, or kept and marked when Sensoper work depends on it (stock, sales, notes).',
         },
       },
@@ -567,7 +659,7 @@ const DATA_CHECK = {
   href: '/dashboard/data-check', label: 'Data check', icon: SearchCheck, module: 'admin_only',
   keywords: 'data check mistakes wrong figures duplicate gst cost correct clean up fix balance',
   help: {
-    what: 'Older records that make the figures wrong: receipts typed as a balance, costs with GST in them, the same purchase twice, payments with no “paid by”, and more.',
+    what: 'Older records that make the figures wrong: receipts typed as a balance, costs with GST in them, the same purchase twice, wrong GST rates, sales without a branch, and more.',
     steps: ['Open a line to see what was found and why it matters.', 'Tap the button to put it right, or “It’s right” to leave it as it is.', 'Look again after a big import or at the end of a month.'],
     tip: 'Nothing changes until you tap, and every correction is in the Activity log.',
   },
@@ -601,18 +693,18 @@ const GROUPS = [
   { id: 'myday', label: 'My day', icon: Sun, blurb: 'Attendance, your daily report, calendar and pay',
     hrefs: ['/dashboard/attendance', '/dashboard/daily-report', '/dashboard/calendar', '/dashboard/my-pay', '/dashboard/help-desk'] },
   { id: 'sell', label: 'Sell', icon: ShoppingCart, blurb: 'From enquiry to bill',
-    hrefs: ['/dashboard/leads', '/dashboard/quotations', '/dashboard/sales', '/dashboard/ecommerce', '/dashboard/customer-offers', '/dashboard/website'] },
+    hrefs: ['/dashboard/leads', '/dashboard/whatsapp', '/dashboard/quotations', '/dashboard/sales', '/dashboard/ecommerce', '/dashboard/customer-offers', '/dashboard/website'] },
   { id: 'projects', label: 'Projects & sites', icon: FolderKanban, blurb: 'Solar installations, start to handover',
-    hrefs: ['/dashboard/projects/new', '/dashboard/projects', '/dashboard/approvals', '/dashboard/site-diary', '/dashboard/readings', '/dashboard/audits'] },
+    hrefs: ['/dashboard/projects/new', '/dashboard/projects', '/dashboard/subsidy', '/dashboard/approvals', '/dashboard/site-diary', '/dashboard/readings', '/dashboard/audits'] },
   { id: 'service', label: 'After-sales service', icon: RefreshCw, blurb: 'AMC visits and customer complaints',
     hrefs: ['/dashboard/amc', '/dashboard/support'] },
   { id: 'stock', label: 'Stock & buying', icon: Package, blurb: 'What we have, buy and send out',
-    hrefs: ['/dashboard/inventory', '/dashboard/purchase-inbound', '/dashboard/delivery-outbound', '/dashboard/pricelist', '/dashboard/inventory/kits',
+    hrefs: ['/dashboard/inventory', '/dashboard/purchase-inbound', '/dashboard/delivery-outbound', '/dashboard/serials', '/dashboard/pricelist', '/dashboard/inventory/kits',
       '/dashboard/vendors', '/dashboard/brands', '/dashboard/returns'] },
   { id: 'money', label: 'Money', icon: Wallet, blurb: 'Cash, credits, expenses and loans',
-    hrefs: ['/dashboard/credits', '/dashboard/loans', '/dashboard/investors'] },
+    hrefs: ['/dashboard/credits', '/dashboard/odoo-match', '/dashboard/loans', '/dashboard/investors'] },
   { id: 'reports', label: 'Reports', icon: BarChart3, blurb: 'How the business is doing',
-    hrefs: ['/dashboard/ceo-report', '/dashboard/reports', '/dashboard/alerts', '/dashboard/expansion', '/dashboard/data-check'] },
+    hrefs: ['/dashboard/ceo-report', '/dashboard/daily-summary', '/dashboard/branch-profit', '/dashboard/performance', '/dashboard/reports', '/dashboard/alerts', '/dashboard/expansion', '/dashboard/data-check'] },
   { id: 'team', label: 'Team', icon: Users, blurb: 'People, pay, partners and tools',
     hrefs: ['/dashboard/hr', '/dashboard/hr?tab=pay', '/dashboard/org-structure', '/dashboard/teams', '/dashboard/partners', '/dashboard/assets'] },
   { id: 'settings', label: 'Settings', icon: SlidersHorizontal, blurb: 'Company, people’s access and connections',
@@ -663,10 +755,11 @@ const EXTRA_ROUTES = [
 
 export const ALL_ITEMS = NAV_SECTIONS.flatMap((s) => s.items.map((i) => ({ ...i, section: s.label, sectionId: s.id })));
 
-/** Is this menu item visible? Settings → Permissions decides (admins see everything). */
-export function canSee(item, role, perms) {
+/** Is this menu item visible? Settings → Permissions decides (admins see everything). `whole` pages are about the whole company, so
+ *  not for someone who works for some branches only. */
+export function canSee(item, role, perms, branches) {
   if (role === 'admin') return true;
-  if (!perms) return false;
+  if (!perms || (item.whole && branches?.length)) return false;
   if (!item.module) return true;
   const m = perms[item.module];
   return !!(m && typeof m === 'object' && m.view && (!item.action || m[item.action]));

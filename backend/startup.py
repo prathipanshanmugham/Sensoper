@@ -4,10 +4,16 @@ import os
 from datetime import datetime, timezone
 
 import access_policy
+import collect
+import daily_summary
+import follow_ups
+import paperwork
+import wa_inbox
+import wa_reminders
 from amc_sales import remove_joint_venture as _remove_joint_venture
 from companies import OWN_LOGO
 from kit_categories import ensure_seed as _seed_kit_categories
-from core import _PERM_CACHE, _delete_stored_file, client, db, features, hash_password, init_storage, logger
+from core import _PERM_CACHE, _delete_stored_file, client, db, features, get_permissions, hash_password, init_storage, logger
 
 
 # ================== STARTUP EVENTS ==================
@@ -99,6 +105,9 @@ async def startup_event() -> None:
     await _mq_indexes(db)
     from odoo_sync import ensure_indexes as _odoo_indexes  # noqa: E402
     await _odoo_indexes(db)
+    import serials  # noqa: E402
+    await serials.ensure_indexes(db)
+    await wa_inbox.ensure_indexes(db)
     await db.offer_interests.create_index([("offer_id", 1), ("project_id", 1)], unique=True)
     # What3words was removed (Oct 2026): clear its cache and the saved (encrypted) API key
     await db.w3w_cache.drop()
@@ -157,6 +166,7 @@ async def startup_event() -> None:
     await db.purchase_orders.create_index("status")
     await db.deliveries.create_index("status")
     await db.brand_returns.create_index("status")
+    await db.due_calls.create_index("at")
     await db.audits.create_index("status")
     await db.approvals.create_index("requested_by")
     await db.approvals.create_index("timestamp")
@@ -253,7 +263,12 @@ async def startup_event() -> None:
         import daily_jobs
         features.odoo_task = features.odoo.start_scheduler()
         features.daily_jobs = daily_jobs.start(db, [("leavers", features.hr.close_due_exits), ("event reminders", features.calendar.remind_repeating),
-                                                    ("passwords", features.vault.sync_rotation_alerts), ("activity log", features.log_archive.run_due)])
+                                                    ("passwords", features.vault.sync_rotation_alerts), ("activity log", features.log_archive.run_due),
+                                                    ("late follow-ups", lambda: follow_ups.remind(db, get_permissions)),
+                                                    ("money to ask for", lambda: collect.remind(db, get_permissions)),
+                                                    ("subsidy and net meter papers", lambda: paperwork.remind(db, get_permissions))],
+                                             timed=[("whatsapp reminders", lambda: wa_reminders.hour(db), lambda: wa_reminders.send_now(db)),
+                                                    ("summary of the day", lambda: daily_summary.hour(db), lambda: daily_summary.run(db, get_permissions))])
     except Exception as e:
         logger.warning(f"The daily jobs were not started: {e}")
     try:

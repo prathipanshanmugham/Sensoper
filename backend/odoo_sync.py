@@ -39,7 +39,11 @@ from pydantic import BaseModel, Field
 from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 
+import follow_ups
+import odoo_books
+import odoo_items
 from categories import canonical, guess as guess_category
+from dates import to_day
 from vault import decrypt_secret, encrypt_secret
 from website import mobile
 from sales import upsert_odoo_sale, backfill_odoo_sales
@@ -64,6 +68,10 @@ PRESETS: Dict[str, Dict[str, Any]] = {
                "what": "Odoo quotations exactly as Odoo priced them. Orders confirmed in Odoo also show in Direct sales and the reports."},
     "purchases": {"label": "Purchase orders", "model": "purchase.order", "into": "Purchases (read-only)",
                   "what": "Odoo RFQs and purchase orders with their vendor, lines, totals and how much has been received."},
+    "invoices": {"label": "Invoices & bills", "model": "account.move", "into": "Match with Odoo (read-only)",
+                 "what": "Customer invoices, credit notes and supplier bills, with what is paid and what is still due. They are compared with what is entered here."},
+    "payments": {"label": "Payments", "model": "account.payment", "into": "Match with Odoo (read-only)",
+                 "what": "Money received from customers and paid to suppliers in Odoo, compared with the payments entered here."},
 }
 WANT = {
     "res.partner": ["name", "display_name", "is_company", "parent_id", "email", "phone", "mobile", "street", "street2", "city", "zip",
@@ -75,13 +83,14 @@ WANT = {
     "crm.lead": ["name", "contact_name", "partner_name", "partner_id", "email_from", "phone", "mobile", "street", "street2", "city", "zip",
                  "state_id", "description", "stage_id", "user_id", "expected_revenue", "probability", "type", "active", "lost_reason_id",
                  "activity_date_deadline", "activity_summary", "source_id", "medium_id", "tag_ids", "priority", "create_date",
-                 "write_date", "won_status", "date_closed"],
+                 "write_date", "won_status", "date_closed", "company_id"],
+    **odoo_books.WANT,
     "sale.order": ["name", "partner_id", "date_order", "validity_date", "state", "amount_untaxed", "amount_tax", "amount_total",
-                   "user_id", "note", "opportunity_id", "client_order_ref", "order_line", "write_date", "create_date"],
+                   "user_id", "note", "opportunity_id", "client_order_ref", "order_line", "company_id", "write_date", "create_date"],
     "sale.order.line": ["order_id", "product_id", "name", "product_uom_qty", "product_uom", "product_uom_id", "price_unit", "discount",
                         "tax_id", "tax_ids", "price_subtotal", "price_tax", "price_total", "display_type", "sequence"],
     "purchase.order": ["name", "partner_id", "partner_ref", "origin", "date_order", "date_approve", "date_planned", "state", "amount_untaxed",
-                       "amount_tax", "amount_total", "user_id", "notes", "order_line", "receipt_status", "invoice_status", "write_date", "create_date"],
+                       "amount_tax", "amount_total", "user_id", "notes", "order_line", "receipt_status", "invoice_status", "company_id", "write_date", "create_date"],
     "purchase.order.line": ["order_id", "product_id", "name", "product_qty", "qty_received", "product_uom", "product_uom_id", "price_unit",
                             "discount", "taxes_id", "tax_ids", "price_subtotal", "price_tax", "price_total", "display_type", "sequence"],
 }
@@ -488,7 +497,8 @@ class BulkIn(BaseModel):
 
 class SettingsIn(BaseModel):
     auto_hourly: Optional[bool] = None
-    location_id: Optional[str] = None                       # branch for new records ("" = none)
+    location_id: Optional[str] = None                       # branch for records of an Odoo company without one ("" = none)
+    company_map: Optional[Dict[str, str]] = None            # {Odoo company id: branch id}; "" = by its name
 
 
 DEFAULT_OPTIONS = {
@@ -497,7 +507,9 @@ DEFAULT_OPTIONS = {
     "leads": {"stage_map": {}, "owner_map": {}},
     "orders": {"states": ["draft", "sent", "sale", "done", "cancel"]},
     "purchases": {"states": list(PO_STATES)},
+    "invoices": {}, "payments": {},
 }
+BY_BRANCH = ("leads", "orders", "purchases", "invoices", "payments")          # Odoo keeps these by company, and its companies are our branches
 OPS = {"=": "=", "!=": "!=", ">": ">", ">=": ">=", "<": "<", "<=": "<=", "contains": "ilike", "is set": "!=", "is not set": "="}
 
 
@@ -587,6 +599,8 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
             "orders": await db.material_quotes.count_documents({"odoo.model": "sale.order"}),
             "sales": await db.sales.count_documents({"source": "odoo", "status": {"$ne": "cancelled"}}),
             "purchases": await db.purchase_orders.count_documents({"odoo.model": "purchase.order"}),
+            "invoices": await db.odoo_bills.count_documents({}),
+            "payments": await db.odoo_payments.count_documents({}),
         }
         for t in out["tables"]:
             t["count"] = await db.odoo_records.count_documents({"table": t["key"]})
@@ -684,6 +698,13 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
             if body.location_id and not await db.locations.find_one({"_id": ObjectId(body.location_id)} if ObjectId.is_valid(body.location_id) else {"_id": None}):
                 raise HTTPException(status_code=400, detail="That branch doesn't exist")
             upd["location_id"] = body.location_id or None
+        if body.company_map is not None:
+            known = {str(x["_id"]) async for x in db.locations.find({}, {"_id": 1})}
+            if any(v and v not in known for v in body.company_map.values()):
+                raise HTTPException(status_code=400, detail="That branch doesn't exist")
+            upd["company_map"] = {str(k)[:20]: v for k, v in body.company_map.items() if v}
+            for k in BY_BRANCH:          # every record finds its branch again
+                upd[f"syncs.{k}.cursor"] = None
         if upd:
             await db.odoo_settings.update_one({"_id": "main"}, {"$set": upd}, upsert=True)
             await create_audit_log(user["id"], user.get("name", ""), "update", "odoo_settings", "main", None, upd)
@@ -1072,6 +1093,7 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
                     await db.odoo_runs.update_one({"_id": run_id}, {"$set": {"results": run["results"], "errors": run["errors"][:50]}})
             if run["errors"]:
                 status = "partial"
+            await _match(names)
         except (OdooError, HTTPException) as e:
             status, fatal = "failed", (str(e) if isinstance(e, OdooError) else e.detail)
         except Exception as e:   # noqa: BLE001 — a run must always end with a status
@@ -1084,6 +1106,15 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
             await db.odoo_runs.update_one({"_id": run_id}, {"$set": upd})
             await db.odoo_settings.update_one({"_id": "main"}, {"$set": {"last_error": fatal}}, upsert=True)
             await _release_lock(str(run_id))
+
+    async def _match(names: List[str]) -> None:
+        """What came in is compared with what is entered here (odoo_match.py). A problem there doesn't fail the sync."""
+        import odoo_match
+        if {"invoices", "payments", "orders", "purchases", "products"} & set(names):
+            try:
+                await odoo_match.after_sync(db)
+            except Exception:   # noqa: BLE001
+                logger.exception("Comparing with Odoo didn't finish")
 
     # ── the sync itself ──
     async def _domain(o: Odoo, name: str, opts: Dict[str, Any]) -> list:
@@ -1104,15 +1135,20 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
             return [("state", "in", opts.get("states") or list(ORDER_STATES))]
         if name == "purchases":
             return [("state", "in", opts.get("states") or list(PO_STATES))]
+        if name == "invoices":
+            return [("move_type", "in", list(odoo_books.KINDS)), ("state", "in", ["draft", "posted"])]
+        if name == "payments":
+            return [("state", "not in", ["draft", "cancel", "canceled", "cancelled", "rejected"])]
         return []
 
     # ── deleted or archived in Odoo → out of Sensoper (or kept and marked, when Sensoper work depends on it) ──
     TARGETS = {"contacts": (("customers", "customer"), ("vendors", "vendor")), "products": (("inventory_items", "product"),),
-               "leads": (("website_leads", "lead"),), "orders": (("material_quotes", "quotation"),), "purchases": (("purchase_orders", "purchase order"),)}
+               "leads": (("website_leads", "lead"),), "orders": (("material_quotes", "quotation"),), "purchases": (("purchase_orders", "purchase order"),),
+               "invoices": (("odoo_bills", "bill"),), "payments": (("odoo_payments", "payment"),)}
 
     async def _made_by_odoo(coll: str, d: Dict[str, Any]) -> bool:
         """Did the sync create this record, or was it already in Sensoper and only linked to Odoo (same phone, GSTIN or SKU)?"""
-        if d.get("odoo_created") or coll in ("material_quotes", "purchase_orders", "odoo_records"):
+        if d.get("odoo_created") or coll in ("material_quotes", "purchase_orders", "odoo_records", "odoo_bills", "odoo_payments"):
             return True
         if coll == "customers":
             return d.get("source") == "odoo"
@@ -1279,6 +1315,17 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
         await _reconcile(o, model, await _domain(o, name, cfg["options"]), TARGETS[name], res, run, name, dry, full, PRESETS[name]["label"].lower())
         if not dry and name == "orders":
             await backfill_odoo_sales(db)   # orders that came in before Direct sales showed them
+        if not dry and name in ("orders", "purchases", "invoices"):
+            await odoo_books.mark_orders(db)          # billed or not in Odoo, and what is still to pay there
+        if not dry and name == "products" and "qty_available" in have:          # a count that changes in Odoo doesn't touch the product, so it is asked for every time
+            ids = [i["odoo"]["id"] async for i in db.inventory_items.find({"odoo.model": "product.product", "odoo.removed": {"$ne": True}}, {"odoo.id": 1})]
+            for r in await o.read(model, ids, ["qty_available"]) if ids else []:
+                await db.inventory_items.update_one({"odoo.model": "product.product", "odoo.id": r["id"], "odoo.stock": {"$ne": _num(r.get("qty_available"))}}, {"$set": {"odoo.stock": _num(r.get("qty_available"))}})
+        if ctx.get("new_leads") and not dry:          # the ones Odoo has no activity for get their first call here, so many a day
+            rules = await follow_ups.settings(db)
+            rows = await db.website_leads.find({"_id": {"$in": ctx["new_leads"]}, "status": {"$in": list(follow_ups.OPEN)}, **follow_ups.NO_DAY}).to_list(None) if rules["required"] else []
+            if rows:
+                await follow_ups.spread(db, rows, rules["per_day"], to_day(await follow_ups.first_day(db)), {"name": "Odoo sync"})
         if not dry:
             extra_labels = {f: have[f].get("string") or f for f in extra}
             await db.odoo_settings.update_one({"_id": "main"}, {"$set": {f"syncs.{name}.last_run": {**res, "at": _iso()},
@@ -1349,7 +1396,13 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
 
     # ── per-sync preparation (look-ups done once per batch) ──
     async def _context(o: Odoo, name: str, s: Dict[str, Any]) -> Dict[str, Any]:
-        ctx: Dict[str, Any] = {"location_id": s.get("location_id"), "taxes": {}, "opts": s["syncs"][name]["options"], "url": s.get("url")}
+        ctx: Dict[str, Any] = {"location_id": s.get("location_id"), "taxes": {}, "opts": s["syncs"][name]["options"], "url": s.get("url"), "branches": {}}
+        if name in BY_BRANCH and "company_id" in await o.fields(PRESETS[name]["model"]) and await o.has_model("res.company"):
+            companies = [{"id": c["id"], "name": c.get("name")} for c in await o.search_read("res.company", [], await o.usable("res.company", ["name"]), limit=200)]
+            ctx["branches"] = await odoo_books.branch_map(db, companies, s.get("company_map"))
+            await db.odoo_settings.update_one({"_id": "main"}, {"$set": {"companies": [{**c, "location_id": ctx["branches"].get(c["id"])} for c in companies]}})
+        if name in ("invoices", "payments"):
+            ctx["journals"] = {j["id"]: j for j in await o.search_read("account.journal", [], await o.usable("account.journal", ["name", "type"]), limit=500)} if await o.has_model("account.journal") else {}
         if name == "leads":
             ctx["users"] = {str(u["_id"]): u.get("name") or u.get("email") async for u in db.users.find({"active": {"$ne": False}}, {"name": 1, "email": 1})}
             ctx["names"] = {(n or "").strip().lower(): i for i, n in ctx["users"].items() if n}
@@ -1411,6 +1464,34 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
             pids = sorted({_m2o_id(r.get("partner_id")) for r in batch} - {None})
             pf = await o.usable("res.partner", ["name", "phone", "mobile", "email", "vat"])
             ctx["partners"] = {p["id"]: p for p in (await o.read("res.partner", pids, pf) if pids else [])}
+
+        if name in ("invoices", "payments"):
+            pids = sorted({_m2o_id(r.get("partner_id")) for r in batch} - {None})
+            pf = await o.usable("res.partner", ["name", "phone", "mobile", "vat"])
+            ctx["partners"] = {p["id"]: p for p in (await o.read("res.partner", pids, pf) if pids else [])}
+        if name == "invoices":
+            line_ids = [i for r in batch for i in (r.get("invoice_line_ids") or [])]
+            lines = await o.read("account.move.line", line_ids, await o.usable("account.move.line", WANT["account.move.line"])) if line_ids else []
+            await _taxes(o, [t for ln in lines for t in (ln.get("tax_ids") or [])], ctx)
+            ctx["lines"] = {}
+            for ln in lines:
+                ctx["lines"].setdefault(_m2o_id(ln.get("move_id")), []).append(ln)
+            # how the paid ones were paid: payments without a journal entry, and money matched on the bank statement
+            paid = [r for r in batch if r.get("state") == "posted" and r.get("payment_state") not in (None, False, "not_paid")]
+            ids = sorted({i for r in paid for i in (r.get("matched_payment_ids") or [])})
+            pays = await o.read("account.payment", ids, await o.usable("account.payment", ["amount", "state", "move_id"])) if ids and await o.has_model("account.payment") else []
+            ctx["loose"] = {p["id"]: _num(p.get("amount")) for p in pays if not p.get("move_id") and p.get("state") in odoo_books.PAYMENT_DONE}
+            ctx["banked"] = {}
+            if paid and "invoice_payments_widget" in await o.fields("account.move"):
+                try:
+                    rows = await o.read("account.move", [r["id"] for r in paid], ["invoice_payments_widget"])
+                    ctx["banked"] = {r["id"]: odoo_books.banked(r.get("invoice_payments_widget")) for r in rows}
+                except HTTPException as e:          # only a nicety: the bills come in without it
+                    logger.info("Odoo didn't say how its bills were paid: %s", e.detail)
+
+    def _branch(rec: Dict[str, Any], ctx: Dict[str, Any]) -> Optional[str]:
+        """The branch of a record: its Odoo company's, else the one set for everything from Odoo."""
+        return ctx["branches"].get(_m2o_id(rec.get("company_id"))) or ctx.get("location_id")
 
     # ── merging: Odoo's value goes in only where Sensoper still has what Odoo last gave ──
     def _merge(doc: Dict[str, Any], new: Dict[str, Any], last: Dict[str, Any], create_only: Iterable[str] = (),
@@ -1518,7 +1599,7 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
         name = re.sub(r"^\[[^\]]*\]\s*", "", _str(rec.get("display_name") or rec.get("name"), 200))
         if not name:
             return {"action": "skipped"}
-        sku = _str(rec.get("default_code"), 60) or f"ODOO-{rec['id']}"
+        ours, sku = await odoo_items.find(db, rec["id"], _str(rec.get("default_code"), 60) or f"ODOO-{rec['id']}", name)
         cost = _num(rec.get("standard_price")) or 0.0
         price = _num(rec.get("lst_price") if rec.get("lst_price") not in (None, False) else rec.get("list_price"))
         margin = round((price / cost - 1) * 100, 2) if cost and price else None
@@ -1537,7 +1618,7 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
         qty = _num(rec.get("qty_available"))
         if ctx["opts"].get("update_stock") and qty is not None:
             new["quantity"] = qty
-        ref = _odoo_ref("product.product", rec, extra)
+        ref = {**_odoo_ref("product.product", rec, extra), "stock": qty}
 
         async def created(doc):
             if slug not in ctx["categories"]:
@@ -1553,7 +1634,7 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
         create_extra = {"quantity": qty or 0, "gst_percentage": gst if gst is not None else 18, "reorder_level": 0, "supplier": "", "zone": "", "aisle": "",
                         "shelf": "", "rack": "", "bin_location": "", "photos": [], "specs": {}, "location_id": ctx.get("location_id"),
                         "created_at": _odoo_dt(rec.get("create_date"))}
-        return await _upsert(db.inventory_items, [{"odoo.model": "product.product", "odoo.id": rec["id"]}, {"sku_code": sku}], new, create_extra, ref, name, dry,
+        return await _upsert(db.inventory_items, [{"_id": ours["_id"]}] if ours else [], new, create_extra, ref, name, dry,
                              create_only=() if ctx["opts"].get("update_stock") else ("quantity",), on_create=created, on_update=updated,
                              force=("quantity",) if ctx["opts"].get("update_stock") else ())
 
@@ -1590,6 +1671,8 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
                "status": status, "value": _num(rec.get("expected_revenue")) or None, "heat": "hot" if priority >= 2 else ("warm" if priority == 1 else None),
                "follow_up_on": None if closed else (str(fu)[:10] if fu else None), "follow_up_note": "" if closed or not fu else _str(rec.get("activity_summary"), 200),
                "lost_reason": _str(_m2o(rec.get("lost_reason_id")), 200) or ("Lost in Odoo" if status == "lost" else "")}
+        if ctx["branches"].get(_m2o_id(rec.get("company_id"))):
+            new["location_id"] = ctx["branches"][_m2o_id(rec.get("company_id"))]
         if owner is not None:
             new["assigned_to"] = owner or None
             new["assigned_to_name"] = ctx["users"].get(owner) if owner else None
@@ -1599,17 +1682,20 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
         create_extra = {"kind": kind_guess(title, desc, " ".join(str(t) for t in (rec.get("tag_ids") or []) if isinstance(t, str))),
                         "channel": channel_guess(_m2o(rec.get("source_id")), _m2o(rec.get("medium_id"))), "source": "odoo",
                         "needs_attention": False, "submissions": 1, "contact_count": 0, "quote_count": 0, "follow_up_at": None,
-                        "created_by": None, "created_by_name": "Odoo", "location_id": ctx.get("location_id"),
+                        "created_by": None, "created_by_name": "Odoo", "location_id": _branch(rec, ctx),
                         "closed_at": _odoo_dt(rec.get("date_closed")) if closed else None, "created_at": _odoo_dt(rec.get("create_date")),
                         "activity": [{"at": _iso(), "by": "Odoo sync", "type": "created", "text": f"Brought in from Odoo (CRM #{rec['id']}, stage {stage_name or '—'})"}]}
         if "assigned_to" not in new:
             create_extra.update({"assigned_to": None, "assigned_to_name": None})
+        if "location_id" in new:
+            create_extra.pop("location_id")
 
         async def numbered(doc):
             seq = await db.counters.find_one_and_update({"_id": "crm_lead"}, {"$inc": {"seq": 1}}, upsert=True, return_document=ReturnDocument.AFTER)
             await db.website_leads.update_one({"_id": doc["_id"]}, {"$set": {"number": f"L-{int(seq['seq']):04d}"}})
             if doc.get("follow_up_on") and doc["follow_up_on"] >= crm.today_ist():
                 await crm.plan_follow_up(db, doc)
+            ctx.setdefault("new_leads", []).append(doc["_id"])
 
         async def changed(doc, upd):
             lines = []
@@ -1624,7 +1710,10 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
             if lines:
                 await db.website_leads.update_one({"_id": doc["_id"]}, {"$push": {"activity": {"$each": [{"at": _iso(), "by": "Odoo sync", "type": "odoo", "text": t} for t in lines]}}})
             if {"follow_up_on", "status", "assigned_to"} & set(upd):
-                await crm.plan_follow_up(db, await db.website_leads.find_one({"_id": doc["_id"]}))
+                fresh = await db.website_leads.find_one({"_id": doc["_id"]})
+                await crm.plan_follow_up(db, fresh)
+                if "status" in upd:          # open again in Odoo: it needs a day like any other
+                    await follow_ups.give_day(db, fresh, "Open again in Odoo")
         return await _upsert(db.website_leads, [{"odoo.model": "crm.lead", "odoo.id": rec["id"]}], new, create_extra, ref, name or title, dry,
                              on_create=numbered, on_update=changed)
 
@@ -1684,10 +1773,12 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
             "notes": "\n".join([_text(rec.get("note"), 1200)] + notes).strip()[:1500], "terms": [],
             "created_by_name": _m2o(rec.get("user_id")) or "Odoo",
             "lead_id": str(lead["_id"]) if lead else None, "lead_number": (lead or {}).get("number"), "lead_owner": (lead or {}).get("assigned_to"),
+            "location_id": _branch(rec, ctx),
         }
         ref = _odoo_ref("sale.order", rec, extra)
         ref["state"] = rec.get("state")
         doc = await db.material_quotes.find_one({"odoo.model": "sale.order", "odoo.id": rec["id"]})
+        new["location_id"] = new["location_id"] or (doc or {}).get("location_id")          # a branch given here stays when Odoo has none
         title = f"{name}: {cust_name}"
         if dry:
             if not doc:
@@ -1696,7 +1787,7 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
             return {"action": "updated" if ch or doc.get("lines") != lines else "unchanged", "title": title, "changes": ch}
         now = _iso()
         if not doc:
-            full = {**new, "odoo": {**ref, "synced_at": now}, "created_by": None, "location_id": ctx.get("location_id"),
+            full = {**new, "odoo": {**ref, "synced_at": now}, "created_by": None,
                     "created_at": _odoo_dt(rec.get("create_date")) or now, "updated_at": now,
                     "history": [{"at": now, "by": "Odoo sync", "text": f"Brought in from Odoo ({rec.get('state')})"}]}
             res = await db.material_quotes.insert_one(full)
@@ -1747,11 +1838,12 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
             "expected_delivery": str(rec.get("date_planned") or "")[:10], "order_date": _ist_day(rec.get("date_approve") or rec.get("date_order")),
             "notes": _text(rec.get("notes"), 1200), "vendor_ref": _str(rec.get("partner_ref"), 60), "origin": _str(rec.get("origin"), 80),
             "status": po_status(rec.get("state"), rec.get("receipt_status")), "read_only": True, "source": "odoo",
-            "created_by_name": _m2o(rec.get("user_id")) or "Odoo",
+            "created_by_name": _m2o(rec.get("user_id")) or "Odoo", "location_id": _branch(rec, ctx),
         }
         ref = {**_odoo_ref("purchase.order", rec, extra), "state": rec.get("state"), "receipt_status": rec.get("receipt_status"),
                "invoice_status": rec.get("invoice_status")}
         doc = await db.purchase_orders.find_one({"odoo.model": "purchase.order", "odoo.id": rec["id"]})
+        new["location_id"] = new["location_id"] or (doc or {}).get("location_id")
         title = f"{name}: {vendor_name}"
         if dry:
             if not doc:
@@ -1760,7 +1852,7 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
             return {"action": "updated" if ch or doc.get("items") != items else "unchanged", "title": title, "changes": ch}
         now = _iso()
         if not doc:
-            res = await db.purchase_orders.insert_one({**new, "odoo": {**ref, "synced_at": now}, "location_id": ctx.get("location_id"), "created_by": None,
+            res = await db.purchase_orders.insert_one({**new, "odoo": {**ref, "synced_at": now}, "created_by": None,
                                                        "qc": None, "transport": None, "storage_location": None,
                                                        "created_at": _odoo_dt(rec.get("create_date")) or now, "updated_at": now})
             return {"action": "created", "title": title, "changes": [], "id": str(res.inserted_id)}
@@ -1770,7 +1862,23 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
         await db.purchase_orders.update_one({"_id": doc["_id"]}, {"$set": {**new, "odoo": {**ref, "synced_at": now}, "updated_at": now}})
         return {"action": "updated", "title": title, "changes": []}
 
-    APPLY = {"contacts": apply_contact, "products": apply_product, "leads": apply_lead, "orders": apply_order, "purchases": apply_purchase}
+    # invoices, credit notes and supplier bills; money received and paid → copies to compare with (odoo_books.py, odoo_match.py)
+    def _partner(rec, ctx):
+        p = ctx["partners"].get(_m2o_id(rec.get("partner_id")), {})
+        return p, mobile(p.get("mobile") or p.get("phone") or "") or ""
+
+    async def apply_bill(rec, extra, ctx, s, dry):
+        p, phone = _partner(rec, ctx)
+        doc = odoo_books.bill(rec, ctx["lines"].get(rec["id"], []), ctx["taxes"], p, _branch(rec, ctx), phone, odoo_books.loose_paid(rec, ctx["loose"]))
+        if not dry:
+            await odoo_books.save_banked(db, doc, rec["id"], ctx["banked"].get(rec["id"], []), ctx["journals"], _iso())
+        return await odoo_books.save(db, "odoo_bills", "account.move", rec, doc, extra, _iso(), _odoo_dt(rec.get("create_date")), dry)
+
+    async def apply_payment(rec, extra, ctx, s, dry):
+        p, phone = _partner(rec, ctx)
+        return await odoo_books.save(db, "odoo_payments", "account.payment", rec, odoo_books.payment(rec, ctx["journals"], p, _branch(rec, ctx), phone), extra, _iso(), _odoo_dt(rec.get("create_date")), dry)
+
+    APPLY = {"contacts": apply_contact, "products": apply_product, "leads": apply_lead, "orders": apply_order, "purchases": apply_purchase, "invoices": apply_bill, "payments": apply_payment}
 
     # ── every hour ──
     async def hourly_once() -> Optional[str]:
@@ -1810,7 +1918,8 @@ async def ensure_indexes(db) -> None:
                        (db.inventory_items, [("odoo.model", 1), ("odoo.id", 1)]), (db.website_leads, [("odoo.model", 1), ("odoo.id", 1)]),
                        (db.material_quotes, [("odoo.model", 1), ("odoo.id", 1)]), (db.odoo_records, [("table", 1), ("odoo_id", 1)]),
                        (db.purchase_orders, [("odoo.model", 1), ("odoo.id", 1)]), (db.sales, [("source", 1), ("odoo.id", 1)]),
-                       (db.odoo_runs, [("started_at", -1)])):
+                       (db.odoo_runs, [("started_at", -1)]),
+                       (db.odoo_bills, [("odoo.model", 1), ("odoo.id", 1)]), (db.odoo_payments, [("odoo.model", 1), ("odoo.id", 1)])):
         try:
             await coll.create_index(keys)
         except Exception:   # noqa: BLE001

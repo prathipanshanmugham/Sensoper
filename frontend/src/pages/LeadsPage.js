@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
-import { Contact, Plus, Search, Phone, MessageCircle, List, Columns3, Flame, CalendarClock, Inbox, AlertCircle, Trophy, Sparkles } from 'lucide-react';
+import { Contact, Plus, Search, Phone, MessageCircle, List, Columns3, Flame, CalendarClock, Inbox, AlertCircle, Trophy, Settings2, Sparkles } from 'lucide-react';
 import { Button } from '../components/ui/button';
 import { PageHeader, Tile, Empty, Loading, Chip, inputCls, errText, inrShort, box } from '../components/kit/PageBits';
 
@@ -14,15 +14,16 @@ import { useLiveRefresh } from '../lib/liveSync';
 import { useHotkeys } from '../lib/hotkeys';
 import LeadPanel from '../components/crm/LeadPanel';
 import NewLeadDialog from '../components/crm/NewLeadDialog';
+import { NoDayBanner, RulesDialog, SpreadDialog } from '../components/crm/FollowUpRules';
 import { STAGE_TONE, OPEN_STAGES, waLink, telLink, firstName, ago, whenLabel, loadMeta, leadsChanged } from '../components/crm/leadBits';
 
-const VIEWS = [['open', 'Open leads'], ['today', 'To call today'], ['overdue', 'Overdue'], ['new', 'New'], ['no_follow_up', 'No follow-up date'],
+const VIEWS = [['open', 'Open leads'], ['today', 'To call today'], ['overdue', 'Late'], ['new', 'New'], ['no_follow_up', 'No next day'],
   ['won', 'Won'], ['lost', 'Lost'], ['all', 'Everything']];
 const VIEW_KEY = 'sensoper.leads.layout';
 const readLayout = () => { try { return localStorage.getItem(VIEW_KEY) || 'list'; } catch { return 'list'; } };
 
 function FollowUp({ l }) {
-  if (!l.follow_up_on) return OPEN_STAGES.includes(l.status) ? <span className="text-xs text-slate-400">Not planned</span> : null;
+  if (!l.follow_up_on) return OPEN_STAGES.includes(l.status) ? <span className="text-xs text-amber-800">No next day</span> : null;
   const tone = l.follow_up_state === 'overdue' ? 'text-rose-700' : l.follow_up_state === 'today' ? 'text-amber-800' : 'text-slate-700';
   return (
     <span className="min-w-0">
@@ -115,13 +116,15 @@ function Board({ leads, stages, onOpen, onMove }) {
 }
 
 export default function LeadsPage() {
-  const { can } = useAuth();
+  const { can, isAdmin } = useAuth();
   const [params, setParams] = useSearchParams();
   const openId = params.get('lead');
   const [view, setView] = useState(params.get('view') || 'open');
   const [layout, setLayout] = useState(readLayout);
   const [q, setQ] = useState('');
-  const [owner, setOwner] = useState('');
+  const [owner, setOwner] = useState(params.get('owner') || '');
+  const [spread, setSpread] = useState(null);           // 'no_day' | 'late'
+  const [rules, setRules] = useState(false);
   const [channel, setChannel] = useState('');
   const [kind, setKind] = useState('');
   const [data, setData] = useState(null);
@@ -144,6 +147,10 @@ export default function LeadsPage() {
   useLiveRefresh(['crm', 'public', 'material-quotes', 'sales', 'website'], load);
   useEffect(() => { const h = () => load(); window.addEventListener('sensoper:leads-changed', h); return () => window.removeEventListener('sensoper:leads-changed', h); }, [load]);
   useEffect(() => { if (params.get('new') === '1') { setNewOpen(true); const p = new URLSearchParams(params); p.delete('new'); setParams(p, { replace: true }); } }, [params, setParams]);
+
+  // a note in the bell opens a list of its own (?view=overdue&owner=me), also when this page is open already
+  const wanted = `${params.get('view') || ''}|${params.get('owner') || ''}`;
+  useEffect(() => { const [v, o] = wanted.split('|'); if (v || o) { setView(v || 'open'); setOwner(o); setLayout('list'); } }, [wanted]);
 
   const items = useMemo(() => data?.items || [], [data]);
   const c = data?.counts || {};
@@ -179,9 +186,9 @@ export default function LeadsPage() {
   ], [items, sel, layout, openId]);
 
   const tiles = [
-    { key: 'today', label: 'To call today', value: (c.due_today || 0) + (c.overdue || 0), sub: c.overdue ? `${c.overdue} overdue` : 'All on time', icon: CalendarClock, tone: c.overdue ? 'bad' : (c.due_today ? 'warn' : undefined) },
+    { key: 'today', label: 'To call today', value: (c.due_today || 0) + (c.overdue || 0), sub: c.overdue ? `${c.overdue} late` : 'All on time', icon: CalendarClock, tone: c.overdue ? 'bad' : (c.due_today ? 'warn' : undefined) },
     { key: 'new', label: 'New. Not called yet', value: c.new || 0, sub: 'Call within the hour', icon: Sparkles, tone: c.new ? 'warn' : undefined },
-    { key: 'no_follow_up', label: 'No follow-up date', value: c.no_follow_up || 0, sub: 'Easy to forget', icon: AlertCircle },
+    { key: 'no_follow_up', label: 'No next day', value: c.no_follow_up || 0, sub: c.no_follow_up ? 'Easy to forget' : 'Every open lead has one', icon: AlertCircle, tone: c.no_follow_up ? 'warn' : undefined },
     { key: 'won', label: 'Won this month', value: c.won_month || 0, sub: c.won_month_value ? inrShort(c.won_month_value) : '—', icon: Trophy, tone: c.won_month ? 'good' : undefined },
   ];
 
@@ -194,12 +201,15 @@ export default function LeadsPage() {
               className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm ${layout === k ? 'bg-white font-medium text-slate-900 shadow-sm' : 'text-slate-600'}`} data-testid={`leads-layout-${k}`}><Icon className="h-4 w-4" />{label}</button>
           ))}
         </div>
+        {isAdmin && <Button variant="outline" size="icon" className="h-10 w-10" onClick={() => setRules(true)} aria-label="Follow-up rules" title="Follow-up rules" data-testid="leads-rules"><Settings2 className="h-4 w-4" /></Button>}
         {can('module_leads', 'create') && (
           <Button onClick={() => setNewOpen(true)} className="h-10 gap-1.5 bg-emerald-600 text-white hover:bg-emerald-700" data-testid="leads-new">
             <Plus className="h-4 w-4" />New lead<kbd className="ml-1 hidden rounded bg-emerald-700/60 px-1.5 text-[10px] sm:inline">N</kbd>
           </Button>
         )}
       </PageHeader>
+
+      {meta?.follow_up?.required && can('module_leads', 'edit') && <NoDayBanner count={c.no_follow_up || 0} onOpen={() => setSpread('no_day')} />}
 
       <div className="grid grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-4">
         {tiles.map((t) => (
@@ -234,6 +244,13 @@ export default function LeadsPage() {
         </select>
       </div>
 
+      {layout === 'list' && ['overdue', 'today'].includes(view) && (c.overdue || 0) > 0 && (
+        <div className="flex flex-wrap items-center gap-2 text-sm" data-testid="late-by">
+          {(c.late_by || []).length > 0 && <><span className="text-slate-600">Late with</span>{c.late_by.map((p) => <button key={p.id} type="button" onClick={() => { setView('overdue'); setOwner(owner === p.id ? '' : p.id); }} aria-pressed={owner === p.id} className={`h-9 rounded-full border px-3 ${owner === p.id ? 'border-slate-900 bg-slate-900 text-white' : 'border-slate-300 bg-white text-slate-700 hover:border-slate-400'}`}>{p.name} <b className="font-semibold">{p.count}</b></button>)}</>}
+          {can('module_leads', 'edit') && <button type="button" onClick={() => setSpread('late')} className="ml-auto text-sm text-slate-600 underline" data-testid="spread-late">Move the late ones to new days</button>}
+        </div>
+      )}
+
       {!data ? <Loading /> : layout === 'board' ? (
         <Board leads={items} stages={meta?.stages || []} onOpen={setOpen} onMove={move} />
       ) : items.length === 0 ? (
@@ -257,6 +274,8 @@ export default function LeadsPage() {
       {openId && <LeadPanel id={openId} onClose={() => setOpen(null)} onChanged={load}
         onNext={openIndex >= 0 && openIndex < items.length - 1 ? () => step(1) : undefined}
         onPrev={openIndex > 0 ? () => step(-1) : undefined} />}
+      <SpreadDialog open={!!spread} which={spread || 'no_day'} count={spread === 'late' ? c.overdue || 0 : c.no_follow_up || 0} nobody={c.nobody || 0} meta={meta} onClose={() => setSpread(null)} />
+      <RulesDialog open={rules} meta={meta} onClose={() => setRules(false)} onSaved={setMeta} />
       <NewLeadDialog open={newOpen} onOpenChange={setNewOpen} onCreated={(lead) => { load(); setOpen(lead.id); }} />
     </div>
   );

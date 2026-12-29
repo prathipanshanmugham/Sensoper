@@ -72,6 +72,8 @@ SECTIONS: List[Dict[str, Any]] = [
         _page("module_leads", "Leads", "Every enquiry in one place: calls, walk-ins, WhatsApp, referrals and the website, with follow-ups and owners.",
               staff=(V, C, E), manager=(V, C, E, D, X),
               options=[_opt("can_see_all_leads", "See everyone's leads", "Without it, people see the leads given to them, the ones they added and the ones nobody has taken.")]),
+        _page("module_whatsapp", "WhatsApp", "Every chat of the company’s WhatsApp number, also what is written on the phone, and the reminders that go by themselves. Edit = switch reminders on and off. Linking the number is for admins.",
+              actions=(V, C, E), manager=(V, C, E)),
         _page("module_material_quotes", "Material quotations", "Itemised price quotes for panels, inverters, cables and other material, with a PDF and a one-click sale.",
               staff=(V, C, E), manager=(V, C, E, D, X),
               options=[_opt("can_see_all_quotes", "See everyone's quotations", "Without it, people see the quotations they made and the ones for their leads.")]),
@@ -441,7 +443,7 @@ for m, pat in [("GET", "/api/inventory/items*"), ("GET", "/api/inventory/alerts"
                ("GET", "/api/inventory/storage-locations"), ("GET", "/api/material-kits*"), ("GET", "/api/kit-categories"),
                ("GET", "/api/vendors"), ("GET", "/api/partners/assignments/*"), ("GET", "/api/partners/project-scope/*"),
                ("GET", "/api/partners/meta/*"), ("GET", "/api/partners/tags/*"), ("GET", "/api/internal-teams"), ("GET", "/api/internal-teams/{team_id}"),
-               ("GET", "/api/alerts/project/*"), ("GET", "/api/accounts/marketing-summary"), ("GET", "/api/pricing-slabs*"),
+               ("GET", "/api/alerts/project/*"), ("GET", "/api/accounts/marketing-summary"), ("GET", "/api/accounts/ways"), ("GET", "/api/pricing-slabs*"),
                ("GET", "/api/catalogue/*"), ("GET", "/api/terms*"), ("GET", "/api/form-tabs"), ("GET", "/api/locations"), ("GET", "/api/company*"),
                ("GET", "/api/site-diaries/project/*"), ("GET", "/api/projects/{project_id}/*"), ("GET", "/api/projects/reference-candidates"),
                ("GET", "/api/projects/location-review/count"), ("GET", "/api/amc/contracts/{contract_id}"), ("GET", "/api/support/tickets/{ticket_id}"),
@@ -453,10 +455,25 @@ for m, pat in [("GET", "/api/inventory/items*"), ("GET", "/api/inventory/alerts"
                ("GET", "/api/vendors/price-history"), ("GET", "/api/vendors/tags"), ("GET", "/api/brands"), ("GET", "/api/procurement/settings"),
                ("GET", "/api/hr/shifts"), ("GET", "/api/hr/covers"), ("GET", "/api/hr/roster"), ("GET", "/api/hr/settings"),
                ("PUT,DELETE", "/api/calendar/events/{event_id}"), ("GET", "/api/payroll/me"), ("GET", "/api/payroll/me/payslip/{month}"),
-               ("GET", "/api/users/directory"), ("*", "/api/data-check*")]:        # the data check is for admins (the code checks)
+               ("GET", "/api/users/directory"), ("*", "/api/data-check*"), ("*", "/api/project-costs*")]:        # these are for admins (the code checks)
     rule(m, pat, None)
 
 # pages
+rule("PUT", "/api/odoo-match/settings", None)          # admins only (the code checks)
+rule("*", "/api/whatsapp/connection*", None)          # admins only (the code checks)
+rule("GET", "/api/branch-profit", page("module_ceo_dashboard", V))
+rule("GET", "/api/performance", page("module_reports", V))
+rule("GET", "/api/performance/{user_id}", None)          # everyone may see their own; the code asks for the rest
+rule("*", "/api/daily-summary*", None)          # the code asks: owners and managers of the whole company
+rule("GET", "/api/whatsapp/state", None)
+rule("POST", "/api/whatsapp/chats/{phone}/seen", page("module_whatsapp", V))
+rule("POST", "/api/whatsapp/chats/{phone}/lead", page("module_whatsapp", V))          # adding a lead is asked for in the code
+rule("PUT", "/api/whatsapp/chats/{phone}", page("module_whatsapp", C))
+rule("POST", "/api/whatsapp/reminders/send", page("module_whatsapp", E))
+rule("PUT", "/api/whatsapp/reminders", page("module_whatsapp", E))
+rule("*", "/api/whatsapp*", page("module_whatsapp"))
+rule("*", "/api/serials*", None)          # numbers are entered on purchases, deliveries, sales and projects: the code asks for that page's right
+rule("*", "/api/odoo-match*", page("module_credits"))
 rule("GET", "/api/dashboard/ceo", page("module_ceo_dashboard", V))
 rule("GET", "/api/reports/ceo", page("module_ceo_dashboard", V))
 rule("GET", "/api/dashboard/health/score", page("module_ceo_dashboard", V))
@@ -579,6 +596,7 @@ rule("POST", "/api/credits/{credit_id}/pay", page("module_credits", E))
 rule("POST", "/api/credits/{credit_id}/write-off", page("module_credits", D))
 rule("POST", "/api/credits/{credit_id}/move-to-project", page("module_credits", E))
 rule("POST", "/api/accounts/receipts/void", page("module_credits", D))
+rule("DELETE", "/api/accounts/collect/said/*", page("module_credits", C))          # their own note, the same day; the code decides the rest
 rule("POST", "/api/accounts/{entry_id}/to-receipt", page("module_credits", E))
 rule("PUT", "/api/credits*", page("module_credits", E))
 rule("*", "/api/credits*", page("module_credits"))
@@ -591,6 +609,9 @@ rule("GET", "/api/alerts/dashboard", page("module_alerts", V))
 rule("PUT", "/api/settings/thresholds", page("module_alerts", E))
 rule("GET", "/api/reports/*", page("module_reports", V))
 rule("GET", "/api/subsidy/analytics", page("module_reports", V))
+rule("PUT", "/api/subsidy/settings", None)          # admins only (the code checks)
+rule("GET", "/api/subsidy/board", page("module_projects", V))
+rule("POST", "/api/subsidy/*", page("module_projects", E))
 rule("POST", "/api/expansion/simulate", page("module_expansion", V))
 rule("PUT", "/api/expansion/config", page("module_expansion", E, grant=False))
 rule("*", "/api/expansion*", page("module_expansion"))

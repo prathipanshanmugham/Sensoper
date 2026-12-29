@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 import { Ban, Edit, Loader2, Mail, Phone, Plus, Receipt, Save, Search, Star, Store, ThumbsUp, Trash2, X } from 'lucide-react';
 import { geoAPI, vendorsAPI } from '../utils/api';
 import { useAuth } from '../contexts/AuthContext';
+import { gstinProblem } from '../lib/gst';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Switch } from '../components/ui/switch';
@@ -171,7 +172,7 @@ export default function VendorsPage() {
   const [form, setForm] = useState(blankForm);
   const [editingId, setEditingId] = useState(null);
   const [saving, setSaving] = useState(false);
-  const [openId, setOpenId] = useState(null);
+  const [openId, setOpenId] = useState(() => new URLSearchParams(window.location.search).get('vendor'));          // a link from Data check
   const [more, setMore] = useState(false);
 
   const fetchAll = useCallback(async () => {
@@ -291,7 +292,7 @@ export default function VendorsPage() {
             <Field label="Contact person"><Input value={form.contact_person} onChange={(e) => setForm((p) => ({ ...p, contact_person: e.target.value }))} className="h-11" /></Field>
             <Field label="Phone"><Input type="tel" value={form.phone} onChange={(e) => setForm((p) => ({ ...p, phone: e.target.value }))} className="h-11" data-testid="vendor-phone-input" /></Field>
             <Field label="Email"><Input type="email" value={form.email} onChange={(e) => setForm((p) => ({ ...p, email: e.target.value }))} className="h-11" /></Field>
-            <Field label="GSTIN" className="col-span-2"><Input value={form.gstin} onChange={(e) => setForm((p) => ({ ...p, gstin: e.target.value.toUpperCase() }))} className="h-11" data-testid="vendor-gstin-input" /></Field>
+            <Field label="GSTIN" className="col-span-2" hint={gstinProblem(form.gstin) ? <span className="text-amber-800">{gstinProblem(form.gstin)}</span> : undefined}><Input value={form.gstin} onChange={(e) => setForm((p) => ({ ...p, gstin: e.target.value.toUpperCase() }))} className="h-11" data-testid="vendor-gstin-input" /></Field>
             <Field label="Address" className="col-span-2"><Input value={form.address} onChange={(e) => setForm((p) => ({ ...p, address: e.target.value }))} className="h-11" /></Field>
             <Field label="State"><Dropdown label="State" value={form.state || 'Tamil Nadu'} onChange={(v) => setForm((p) => ({ ...p, state: v, district: '' }))} testid="vendor-state-select" className="h-11" options={(states.length ? states : SOUTH).map((s) => [s, s])} /></Field>
             <Field label="District"><Dropdown label="District" value={form.district || 'none'} onChange={(v) => setForm((p) => ({ ...p, district: v === 'none' ? '' : v }))} testid="vendor-district-select" className="h-11" options={[['none', 'Choose'], ...(districtMap[form.state] || []).map((d) => [d, d])]} /></Field>

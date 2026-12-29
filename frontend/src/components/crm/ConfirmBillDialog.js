@@ -5,12 +5,12 @@ import { Loader2, Receipt } from 'lucide-react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '../ui/dialog';
 import { Button } from '../ui/button';
 import { inr, errText, box } from '../kit/PageBits';
-
-const MODES = [['cash', 'Cash'], ['upi', 'UPI'], ['card', 'Card'], ['bank', 'Bank'], ['cheque', 'Cheque']];
+import { usePayModes } from '../accounts/bits';
 
 export default function ConfirmBillDialog({ quote, total, onClose, onConfirm }) {
   const [paid, setPaid] = useState(String(Math.round(total || 0)));
   const [mode, setMode] = useState('cash');
+  const modes = usePayModes();
   const [delivery, setDelivery] = useState('carried');
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
@@ -45,7 +45,7 @@ export default function ConfirmBillDialog({ quote, total, onClose, onConfirm }) 
                 <input id="cb-paid" type="number" inputMode="decimal" min="0" className={box('pl-7')} value={paid} onChange={(e) => setPaid(e.target.value)} data-testid="cb-paid" />
               </div>
               <div className="flex flex-wrap gap-1" role="radiogroup" aria-label="Paid by">
-                {MODES.map(([v, l]) => (
+                {modes.map(([v, l]) => (
                   <button key={v} type="button" role="radio" aria-checked={mode === v} onClick={() => setMode(v)} data-testid={`cb-mode-${v}`}
                     className={`h-9 rounded-md border px-2.5 text-sm ${mode === v ? 'border-emerald-500 bg-emerald-50 font-medium text-emerald-900' : 'border-slate-200 text-slate-600 hover:bg-slate-50'}`}>{l}</button>
                 ))}

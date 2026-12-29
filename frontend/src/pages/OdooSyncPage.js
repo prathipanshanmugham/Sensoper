@@ -4,18 +4,18 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { toast } from 'sonner';
 import {
-  CloudDownload, KeyRound, Loader2, RefreshCw, Eye, Settings2, Plus, Table2, Trash2, Pencil, CheckCircle2, AlertTriangle, Users, Package, Contact, FileSpreadsheet, PackageOpen, Layers,
+  CloudDownload, KeyRound, Loader2, RefreshCw, Eye, Settings2, Plus, Table2, Trash2, Pencil, CheckCircle2, AlertTriangle, Users, Package, Contact, FileSpreadsheet, PackageOpen, Layers, ReceiptText, Banknote,
 } from 'lucide-react';
 import { Button } from '../components/ui/button';
 import { Switch } from '../components/ui/switch';
 import { PageHeader, Chip, Field, inputCls, errText, fmtDate, Loading } from '../components/kit/PageBits';
 import { confirmAction } from '../components/kit/confirm';
-import { odooAPI } from '../utils/api';
+import { locationsAPI, odooAPI } from '../utils/api';
 import { useAuth } from '../contexts/AuthContext';
 import { SyncSetupDialog, TableDialog, PreviewDialog, CatalogDialog } from '../components/odoo/OdooDialogs';
 
-const ICON = { contacts: Users, products: Package, leads: Contact, orders: FileSpreadsheet, purchases: PackageOpen };
-const WHERE = { contacts: '/dashboard/odoo/data/customers', products: '/dashboard/inventory', leads: '/dashboard/leads', orders: '/dashboard/quotations', purchases: '/dashboard/purchase-inbound' };
+const ICON = { contacts: Users, products: Package, leads: Contact, orders: FileSpreadsheet, purchases: PackageOpen, invoices: ReceiptText, payments: Banknote };
+const WHERE = { contacts: '/dashboard/odoo/data/customers', products: '/dashboard/inventory', leads: '/dashboard/leads', orders: '/dashboard/quotations', purchases: '/dashboard/purchase-inbound', invoices: '/dashboard/odoo-match', payments: '/dashboard/odoo-match?tab=received' };
 const when = (iso) => (iso ? new Date(iso).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '');
 const daysSince = (iso) => (iso ? Math.floor((Date.now() - new Date(iso).getTime()) / 86400000) : 0);
 
@@ -71,7 +71,7 @@ function ConnectionCard({ s, onSaved, isAdmin }) {
           {age >= 75 && <p className="rounded-md bg-amber-50 px-3 py-2 text-amber-900">Odoo keys last at most 3 months. This one is {age} days old. Make a new key in Odoo and paste it here before it stops.</p>}
           {test && (
             <p className="rounded-md bg-slate-50 px-3 py-2 text-slate-700" data-testid="odoo-test-result">
-              In Odoo now: {Object.entries(test.counts || {}).map(([k, v]) => `${v ?? '—'} ${{ contacts: 'contacts', products: 'products', leads: 'CRM leads', orders: 'quotations & orders' }[k]}`).join(', ')}
+              In Odoo now: {Object.entries(test.counts || {}).map(([k, v]) => `${v ?? '—'} ${((s.presets || []).find((p) => p.key === k)?.label || k).toLowerCase()}`).join(', ')}
               {(test.missing || []).length > 0 && <span className="block text-xs text-amber-800">{test.missing.join(', ')}</span>}
             </p>
           )}
@@ -110,6 +110,22 @@ function ConnectionCard({ s, onSaved, isAdmin }) {
           </div>
         </div>
       )}
+    </section>
+  );
+}
+
+/** Odoo's companies are our branches: found by name, changed here when that guess is wrong. */
+function BranchMap({ s, canEdit, onSave }) {
+  const [branches, setBranches] = useState([]);
+  useEffect(() => { locationsAPI.list().then((r) => setBranches(r.data || [])).catch(() => {}); }, []);
+  const chosen = s.company_map || {};
+  return (
+    <section className="rounded-xl border border-slate-200 bg-white p-4" data-testid="odoo-branches">
+      <h2 className="font-semibold text-slate-900">Odoo companies and our branches</h2>
+      <p className="text-xs text-slate-500">Orders, bills, payments and leads go to the branch of their Odoo company.</p>
+      <ul className="mt-2 divide-y divide-slate-100">{s.companies.map((c) => (
+        <li key={c.id} className="flex flex-col gap-1 py-2 text-sm sm:flex-row sm:items-center sm:gap-3"><span className="min-w-0 flex-1 text-slate-800">{c.name}</span>
+          <select value={chosen[c.id] || c.location_id || ''} disabled={!canEdit} onChange={(e) => onSave({ ...chosen, [c.id]: e.target.value })} aria-label={`Branch of ${c.name}`} className={`${inputCls} sm:!w-56`} data-testid={`odoo-branch-${c.id}`}><option value="">No branch</option>{branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select></li>))}</ul>
     </section>
   );
 }
@@ -184,7 +200,7 @@ export default function OdooSyncPage() {
   const n = (v, one, many) => `${v || 0} ${v === 1 ? one : many}`;
   const countText = { contacts: `${n(counts.customers, 'customer', 'customers')}, ${n(counts.vendors, 'vendor', 'vendors')}`, products: n(counts.products, 'item', 'items'),
     leads: n(counts.leads, 'lead', 'leads'), orders: `${n(counts.orders, 'quotation', 'quotations')}, ${n(counts.sales, 'confirmed sale', 'confirmed sales')}`,
-    purchases: n(counts.purchases, 'purchase order', 'purchase orders') };
+    purchases: n(counts.purchases, 'purchase order', 'purchase orders'), invoices: n(counts.invoices, 'invoice or bill', 'invoices and bills'), payments: n(counts.payments, 'payment', 'payments') };
 
   return (
     <div className="mx-auto max-w-6xl space-y-4 p-4 sm:p-6" data-testid="odoo-page">
@@ -248,10 +264,12 @@ export default function OdooSyncPage() {
           })}
         </div>
 
+        {(s.companies || []).length > 1 && <BranchMap s={s} canEdit={canRun} onSave={(company_map) => saveSettings({ company_map })} />}
+
         <section className="rounded-xl border border-slate-200 bg-white p-4" data-testid="odoo-tables">
           <div className="mb-3 flex flex-wrap items-center gap-2">
             <Table2 className="h-5 w-5 text-slate-500" />
-            <div className="mr-auto"><h2 className="font-semibold text-slate-900">Other Odoo tables</h2><p className="text-xs text-slate-500">Invoices, payments, employees, projects, Studio and custom apps. Anything else in Odoo, to look through and download here.</p></div>
+            <div className="mr-auto"><h2 className="font-semibold text-slate-900">Other Odoo tables</h2><p className="text-xs text-slate-500">Employees, projects, journal items, Studio and custom apps. Anything else in Odoo, to look through and download here.</p></div>
             {canRun && <Button className="h-9 gap-1.5 bg-emerald-600 text-white hover:bg-emerald-700" onClick={() => setCatalogOpen(true)} data-testid="odoo-bring-more"><Layers className="h-4 w-4" />Bring in more of Odoo</Button>}
             {canRun && <Button variant="outline" className="h-9 gap-1.5" onClick={() => setTable(null)} data-testid="odoo-add-table"><Plus className="h-4 w-4" />Pick fields yourself</Button>}
           </div>

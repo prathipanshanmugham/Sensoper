@@ -13,12 +13,16 @@ from typing import Any, Awaitable, Callable, Dict, Iterable, List, Optional
 
 from bson import ObjectId
 
+import branch_profit as branches
 import channels
+import collect
+import consumption
 import money
+import performance
 from audit_rules import is_done, late_points, open_points
-from business_numbers import DEAD_ORDER, DEAD_SALE, STREAMS, by_person, is_stock_item, low_level, low_stock, online_line, person_key, sale_day, sale_net, sold, summary, total, win_rate
+from business_numbers import DEAD_ORDER, DEAD_SALE, STREAMS, by_person, is_stock_item, low_level, low_stock, online_line, sale_day, sale_net, sold, summary, total, win_rate
 from buying import bought, is_rfq, pair_duplicates, po_day, po_net, po_total
-from dates import between, days_between, ist_day, months_back, to_day, today_ist
+from dates import between, days_between, fy_start, ist_day, months_back, to_day, today_ist
 from project_numbers import FIELDS, WON, _f, installed_day, is_won, margin_pct, project_kw, project_price, project_system_type, won_day
 
 STREAM = {**dict(STREAMS), "projects": "Solar project", "sales": "Direct sale", "online": "Online order", "amc": "Maintenance contract"}
@@ -136,11 +140,7 @@ async def profit_leakage(a: Ask) -> Dict[str, Any]:
                      "profit": round(r["profit"]) if r["known"] else None, "margin_pct": pct, "cost_not_known": round(r["unknown"]) or None, "short_of_the_lowest_margin": leak or None,
                      "check": "Sold below cost" if pct is not None and pct < 0 else f"Below {floor:g}%" if leak else "Cost missing" if r["unknown"] else ""})
     s = summary(sales)
-    use: Dict[str, Dict[str, float]] = defaultdict(lambda: defaultdict(float))
-    async for u in a.db.material_usage_logs.find({}):
-        if a.has(u.get("created_at") or u.get("timestamp")):
-            for k, f in (("est", "estimated_qty"), ("act", "actual_qty"), ("waste", "wastage")):
-                use[_name(u.get("item_name"))][k] += _f(u.get(f))
+    use = consumption.by_item((await _material(a)).values())
     rates = await load_rate_inputs(a.db)
     late, per = [], defaultdict(lambda: {"records": 0, "balance": 0.0, "interest_cost": 0.0})
     for d in await money.dues(a.db, a.loc):
@@ -155,27 +155,102 @@ async def profit_leakage(a: Ask) -> Dict[str, Any]:
     held = sum(r["interest_cost"] for r in late)
     return _out("Profit & Leakage Report", {"sales_before_gst_value": round(s["net"]), "profit_value": round(s["profit"]), "margin_pct": s["margin_pct"] if s["margin_pct"] is not None else 0, "cost_not_known_value": round(s["unknown"]),
                                             "short_of_lowest_margin_value": round(short), "credit_interest_cost": round(held)},
-                {"profit": rows, "material_variance": [{"item": k, "estimated": round(v["est"], 1), "actual": round(v["act"], 1), "variance": round(v["act"] - v["est"], 1), "wastage": round(v["waste"], 1)} for k, v in use.items()],
+                {"profit": rows, "material_variance": [{"item": x["item"], "estimated": x["quoted"], "actual": x["actual"], "variance": round(x["actual"] - x["quoted"], 2), "wastage": round(x["damaged"] + x["missing"], 2)} for x in use],
                  "credit_interest": late, "credit_by_customer": sorted(({"customer": k, "bills": v["records"], "balance": round(v["balance"]), "interest_cost": round(v["interest_cost"])} for k, v in per.items()), key=lambda r: -r["interest_cost"])},
                 {"Profit": round(max(s["profit"], 0)), "Cost": round(s["known"] - s["profit"]), "Cost not known": round(s["unknown"]), "GST": round(s["value"] - s["net"]), "Short of the lowest margin": round(short), "Credit interest": round(held)})
 
 
+async def project_costs(a: Ask) -> Dict[str, Any]:
+    """What each won project really cost (goods sent, subcontractors, money spent for the site) against its quotation. A finished job
+    counts in the period it was finished, a running one in the period it was won."""
+    import project_costs as costs
+    q: Dict[str, Any] = {**a.loc, "deleted_at": {"$exists": False}, "status": {"$in": list(WON)}}
+    ps = [p for p in await a.db.projects.find(q, costs.NEED).to_list(None)
+          if (not a.system_type or project_system_type(p) == a.system_type) and a.has(installed_day(p) or won_day(p))]
+    pics = await costs.of_projects(a.db, ps)
+    done, running = [], []
+    for p in sorted(ps, key=lambda p: installed_day(p) or won_day(p), reverse=True):
+        x = pics[str(p["_id"])]
+        part = {r["key"]: r["actual"] for r in x["parts"]}
+        row = {"customer": _name((p.get("customer") or {}).get("name")), "ref": p.get("reference_number"), "project_id": str(p["_id"]), "price_before_gst": round(x["price"]), "material": round(part["material"]), "labour": round(part["labour"]),
+               "transport": round(part["transport"]), "other_costs": round(part["other"]), "not_entered_yet": round(x["missing_cost"]) or None, "profit": round(x["profit"]) if not x["not_known"] else None, "margin_pct": x["margin_pct"] if not x["not_known"] else None,
+               "quoted_profit": round(x["quoted_profit"]) if x["quoted_profit"] is not None else None, "check": "Cost not known: " + ", ".join(x["not_known"][:3]) if x["not_known"] else "" if x["complete"] else "Not entered: " + ", ".join(m["what"] for m in x["missing"][:3])}
+        (done if x["finished"] else running).append(row)
+    know = [r for r in done if r["profit"] is not None]
+    value = sum(r["price_before_gst"] for r in know)
+    return _out("Project profit, actual", {"finished_projects_count": len(done), "sales_before_gst_value": round(sum(r["price_before_gst"] for r in done)), "cost_so_far_value": round(sum(r["material"] + r["labour"] + r["transport"] + r["other_costs"] for r in done)),
+                                           "not_entered_yet_value": round(sum(r["not_entered_yet"] or 0 for r in done)), "profit_value": round(sum(r["profit"] for r in know)), "margin_pct": margin_pct(sum(r["profit"] for r in know), value) or 0},
+                {"finished": done, "running_projects": running},
+                {k: sum(r[f] for r in done) for k, f in (("Material", "material"), ("Labour", "labour"), ("Transport", "transport"), ("Other costs", "other_costs"))})
+
+
+async def subsidy_papers(a: Ask) -> Dict[str, Any]:
+    """Subsidy and net meter of every won project: the step each is at, whose turn it is, how long it waits."""
+    import paperwork
+    rows = [r for r in await paperwork.board(a.db, a.loc) if not a.end or any(not s["done_on"] or s["done_on"] <= a.end for s in r["steps"])]
+    s = paperwork.summary(rows, (a.start or fy_start(today_ist()).isoformat()))
+    line = lambda r: {"customer": r["customer"], "project": r["ref"], "system_kw": r["kw"], "next_step": r["now_text"], "turn": {"us": "Us", "eb": "EB", "gov": "Scheme"}.get(r["who"], ""), "waiting_days": r["waiting"], "late": r["late"], "application_number": r["application_number"], "subsidy_amount": r["amount"] or None, "looked_after_by": r["owner_name"] or "", "last_note": (r["last_note"] or {}).get("what") or ""}  # noqa: E731
+    dates = lambda r: {"customer": r["customer"], "project": r["ref"], **{x["label"].lower().replace(" ", "_"): x["done_on"] for x in r["steps"]}}  # noqa: E731
+    return _out("Subsidy and net meter", {"open_count": s["open"], "late_count": s["late"], "our_turn_count": s["ours"], "with_the_eb_count": s["eb"], "subsidy_still_to_come_value": s["to_come"], "subsidy_received_value": s["received"]},
+                {"open": [line(r) for r in rows if not r["finished"]], "done": [line(r) for r in rows if r["finished"]], "home_dates": [dates(r) for r in rows if r["track"] == "home"], "meter_dates": [dates(r) for r in rows if r["track"] == "meter"]}, Counter(r["now_text"] for r in rows if not r["finished"]))
+
+
+async def serial_numbers(a: Ask) -> Dict[str, Any]:
+    """Every panel, inverter and battery with its number: in the store, at sites and sold, and the warranty claims."""
+    import serials
+    rows = await serials.view(a.db, await a.db.serials.find(a.loc).sort([("item_name", 1), ("serial", 1)]).to_list(None))
+    say = lambda v: "DCR" if v else "NDCR" if v is False else ""  # noqa: E731
+    inside = lambda d: (not a.start or (d or "") >= a.start) and (not a.end or (d or "") <= a.end)  # noqa: E731
+    out = [r for r in rows if r["at"] in ("project", "sale") and inside(r["installed_on"] or r["out_on"] or "")]
+    full = lambda r: {"serial_number": r["serial"], "item": r["item_name"], "dcr": say(r["dcr"]), "customer": r["where"], "result": r["state"], "date": r["installed_on"] or r["out_on"], "supplier": r["supplier"] or "", "warranty_until": r["warranty"]["until"]}  # noqa: E731
+    ends = [r for r in rows if r["at"] in ("project", "sale") and r["warranty"]["left_days"] is not None and 0 <= r["warranty"]["left_days"] <= 90]
+    return _out("Serial numbers", {"in_store_count": sum(r["at"] == "store" for r in rows), "at_sites_count": sum(r["at"] == "project" for r in rows), "sold_count": sum(r["at"] == "sale" for r in rows), "dcr_panels_count": sum(r["dcr"] is True for r in rows), "ndcr_panels_count": sum(r["dcr"] is False for r in rows), "warranty_claims_open_count": sum(bool(r["claim"]) for r in rows)}, {
+        "out": [full(r) for r in out], "in_store": [{"serial_number": r["serial"], "item": r["item_name"], "dcr": say(r["dcr"]), "came_on": r["in_on"], "supplier": r["supplier"] or "", "purchase": r["po_number"] or ""} for r in rows if r["at"] == "store"],
+        "claims": [{"serial_number": r["serial"], "item": r["item_name"], "customer": r["where"], "problem": r["claim"]["problem"], "claimed_on": r["claim"]["on"], "from": r["claim"].get("supplier") or "", "claim_number": r["claim"].get("claim_no") or ""} for r in rows if r["claim"]],
+        "warranty_ending": [full(r) for r in sorted(ends, key=lambda r: r["warranty"]["left_days"])]}, Counter(r["state"] for r in rows))
+
+
+async def odoo_match(a: Ask) -> Dict[str, Any]:
+    """Odoo against what is entered here (Accounts → Match with Odoo): one tab for each kind of record, the open differences first."""
+    import odoo_match as match
+    from locations import location_allowed
+    say = {"same": "Same", "differs": "Differs", "maybe": "Maybe the same", "only_odoo": "Only in Odoo", "only_here": "Only here", "order": "Odoo order shown here", "not_billed": "No bill in Odoo"}
+    what = {"total": "total", "paid": "paid", "gst": "GST", "order": "order and bill", "gst_rate": "GST rate", "cost": "cost", "price": "selling price", "stock": "stock", "returned": "returned here", "cancelled": "cancelled here"}
+    got, tabs, count = await match.compare(a.db, a.start), {}, Counter()
+    for k, rows in got.items():
+        rows = [r for r in rows if all(location_allowed(a.user, (r[s] or {}).get("location_id")) for s in ("odoo", "here")) and (not a.end or ((r["odoo"] or r["here"]).get("day") or "") <= a.end)]
+        rows.sort(key=lambda r: (r["state"] in ("same", "order") or bool(r["fine"]), r["state"], (r["odoo"] or r["here"]).get("day") or ""))
+        count.update(say[r["state"]] for r in rows if r["state"] in match.OPEN and not r["fine"])
+        if k == "items":
+            tabs[k] = [{"item": r["here"]["who"], "code": r["here"]["number"], "result": say[r["state"]], "difference": "; ".join(f"{what[d['what']]} {d['odoo']:g} in Odoo, {d['here']:g} here" for d in r["diffs"])} for r in rows if r["diffs"]]
+        else:
+            tabs[k] = [{"date": (r["odoo"] or r["here"]).get("day"), "name": (r["odoo"] or r["here"]).get("who"), "result": "Left as it is" if r["fine"] and r["state"] in match.OPEN else say[r["state"]], "in_odoo": (r["odoo"] or {}).get("number") or "", "odoo_amount": (r["odoo"] or {}).get("amount"),
+                        "here": (r["here"] or {}).get("number") or (r["here"] or {}).get("label") or "", "our_amount": (r["here"] or {}).get("amount"), "difference": "; ".join(f"{what[d['what']]} {money.money(d['odoo'])} in Odoo, {money.money(d['here'])} here" for d in r["diffs"]) or (r["fine"] or {}).get("note", "")} for r in rows]
+    s = {k: match.summary(v) for k, v in got.items()}
+    return _out("Match with Odoo", {"still_to_settle_count": sum(x["open"] for x in s.values()), "same_count": sum(x["same"] + x["order"] for x in s.values()), "bills_only_in_odoo_value": (s.get("sales") or {}).get("only_odoo_total", 0), "bills_only_here_value": (s.get("sales") or {}).get("only_here_total", 0),
+                                    "payments_only_in_odoo_value": (s.get("received") or {}).get("only_odoo_total", 0), "payments_only_here_value": (s.get("received") or {}).get("only_here_total", 0)}, tabs or {"sales": []}, count)
+
+
 async def customer_credit(a: Ask) -> Dict[str, Any]:
-    """Who owes what, from the same list as Accounts → Customer dues. (It used to list every draft and rejected quotation as money owed.)"""
-    kind = {"credit": "Bill", "sale": "Direct sale", "project": "Solar project", "amc": "Maintenance contract"}
-    all_ = [d for d in await money.dues(a.db, a.loc) if a.has(d["billed_on"])]
+    """Who owes what today, from the same list as Accounts → Customer dues: by customer and age, with what they promised. The period
+    is for the promises and the calls; what is owed is owed whenever it was billed."""
+    kind = {"credit": "Bill", "sale": "Direct sale", "project": "Solar project", "amc": "Maintenance contract", "odoo": "Odoo invoice"}
+    all_ = await money.dues(a.db, a.loc)
     row = lambda d: {"customer": d["customer"], "phone": d["phone"], "type": kind.get(d["type"], d["type"]), "ref": d["ref"], "total": round(d["total"]), "paid": round(d["paid"]), "balance": round(d["balance"]),  # noqa: E731
                      "billed_on": d["billed_on"], "due_on": d["due_on"], "days_late": d["overdue_days"]}
     now, run = [d for d in all_ if not d["running"]], [d for d in all_ if d["running"]]
-    late = [d for d in now if d["overdue_days"] > 0]
-    age = Counter()
-    for d in now:
-        age["Up to 30 days" if d["age_days"] <= 30 else "31–60 days" if d["age_days"] <= 60 else "61–90 days" if d["age_days"] <= 90 else "Over 90 days"] += round(d["balance"])
-    bands = ("Up to 30 days", "31–60 days", "61–90 days", "Over 90 days")
-    return _out("Customer Credit Report", {"outstanding": round(total(now, "balance")), "overdue_amount": round(total(late, "balance")), "customers_count": len({money.customer_key(d["customer"], d["phone"]) for d in now}),
-                                           "running_projects_balance": round(total(run, "balance"))},
-                {"to_collect": [row(d) for d in now], "late": [row(d) for d in late], "running_projects": [{k: v for k, v in row(d).items() if k not in ("due_on", "days_late")} for d in run]},
-                [{"name": b, "value": age[b]} for b in bands if age[b]])
+    who, owed = await collect.customers(a.db, a.loc), money.owed_summary(all_)
+    people = sorted(who["rows"], key=lambda r: (-r["late"], -r["owed"]))
+    said = [c for c in await collect.said(a.db, who["rows"]) if a.has(c["day"])]
+    ageing = [{"customer": r["name"], "phone": r["phone"], **{f"{'over_90' if k == '90_plus' else 'up_to_30' if k == '0_30' else f'from_{k[:2]}_to_{k[3:]}'}_days_amount": round(v) for k, v in r["bands"].items()}, "total": round(r["owed"]), "late_amount": round(r["late"]), "days_late": r["overdue_days"],
+               "last_asked": (r["last"] or {}).get("day"), "promised_amount": round(r["promise"]["promise_amount"]) if r["promise"] else None, "promised_for": (r["promise"] or {}).get("promise_on"),
+               "promise": collect.RESULT[r["promise"]["result"]] if r["promise"] else "", "ask_again_on": r["next_on"]} for r in people]
+    return _out("Customer Credit Report", {"outstanding": round(owed["total"]), "overdue_amount": round(owed["overdue"]), "customers_count": owed["customers"], "ask_today_count": who["summary"]["today"],
+                                           "promised_amount": round(who["summary"]["promised_amount"]), "running_projects_balance": round(owed["running"])},
+                {"ageing": ageing, "to_collect": [row(d) for d in now], "late": [row(d) for d in now if d["overdue_days"] > 0], "running_projects": [{k: v for k, v in row(d).items() if k not in ("due_on", "days_late")} for d in run],
+                 "promises": [{"promised_on": c["day"], "customer": c["name"], "promised_amount": round(c["promise_amount"]), "promised_for": c["promise_on"], "came_amount": round(c["got"]), "result": collect.RESULT[c["result"]], "asked_by": c["by"], "note": c["text"] or ""} for c in said if c["promise_on"]],
+                 "calls": [{"date": c["day"], "customer": c["name"], "how": collect.HOW.get(c["how"], c["how"]), "said": collect.SAID.get(c["said"], collect.SAID["other"])[0], "note": c["text"] or "", "ask_again_on": c["promise_on"] or c["next_on"], "asked_by": c["by"]} for c in said]},
+                [{"name": b["label"], "value": round(b["value"])} for b in owed["bands"] if b["value"]])
 
 
 async def expenses(a: Ask) -> Dict[str, Any]:
@@ -259,62 +334,39 @@ async def customer_satisfaction(a: Ask) -> Dict[str, Any]:
                 {"projects": rows, "support_ratings": stars}, {"With feedback": said, "Not asked yet": len(ps) - said})
 
 
-async def _people(a: Ask) -> Dict[str, Dict[str, Any]]:
-    """{person: figures} for the period — one row for one person, even when they have two logins."""
-    out: Dict[str, Dict[str, Any]] = {}
-
-    def row(name):
-        return out.setdefault(person_key(name), {"name": str(name).strip(), "quotes": 0, "won": 0, "lost": 0, "finished": 0, "sales": 0, "revenue": 0.0, "profit": 0.0, "leads": 0, "reports": 0})
-    async for u in a.db.users.find({"active": {"$ne": False}, "role": {"$ne": "customer"}}, {"name": 1}):
-        if person_key(u.get("name")):
-            row(u["name"])
-    for p in await a.projects():
-        if not person_key(p.get("created_by_name")):
-            continue
-        r = row(p["created_by_name"])
-        r["quotes"] += a.has(p.get("created_at"))
-        r["finished"] += p.get("status") == "completed" and a.has(installed_day(p))
-        r["lost"] += p.get("status") == "rejected" and a.has(p.get("rejected_at") or p.get("updated_at"))
-    for s in await a.sold():
-        if person_key(s["who"]):
-            r = row(s["who"])
-            r["sales"] += 1
-            r["won"] += s["stream"] == "projects"
-            r["revenue"] += s["value"]
-            r["profit"] += s["profit"]
-    names = {str(u["_id"]): u.get("name") async for u in a.db.users.find({}, {"name": 1})}
-    async for x in a.db.website_leads.find({**a.loc, "merged_into": {"$exists": False}}, {"assigned_to": 1, "created_by": 1, "created_at": 1}):
-        n = names.get(str(x.get("assigned_to") or x.get("created_by") or ""))
-        if person_key(n) and a.has(x.get("created_at")):
-            row(n)["leads"] += 1
-    async for d in a.db.daily_reports.find(a.dated("date"), {"user_id": 1}):
-        n = names.get(str(d.get("user_id")))
-        if person_key(n):
-            row(n)["reports"] += 1
-    return out
+async def _people(a: Ask) -> List[Dict[str, Any]]:
+    return await performance.people(a.db, a.loc, a.start or "2000-01-01", a.end or today_ist().isoformat())
 
 
 async def team_performance(a: Ask) -> Dict[str, Any]:
-    ps = [p for p in (await _people(a)).values() if p["quotes"] or p["sales"] or p["leads"] or p["finished"]]
-    rows = [{"staff": p["name"], "leads": p["leads"], "quotations": p["quotes"], "projects_won": p["won"], "win_rate_pct": win_rate(p["won"], p["lost"]), "projects_finished": p["finished"], "sales": p["sales"], "revenue": round(p["revenue"]),
-             "profit": round(p["profit"])} for p in sorted(ps, key=lambda p: -p["revenue"])]
+    rows = [{"staff": p["name"], "leads": p["leads"], "leads_won": p["leads_won"], "calls": p["calls"], "visits": p["visits"], "quotations": p["quotes"], "projects_won": p["won"], "win_rate_pct": p["win_rate"], "installations_finished": p["installs"], "installed_kw": p["installs_kw"], "sales": p["sales"],
+             "revenue": round(p["sales_value"]), "profit": round(p["profit"])} for p in await _people(a) if p["quotes"] or p["sales"] or p["leads"] or p["installs"] or p["visits"] or p["calls"]]
     return _out("Team Performance Report", {"staff_count": len(rows), "revenue": sum(r["revenue"] for r in rows), "average_revenue": round(sum(r["revenue"] for r in rows) / len(rows)) if rows else 0,
                                             "best_seller": rows[0]["staff"] if rows and rows[0]["revenue"] else "—"}, rows, {r["staff"]: r["revenue"] for r in rows})
 
 
 async def employee_performance(a: Ask) -> Dict[str, Any]:
-    people = await _people(a)
-    score: Dict[str, Dict[str, Any]] = {}
-    names = {str(u["_id"]): u async for u in a.db.users.find({"active": {"$ne": False}, "role": {"$ne": "customer"}}, {"name": 1, "role": 1})}
+    marks: Dict[str, Dict[str, Any]] = {}
     async for s in a.db.employee_scores.find({}).sort([("period", 1), ("created_at", 1)]):
-        n = (names.get(str(s.get("user_id"))) or {}).get("name")
-        if n:
-            score[person_key(n)] = s
-    role = {person_key(u.get("name")): u.get("role") for u in names.values()}
-    rows = [{"staff": p["name"], "role": role.get(k) or "left", "leads": p["leads"], "quotations": p["quotes"], "projects_finished": p["finished"], "sales": p["sales"], "revenue": round(p["revenue"]), "daily_reports_sent": p["reports"],
-             "manual_score": (score.get(k) or {}).get("score"), "score_period": (score.get(k) or {}).get("period") or "", "notes": (score.get(k) or {}).get("notes") or ""} for k, p in sorted(people.items(), key=lambda x: -x[1]["revenue"])]
+        marks[str(s.get("user_id"))] = s
+    people = await _people(a)
+    rows = [{"staff": p["name"], "role": p["role"], "leads": p["leads"], "calls": p["calls"], "visits": p["visits"], "quotations": p["quotes"], "installations_finished": p["installs"], "sales": p["sales"], "revenue": round(p["sales_value"]), "daily_reports_sent": p["reports"], "daily_reports_due": p["reports_due"],
+             "present_days": p["present"], "manual_score": (marks.get(p["id"]) or {}).get("score"), "score_period": (marks.get(p["id"]) or {}).get("period") or "", "notes": (marks.get(p["id"]) or {}).get("notes") or ""} for p in people]
     return _out("Employee Performance Report", {"staff_count": len(rows), "scored_staff_count": sum(1 for r in rows if r["manual_score"] is not None), "daily_reports_count": sum(r["daily_reports_sent"] for r in rows),
                                                 "quotations_per_person_count": _avg(r["quotations"] for r in rows) or 0}, rows, {r["staff"]: r["revenue"] for r in rows})
+
+
+async def branch_profit(a: Ask) -> Dict[str, Any]:
+    """What each branch earned, and what was left after what it cost to run (branch_profit.py)."""
+    mine = None if a.user.get("role") == "admin" else [str(x) for x in a.user.get("location_ids") or []] or None
+    d = await branches.work_out(a.db, a.start, a.end, [a.loc["location_id"]] if a.loc.get("location_id") else mine)
+    busy = lambda b: bool(b and (b["count"] or b["costs"] or b["collected"]))  # noqa: E731
+    shown = [*d["branches"], *([d["none"]] if busy(d["none"]) else [])] if any(busy(b) for b in [*d["branches"], d["none"]]) else []
+    rows = [{"branch": b["name"], "number_of_sales": b["count"], "sales_value": round(b["sales"]), "before_gst": round(b["net"]), "gross_profit": round(b["gross"]), "cost_not_known": round(b["unknown"]) or None, "running_costs_amount": round(b["costs"]), "left_over_amount": round(b["result"]), "left_over_pct": b["result_pct"],
+             "part_of_shared_costs_amount": round(b.get("share") or 0), "after_shared_costs_amount": round(b.get("after_share", b["result"])), "installed_kw": b["kw"], "received_amount": round(b["collected"]), "customers_owe_amount": round(b["owed"])} for b in shown]
+    t = d["total"]
+    return _out("Branch Profit Report", {"sales_value": round(t["sales"]), "gross_profit": round(t["gross"]), "running_costs_amount": round(t["costs"]), "left_over_amount": round(t["result"]), "without_a_branch_value": round((d["none"] or {}).get("sales", 0))},
+                {"branches": rows, "costs": [{"branch": b["name"], "what": k["label"], "amount": round(k["value"])} for b in shown for k in b["kinds"]]}, {r["branch"]: r["left_over_amount"] for r in rows if r["left_over_amount"]})
 
 
 async def partner_performance(a: Ask) -> Dict[str, Any]:
@@ -374,11 +426,7 @@ async def inventory_material(a: Ask) -> Dict[str, Any]:
                       "stock_value": round(_f(i.get("quantity")) * _f(i.get("unit_price"))), "movement": "Fast" if r["times"] >= FAST else "Slow" if r["times"] else "Not moving"})
     moves.sort(key=lambda r: (-r["times_out"], -r["stock_value"]))
     asked = str(a.movement_type or "all").strip().lower().replace("_", " ")
-    use: Dict[str, Dict[str, float]] = defaultdict(lambda: defaultdict(float))
-    async for u in a.db.material_usage_logs.find({}):
-        if a.has(u.get("created_at") or u.get("timestamp")):
-            for k, f in (("est", "estimated_qty"), ("act", "actual_qty"), ("waste", "wastage")):
-                use[_name(u.get("item_name"))][k] += _f(u.get(f))
+    use = consumption.by_item((await _material(a)).values())
     cats: Dict[str, float] = defaultdict(float)
     for i in items:
         cats[shelf(i.get("category"))] += _f(i.get("quantity")) * _f(i.get("unit_price"))
@@ -388,8 +436,8 @@ async def inventory_material(a: Ask) -> Dict[str, Any]:
                                    "value": round(_f(i.get("quantity")) * _f(i.get("unit_price"))), "warn_below": low_level(i) or None, "low": "Yes" if str(i["_id"]) in low else ""} for i in sorted(items, key=lambda i: str(i.get("name")).lower())],
                  "low_stock": [{"name": i.get("name"), "quantity": _f(i.get("quantity")), "warn_below": low_level(i), "short_by": round(max(low_level(i) - _f(i.get("quantity")), 0), 2)} for i in items if str(i["_id"]) in low],
                  "movement": [m for m in moves if asked in ("all", m["movement"].lower())],
-                 "material_usage": [{"item": k, "estimated": round(v["est"], 1), "actual": round(v["act"], 1), "variance": round(v["act"] - v["est"], 1), "wastage": round(v["waste"], 1),
-                                     "status": "Excess" if v["act"] > v["est"] else "Short" if v["act"] < v["est"] else "OK"} for k, v in use.items()]}, dict(cats))
+                 "material_usage": [{"item": x["item"], "estimated": x["quoted"], "actual": x["actual"], "variance": round(x["actual"] - x["quoted"], 2), "wastage": round(x["damaged"] + x["missing"], 2),
+                                     "status": "Excess" if x["actual"] > x["quoted"] else "Short" if x["actual"] < x["quoted"] else "OK"} for x in use]}, dict(cats))
 
 
 async def inbound(a: Ask) -> Dict[str, Any]:
@@ -423,23 +471,25 @@ async def outbound(a: Ask) -> Dict[str, Any]:
                                     "distance_km_count": round(sum(r["distance_km"] for r in live))}, rows, Counter(str(r["status"]).capitalize() for r in rows))
 
 
+async def _material(a: Ask) -> Dict[str, Dict[str, Any]]:
+    """{project id: its material, quoted against taken} for the jobs won in the period that had goods sent, with the project itself."""
+    ps = [p async for p in a.db.projects.find({**a.loc, "status": {"$in": list(WON)}, "deleted_at": {"$exists": False}}, consumption.NEED) if a.has(won_day(p))]
+    got = await consumption.of_projects(a.db, ps)
+    return {str(p["_id"]): {**got[str(p["_id"])], "project": p} for p in ps if got[str(p["_id"])]["state"] != "none"}
+
+
 async def excess_material(a: Ask) -> Dict[str, Any]:
-    names = {str(p["_id"]): (p.get("customer") or {}).get("name") or p.get("reference_number") async for p in a.db.projects.find(a.loc, {"customer.name": 1, "reference_number": 1})}
-    rows, items, damaged = [], defaultdict(lambda: {"issued": 0.0, "used": 0.0, "missing": 0.0}), 0.0
-    async for d in a.db.material_reconciliation.find({}):
-        day = ist_day(d.get("reconciled_at") or d.get("submitted_at") or d.get("created_at"))
-        if str(d.get("project_id")) not in names or not a.has(day):
-            continue
-        lines = d.get("lines") or []
-        for ln in lines:
-            damaged += _f(ln.get("qty_damaged"))
-            i = items[_name(ln.get("name"))]
-            i["issued"], i["used"], i["missing"] = i["issued"] + _f(ln.get("qty_issued")), i["used"] + _f(ln.get("qty_consumed")), i["missing"] + _f(ln.get("variance"))
-        rows.append({"project": names[str(d["project_id"])], "status": d.get("status"), "closed_on": day, "not_accounted_for_value": round(sum(_f(ln.get("variance_value")) for ln in lines), 2),
-                     "left_at_site_value": round(sum(_f(ln.get("qty_at_site")) * _f(ln.get("unit_cost")) for ln in lines), 2)})
-    return _out("Excess Material Report", {"projects_count": len(rows), "left_at_site_value": round(sum(r["left_at_site_value"] for r in rows), 2), "not_accounted_for_value": round(sum(r["not_accounted_for_value"] for r in rows), 2),
-                                           "damaged_count": round(damaged, 2)},
-                {"projects": rows, "items": [{"item": k, **{x: round(y, 2) for x, y in v.items()}} for k, v in sorted(items.items(), key=lambda x: -abs(x[1]["missing"]))]}, {k: v["missing"] for k, v in items.items() if v["missing"] > 0})
+    """The material of every job: what the quotation allowed, what it took, and what was damaged, left behind or can't be accounted for."""
+    got = await _material(a)
+    rows = [{"project": (g["project"].get("customer") or {}).get("name") or g["project"].get("reference_number"), "number": g["project"].get("reference_number"), "won_on": won_day(g["project"]), "checked": "Yes" if g["state"] == "checked" else "No", "quoted_value": g["estimated"], "taken_value": g["actual"],
+             "more_than_quoted_value": g["over"], "damaged_value": g["damaged"], "left_at_site_value": g["at_site"], "not_accounted_for_value": g["missing"], "no_cost_for": ", ".join(g["no_cost"][:3])} for g in got.values()]
+    rows.sort(key=lambda r: -r["more_than_quoted_value"])
+    items = [{"item": x["item"], "projects": x["projects"], "quoted": x["quoted"], "taken": x["actual"], "difference_qty": round(x["actual"] - x["quoted"], 2), "damaged_qty": x["damaged"], "not_accounted_for_qty": x["missing"], "difference_value": x["value"]} for x in consumption.by_item(got.values())]
+    each = [{"project": (g["project"].get("customer") or {}).get("name"), "item": r["name"], "quoted": None if r["lump"] else r["quoted"], "taken": None if r["lump"] else r["actual"], "quoted_value": r["quoted_value"], "taken_value": r["actual_value"], "difference_value": r["over_value"], "difference_pct": r["over_pct"]} for g in got.values() for r in g["rows"] if r["started"]]
+    kw = [{"material": x["name"], "finished_projects": x["projects"], "quotations_allow_per_kw_amount": x["allowed_per_kw"], "jobs_took_per_kw_amount": x["took_per_kw"], "difference_per_kw_amount": x["took_per_kw"] - x["allowed_per_kw"]} for x in consumption.per_kw(got.values())]
+    t = lambda k: round(sum(r[k] for r in rows), 2)  # noqa: E731
+    return _out("Material: quoted and taken", {"projects_count": len(rows), "quoted_value": t("quoted_value"), "taken_value": t("taken_value"), "more_than_quoted_value": t("more_than_quoted_value"), "damaged_value": t("damaged_value"), "left_at_site_value": t("left_at_site_value"), "not_accounted_for_value": t("not_accounted_for_value")},
+                {"projects": rows, "items": items, "each_item": each, "per_kw": kw}, {r["project"]: r["more_than_quoted_value"] for r in rows if r["more_than_quoted_value"] > 0})
 
 
 async def brand_returns(a: Ask) -> Dict[str, Any]:
@@ -615,7 +665,7 @@ async def audit(a: Ask) -> Dict[str, Any]:
 
 
 REPORTS: Dict[str, Callable[[Ask], Awaitable[Dict[str, Any]]]] = {f.__name__: f for f in (
-    sales_revenue, profit_leakage, project_execution, inventory_material, customer_credit, team_performance, compliance_tax, customer_satisfaction, inbound, outbound, audit, marketing, excess_material, amc, assets, tools,
+    sales_revenue, profit_leakage, project_costs, odoo_match, serial_numbers, subsidy_papers, project_execution, inventory_material, customer_credit, branch_profit, team_performance, compliance_tax, customer_satisfaction, inbound, outbound, audit, marketing, excess_material, amc, assets, tools,
     expenses, operational_expense, reading_analysis, employee_performance, partner_performance, ecommerce, customer_support, brand_returns)}
 
 

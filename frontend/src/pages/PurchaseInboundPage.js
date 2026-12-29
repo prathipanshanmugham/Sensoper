@@ -44,7 +44,7 @@ export default function PurchaseInboundPage() {
   useEffect(() => { load(); loadItems(); loadUndo(); locationsAPI.list().then((r) => setLocations(r.data || [])).catch(() => {}); procurementAPI.settings().then((r) => setRules(r.data)).catch(() => setRules({ require_quotes: false })); }, [load, loadItems, loadUndo]);
   useLiveRefresh(['purchases', 'action-requests', 'inventory'], () => { load(); loadItems(); loadUndo(); });
 
-  const rows = useMemo(() => { const q = find.trim().toLowerCase(); return (orders || []).filter((o) => SHOWS[show](o) && (!q || `${o.supplier_name} ${o.po_number} ${(o.items || []).map((l) => l.name).join(' ')}`.toLowerCase().includes(q))); }, [orders, show, find]);
+  const rows = useMemo(() => { const q = find.trim().toLowerCase(); return (orders || []).filter((o) => SHOWS[show](o) && (!q || `${o.supplier_name} ${o.po_number} ${o.bill_number || ''} ${(o.items || []).map((l) => l.name).join(' ')}`.toLowerCase().includes(q))); }, [orders, show, find]);
   const open = (orders || []).find((o) => o.id === sp.get('po')) || null;
   const sum = (k) => { const l = (orders || []).filter(SHOWS[k]); return { n: l.length, total: l.reduce((t, o) => t + (o.total || 0), 0) }; };
   const wait = sum('pending'), come = sum('open'), blank = sum('no_gst');

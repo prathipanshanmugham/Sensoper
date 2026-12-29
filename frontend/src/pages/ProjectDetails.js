@@ -22,7 +22,10 @@ import NotesCard from '../components/project/NotesCard';
 import HandoverCard from '../components/project/HandoverCard';
 import SiteTab, { SYSTEM } from '../components/project/SiteTab';
 import ProjectProfitCard from '../components/ProjectProfitCard';
-import SubsidyTrackingCard from '../components/SubsidyTrackingCard';
+import ActualCostCard from '../components/project/ActualCostCard';
+import MaterialUseCard from '../components/project/MaterialUseCard';
+import SerialsCard from '../components/serials/SerialsCard';
+import PaperworkCard from '../components/project/PaperworkCard';
 import MaterialCheckCard, { SentCard } from '../components/project/MaterialCard';
 import ProjectPartnerCard from '../components/ProjectPartnerCard';
 import ProjectTeamsCard from '../components/ProjectTeamsCard';
@@ -121,17 +124,20 @@ export default function ProjectDetails() {
           <PriceCard project={p} onSaved={load} />
           {boss && (p.price - (p.net_cost ?? p.price)) > 0 && p.status !== 'rejected' && <p className="px-1 text-xs text-slate-500">Subsidy goes to <select value={p.subsidy_paid_to || 'customer'} onChange={(e) => run(() => projectsAPI.update(id, { subsidy_paid_to: e.target.value }), 'Saved', changed)} aria-label="Who gets the subsidy" className="rounded border border-slate-300 bg-white px-1.5 py-1 text-xs" data-testid="subsidy-to"><option value="customer">the customer (PM Surya Ghar)</option><option value="company">us (some pump schemes)</option></select></p>}
           {won && can('can_make_invoice') && <InvoiceCard project={p} companyProfile={papers.company} terms={papers.invoice} onChanged={changed} />}
-          <ProjectProfitCard project={p} />
+          {won && <ActualCostCard project={p} />}
+          <ProjectProfitCard project={p} won={won} />
         </div>
       </div>}
 
-      {tab === 'site' && <SiteTab project={p} mayPin={boss || mine} onSaved={load} />}
+      {tab === 'site' && <SiteTab project={p} mayPin={boss || mine} mayMove={boss} onSaved={load} />}
 
       {tab === 'work' && <div className="space-y-4">
         {p.status !== 'draft' && p.status !== 'rejected' && <Button asChild variant="outline" className="h-10"><Link to={`/dashboard/site-diary?project=${id}`} data-testid="open-site-diary-btn"><NotebookPen className="mr-1.5 h-4 w-4" />Open the site diary</Link></Button>}
         <HandoverCard project={p} />
         {won && <SentCard projectId={id} done={p.status === 'completed'} />}
-        <SubsidyTrackingCard projectId={id} />
+        {won && <MaterialUseCard projectId={id} />}
+        {won && <SerialsCard place="project" id={id} project={p} />}
+        {won && <PaperworkCard projectId={id} />}
         <ProjectTeamsCard projectId={id} canManage={boss} />
         {boss && <ProjectPartnerCard projectId={id} canManage={boss} />}
         {p.status === 'completed' && <MaterialCheckCard projectId={id} />}

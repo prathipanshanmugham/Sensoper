@@ -13,6 +13,7 @@ import { Card, Chip, Empty, Loading, PageHeader, PillTabs, box, errText, fmtDate
 import { confirmAction } from '../components/kit/confirm';
 import { useLiveRefresh } from '../lib/liveSync';
 import { qty } from '../components/stock/ItemPicker';
+import SerialsCard from '../components/serials/SerialsCard';
 import DeliveryForm from '../components/deliveries/DeliveryForm';
 
 const D = { day: 'numeric', month: 'short', year: '2-digit' };
@@ -32,6 +33,7 @@ function DeliverySheet({ d, onClose, onEdit, onChanged }) {
         <SheetHeader className="text-left"><SheetTitle className="flex flex-wrap items-center gap-2 pr-6 font-['Outfit']">{d.customer_name}<Chip tone={tone}>{label}</Chip></SheetTitle><SheetDescription className="text-xs">{[d.number, `sent ${fmtDate(d.dispatch_date || d.created_at, D)}`, d.status === 'delivered' && d.delivery_date && `arrived ${fmtDate(d.delivery_date, D)}`, d.customer_contact].filter(Boolean).join(', ')}</SheetDescription></SheetHeader>
         <div className="mt-4 space-y-5">
           <ul className="divide-y divide-slate-100 text-sm">{(d.items || []).map((i, n) => <li key={n} className="flex justify-between gap-3 py-2"><span className="min-w-0 text-slate-900">{i.name}{!i.inventory_item_id && <span className="block text-xs text-slate-500">Not from stock</span>}</span><span className="shrink-0 font-medium tabular-nums">{qty(i.qty)}</span></li>)}</ul>
+          {d.status !== 'cancelled' && <SerialsCard place="delivery" id={d.id} bare />}
           <p className="text-sm text-slate-600">{d.stock_taken ? (d.status === 'cancelled' ? 'The goods went back into stock.' : 'Taken out of stock when it was sent.') : 'It didn’t change the stock.'}</p>
           <div className="flex flex-wrap gap-2">
             {d.status === 'dispatched' && can('module_delivery_outbound', 'edit') && <Button className="h-10 bg-emerald-600 text-white hover:bg-emerald-700" disabled={busy} onClick={() => act(() => deliveriesAPI.complete(d.id))} data-testid={`complete-${d.id}`}><CheckCircle2 className="mr-1.5 h-4 w-4" />It arrived</Button>}

@@ -127,10 +127,10 @@ def test_numbers_have_no_gaps_and_no_repeats(w):
     first = w.get("/purchase-orders/next-number")["po_number"]
     w.post("/purchase-orders", {"vendor_id": w.vendor, "items": line, "po_number": "BILL-77", "skip_reason": "t"})
     assert w.get("/purchase-orders/next-number")["po_number"] == first                 # a number typed by hand doesn't use one up
-    w.post("/purchase-orders", {"vendor_id": w.vendor, "items": [{**line[0], "unit_price": 2}], "po_number": first, "skip_reason": "t"})
+    w.post("/purchase-orders", {"vendor_id": w.vendor, "items": [{**line[0], "unit_price": 2}], "po_number": first, "skip_reason": "t", "anyway": True})
     nxt = w.get("/purchase-orders/next-number")["po_number"]
     assert nxt != first
-    assert w.post("/purchase-orders", {"vendor_id": w.vendor, "items": [{**line[0], "unit_price": 3}], "skip_reason": "t"})["po_number"] == nxt
+    assert w.post("/purchase-orders", {"vendor_id": w.vendor, "items": [{**line[0], "unit_price": 3}], "skip_reason": "t", "anyway": True})["po_number"] == nxt
 
 
 def test_cancelled_order_and_price_correction(w):

@@ -10,7 +10,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Card, Chip, Empty, Field, Loading, PageHeader, PillTabs, errText, fmtDate, inputCls } from '../components/kit/PageBits';
 import { askReason } from '../components/kit/confirm';
 import { useLiveRefresh } from '../lib/liveSync';
-import { AmountInput, Choice, Group, MODES, money, num } from '../components/accounts/bits';
+import { AmountInput, Choice, Group, PayMode, money, num } from '../components/accounts/bits';
 import ItemPicker, { qty } from '../components/stock/ItemPicker';
 import VendorPicker, { useVendorChoices } from '../components/procurement/VendorPicker';
 
@@ -56,9 +56,9 @@ function NewReturn({ open, items, projects, onClose, onDone }) {
 }
 
 function Answer({ ret, onClose, onDone }) {
-  const [f, setF] = useState({ outcome: '', amount: '', mode: 'bank', notes: '' });
+  const [f, setF] = useState({ outcome: '', amount: '', mode: 'bank', notes: '', serial: '' });
   const [busy, setBusy] = useState(false);
-  useEffect(() => { setF({ outcome: '', amount: '', mode: 'bank', notes: '' }); }, [ret]);
+  useEffect(() => { setF({ outcome: '', amount: '', mode: 'bank', notes: '', serial: '' }); }, [ret]);
   if (!ret) return null;
   const cash = ['refunded', 'credit_note'].includes(f.outcome);
   const back = ret.stock_taken && ['replaced', 'repaired', 'refused'].includes(f.outcome);
@@ -66,7 +66,7 @@ function Answer({ ret, onClose, onDone }) {
     if (!f.outcome) { toast.error('Say what they did'); return; }
     if (f.outcome === 'refunded' && !(num(f.amount) > 0)) { toast.error('Enter how much came back'); return; }
     setBusy(true);
-    try { toast.success((await returnsAPI.complete(ret.id, { outcome: f.outcome, amount: cash && f.amount !== '' ? num(f.amount) : null, mode: f.mode, notes: f.notes })).data.message); onDone(); onClose(); } catch (e) { toast.error(errText(e)); } finally { setBusy(false); }
+    try { toast.success((await returnsAPI.complete(ret.id, { outcome: f.outcome, amount: cash && f.amount !== '' ? num(f.amount) : null, mode: f.mode, notes: f.notes, new_serial: f.outcome === 'replaced' && ret.serial_id ? f.serial.trim() || undefined : undefined })).data.message); onDone(); onClose(); } catch (e) { toast.error(errText(e)); } finally { setBusy(false); }
   };
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
@@ -74,7 +74,8 @@ function Answer({ ret, onClose, onDone }) {
         <DialogHeader className="text-left"><DialogTitle className="font-['Outfit']">What did {ret.supplier_name || 'they'} do?</DialogTitle><DialogDescription className="text-xs">{qty(ret.quantity)} {ret.item_name}</DialogDescription></DialogHeader>
         <Choice options={DONE} value={f.outcome} onChange={(outcome) => setF((x) => ({ ...x, outcome }))} testid="ret-outcome" label="What did they do" />
         {cash && <Field label={f.outcome === 'refunded' ? 'How much came back? *' : 'Credit note amount'}><AmountInput value={f.amount} onChange={(amount) => setF((x) => ({ ...x, amount }))} testid="ret-amount" /></Field>}
-        {f.outcome === 'refunded' && <Group label="Received by"><Choice options={MODES} value={f.mode} onChange={(mode) => setF((x) => ({ ...x, mode }))} testid="ret-mode" label="Received by" /></Group>}
+        {f.outcome === 'refunded' && <Group label="Received by"><PayMode value={f.mode} onChange={(mode) => setF((x) => ({ ...x, mode }))} testid="ret-mode" label="Received by" /></Group>}
+        {f.outcome === 'replaced' && ret.serial_id && <Field label="Serial number of the new one" hint={`It takes the place of ${ret.serial}, with the rest of its warranty.`}><input value={f.serial} onChange={(e) => setF((x) => ({ ...x, serial: e.target.value.toUpperCase() }))} className={inputCls} data-testid="ret-new-serial" /></Field>}
         {back && <p className="text-sm text-slate-600">{qty(ret.quantity)} go back into stock.</p>}
         {f.outcome === 'refunded' && <p className="text-sm text-slate-600">It is added to money in, under Accounts.</p>}
         <Field label="Note"><input value={f.notes} onChange={(e) => setF((x) => ({ ...x, notes: e.target.value }))} className={inputCls} /></Field>
@@ -111,7 +112,7 @@ export default function BrandReturnsPage() {
       {list.length === 0 ? <Empty icon={Undo2} title={tab === 'pending' ? 'Nothing is waiting' : 'None settled yet'} text={tab === 'pending' ? 'Damaged, faulty or extra goods sent back to a vendor are listed here until they replace them or pay.' : undefined} /> : (
         <Card className="!p-0" testid="returns-list"><ul className="divide-y divide-slate-100">{list.map((r) => (
           <li key={r.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3" data-testid={`return-${r.id}`}>
-            <div className="min-w-[12rem] flex-1"><p className="text-sm font-medium text-slate-900">{qty(r.quantity)} {r.item_name}</p><p className="text-xs text-slate-500">{[reasonLabel(r.reason), r.supplier_name && `to ${r.supplier_name}`, fmtDate(r.created_at, { day: 'numeric', month: 'short', year: '2-digit' }), r.notes].filter(Boolean).join(', ')}</p></div>
+            <div className="min-w-[12rem] flex-1"><p className="text-sm font-medium text-slate-900">{qty(r.quantity)} {r.item_name}</p><p className="text-xs text-slate-500">{[reasonLabel(r.reason), r.serial && `no. ${r.serial}`, r.claim_no && `claim ${r.claim_no}`, r.supplier_name && `to ${r.supplier_name}`, fmtDate(r.created_at, { day: 'numeric', month: 'short', year: '2-digit' }), r.notes].filter(Boolean).join(', ')}</p></div>
             {r.delete_pending ? <Chip tone="amber" testid={`return-delete-pending-${r.id}`}>Deletion asked</Chip> : r.status !== 'pending' && <Chip tone={r.outcome === 'refused' ? 'red' : 'green'}>{r.outcome_label || 'Settled'}{r.outcome_amount ? `, ${money(r.outcome_amount)}` : ''}</Chip>}
             {r.status === 'pending' && can('module_returns', 'edit') && <Button variant="outline" className="h-10" onClick={() => setAnswer(r)} data-testid={`complete-return-${r.id}`}>They answered</Button>}
             {!r.delete_pending && <Button variant="ghost" size="icon" className="h-10 w-10 text-slate-400 hover:text-rose-700" aria-label={`Delete the return of ${r.item_name}`} onClick={() => remove(r)} data-testid={`delete-return-${r.id}`}><Trash2 className="h-4 w-4" /></Button>}

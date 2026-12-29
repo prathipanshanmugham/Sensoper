@@ -443,7 +443,7 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
     @router.post("/material-quotes")
     async def create_quote(body: QuoteIn, request: Request):
         user = await get_current_user(request)
-        location_id = body.location_id or user.get("default_location_id")
+        location_id = body.location_id or user.get("branch_id")
         if location_id and not location_allowed(user, location_id):
             raise HTTPException(status_code=403, detail="You can only make quotations for your own branch")
         body.location_id = location_id
@@ -645,6 +645,10 @@ async def reopen_sold(db, quote_id: str, sale_id: str, invoice_number: str, user
     await db.website_leads.update_one({"_id": ObjectId(q["lead_id"]), "status": "won"}, {
         "$set": {"status": "quoted", "closed_at": None, "updated_at": now},
         "$push": {"activity": {"$each": [{"at": now, "by": by, "by_id": user.get("id"), "type": "status", "text": f"Sale {invoice_number} was cancelled. Moved back to {STATUSES['quoted']}"}]}}})
+    lead = await db.website_leads.find_one({"_id": ObjectId(q["lead_id"])})
+    if lead:
+        import follow_ups
+        await follow_ups.give_day(db, lead, "Open again")
 
 
 async def ensure_indexes(db) -> None:

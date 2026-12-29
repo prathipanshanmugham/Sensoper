@@ -9,9 +9,11 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 from pymongo import ReturnDocument
 
+import serials
 import stock
+import twice
 from buying import OPEN, order_amounts, pair_duplicates, po_day, po_net, po_total, unit_cost
-from core import check_module_permission, create_audit_log, db, get_current_user, require_module, require_permission, require_role
+from core import check_module_permission, create_audit_log, db, get_current_user, project_in_scope, require_module, require_permission, require_role
 from dates import now_iso
 from guard import not_twice, oid
 from locations import location_allowed, location_scope_filter
@@ -43,7 +45,7 @@ async def _next_po_number(code: str) -> str:
 async def preview_po_number(request: Request, location_id: Optional[str] = None):
     """The number the next order will get (without using it up)."""
     user = await get_current_user(request)
-    code = await _branch_code(location_id or user.get("default_location_id"))
+    code = await _branch_code(location_id or user.get("branch_id"))
     n = int((await db.counters.find_one({"_id": f"po_number_{code}"}) or {}).get("seq", 0)) + 1
     while await db.purchase_orders.find_one({"po_number": f"PO-{code}-{n:04d}"}, {"_id": 1}):
         n += 1
@@ -91,23 +93,26 @@ async def _po_for(user: Dict[str, Any], po_id: str) -> Dict[str, Any]:
 
 
 # ───────────── raising one ─────────────
+async def _free_number(po_number: Optional[str], supplier_name: str) -> str:
+    """The order number typed by hand ("" = the next one is given), refused when this supplier has it on another order."""
+    manual = (po_number or "").strip()
+    if len(manual) > 40:
+        raise HTTPException(status_code=400, detail="PO number must be 40 characters or fewer")
+    clash = await db.purchase_orders.find_one({"po_number": {"$regex": f"^{re.escape(manual)}$", "$options": "i"},
+                                               "supplier_name": {"$regex": f"^{re.escape(supplier_name.strip())}$", "$options": "i"}}) if manual else None
+    if clash:
+        raise HTTPException(status_code=409, detail=f"PO number '{manual}' already exists for {supplier_name.strip()} (created {str(clash.get('created_at', ''))[:10]}, status {clash.get('status')}). Use a different number.")
+    return manual
+
+
 async def insert_purchase_order(user: dict, *, supplier_name: str, supplier_contact: str, items: list, expected_delivery: str,
                                 notes: str, location_id: Optional[str], po_number: Optional[str] = None, extra: Optional[dict] = None) -> dict:
     """Number and save a purchase order (status pending → normal approval). Used by New PO and by a chosen vendor quote."""
     items = _check_po_items(items)
-    location_id = location_id or user.get("default_location_id")
-    manual = (po_number or "").strip()
-    if manual:
-        if len(manual) > 40:
-            raise HTTPException(status_code=400, detail="PO number must be 40 characters or fewer")
-        clash = await db.purchase_orders.find_one({
-            "po_number": {"$regex": f"^{re.escape(manual)}$", "$options": "i"},
-            "supplier_name": {"$regex": f"^{re.escape(supplier_name.strip())}$", "$options": "i"},
-        })
-        if clash:
-            raise HTTPException(status_code=409, detail=f"PO number '{manual}' already exists for {supplier_name.strip()} (created {str(clash.get('created_at', ''))[:10]}, status {clash.get('status')}). Use a different number.")
+    location_id = location_id or user.get("branch_id")
+    manual = await _free_number(po_number, supplier_name)
     amounts = _amounts(items)
-    async with not_twice(db, f"po:{user['id']}:{(extra or {}).get('rfq_id') or supplier_name}:{amounts['grand_total']}:{manual}", "This purchase order"):
+    async with not_twice(db, f"po:{user['id']}:{(extra or {}).get('rfq_id') or supplier_name}:{amounts['grand_total']}:{manual}", "This purchase order", again=bool((extra or {}).get("repeat_ok") or (extra or {}).get("same_as_po_id"))):
         doc = {
             "po_number": manual or await _next_po_number(await _branch_code(location_id)),      # a number typed by hand doesn't use one up
             "po_number_manual": bool(manual),
@@ -162,6 +167,23 @@ async def create_po(po: PurchaseOrderCreate, request: Request):
     vendor = await _po_vendor(po.vendor_id, po.supplier_name)
     extra = {"direct_po": True, "direct_reason": (po.skip_reason or "").strip()[:300] or "No reason given"} if direct else {}
     extra["vendor_id"] = str(vendor["_id"])
+    lines = _check_po_items(po.items)
+    order = {"vendor_id": extra["vendor_id"], "supplier_name": vendor["name"], "items": lines, **_amounts(lines), "bill_number": (po.bill_number or "").strip()[:60]}
+    await _free_number(po.po_number, vendor["name"])
+    await twice.purchase(db, order, po.anyway, po.same_as)
+    if order["bill_number"]:
+        extra["bill_number"] = order["bill_number"]
+    if po.anyway:
+        extra["repeat_ok"] = True
+    if po.project_id:
+        if not await project_in_scope(user, po.project_id):
+            raise HTTPException(status_code=404, detail="That project was not found")
+        extra["project_id"] = po.project_id
+    if po.same_as:
+        other = await db.purchase_orders.find_one({"_id": oid(po.same_as, "The Odoo order"), "source": "odoo"}, {"_id": 1})
+        if not other:
+            raise HTTPException(status_code=404, detail="The Odoo order was not found")
+        extra["same_as_po_id"] = str(other["_id"])
     contact = (po.supplier_contact or "").strip() or ", ".join(x for x in (vendor.get("contact_person"), vendor.get("phone")) if x)
     out = await insert_purchase_order(user, supplier_name=vendor["name"], supplier_contact=contact, items=po.items,
                                       expected_delivery=po.expected_delivery, notes=po.notes, location_id=po.location_id,
@@ -170,6 +192,8 @@ async def create_po(po: PurchaseOrderCreate, request: Request):
 
 
 class PurchaseOrderEdit(BaseModel):
+    project_id: Optional[str] = None          # "" = not for one project
+    bill_number: Optional[str] = None
     items: Optional[list] = None
     expected_delivery: Optional[str] = None
     notes: Optional[str] = None
@@ -185,6 +209,13 @@ async def edit_po(po_id: str, payload: PurchaseOrderEdit, request: Request):
     if po.get("status") in ("rejected", "cancelled"):
         raise HTTPException(status_code=400, detail=f"This order was {po['status']}. Raise a new one")
     upd: Dict[str, Any] = {k: v for k, v in (("expected_delivery", payload.expected_delivery), ("notes", payload.notes)) if v is not None}
+    if payload.project_id is not None:
+        if payload.project_id and not await project_in_scope(user, payload.project_id):
+            raise HTTPException(status_code=404, detail="That project was not found")
+        upd["project_id"] = payload.project_id or None
+    if payload.bill_number is not None:
+        upd["bill_number"] = payload.bill_number.strip()[:60]
+        await twice.supplier_bill(db, {**po, "bill_number": upd["bill_number"]}, skip=po_id)
     if payload.items is not None:
         items = _check_po_items(payload.items)
         if po.get("status") != "pending":
@@ -484,6 +515,9 @@ async def complete_inbound(po_id: str, request: Request):
     if rows and not any(r["now"] > 0 for r in rows):
         raise HTTPException(status_code=400, detail="Enter how many came in")
     places, place = _storage(body.get("storage_location"), rows)
+    bill = str(body.get("bill_number") or "").strip()[:60]
+    if bill:
+        await twice.supplier_bill(db, {**po, "bill_number": bill}, skip=po_id)
 
     now = now_iso()
     items = [dict(i) for i in po.get("items") or []]
@@ -497,8 +531,8 @@ async def complete_inbound(po_id: str, request: Request):
     # claim the order before touching stock, so two clicks can't both add it
     claimed = await db.purchase_orders.update_one({"_id": po["_id"], "status": po.get("status"), "receive_seq": po.get("receive_seq")}, {
         "$set": {"status": "completed" if done else "part_received", "items": items, "storage_location": place, "storage_location_struct": places, "received_items": received,
-                 "receive_seq": int(po.get("receive_seq") or 0) + 1, **({"completed_at": now, "completed_by": user["id"], "completed_by_name": user["name"]} if done else {})},
-        "$push": {"receipts": receipt}})
+                 "receive_seq": int(po.get("receive_seq") or 0) + 1, **({"bill_number": bill} if bill else {}), **({"completed_at": now, "completed_by": user["id"], "completed_by_name": user["name"]} if done else {})},
+        "$push": {"receipts": {**receipt, **({"bill_number": bill} if bill else {})}}})
     if claimed.matched_count == 0:
         raise HTTPException(status_code=400, detail="This PO has already been received. Use Edit to correct a quantity, or Reverse to undo it.")
 
@@ -612,6 +646,7 @@ async def _reverse(po: Dict[str, Any], user: Dict[str, Any], why: str) -> None:
         await stock.put(db, need)
         raise HTTPException(status_code=409, detail="Someone else just changed this order. Reload it")
     await stock.log(db, [{"item": iid, "qty": -q, "kind": "purchase_inbound_reversal", "ref_type": "purchase_order", "ref_id": str(po["_id"]), "note": f"{po.get('po_number')}: {why}"} for iid, q in need.items()], user)
+    await serials.unreceive(db, user, str(po["_id"]), f"The receipt of {po.get('po_number')} was undone")
 
 
 @router.delete("/purchase-orders/{po_id}/inbound")

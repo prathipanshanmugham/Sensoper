@@ -160,6 +160,7 @@ class ProjectUpdate(BaseModel):
     installation_date: Optional[str] = None
     commissioning_date: Optional[str] = None
     subsidy_paid_to: Optional[Literal["customer", "company"]] = None      # who the scheme pays (PM Surya Ghar: the customer; pump schemes: us)
+    location_id: Optional[str] = None    # the branch it counts for (managers)
     status: Optional[str] = None         # ignored: the status changes through submit / approve / reject / complete / status
 
 
@@ -398,6 +399,7 @@ class PaymentCreate(BaseModel):
     paid_on: Optional[str] = None      # the day it was paid; today when left out
     reference: str = ""                # UTR / cheque / receipt number
     payer: str = "customer"            # customer | subsidy (schemes that pay the company)
+    anyway: bool = False               # it looks like one that is entered already, and it is another one (twice.py)
 
 
 class PaymentVoid(BaseModel):
@@ -433,6 +435,7 @@ class CustomerCreditCreate(BaseModel):
     bill_date: str = ""             # today when left out
     due_date: str = ""
     notes: str = ""
+    anyway: bool = False
 
 
 class CreditPaymentCreate(BaseModel):
@@ -442,6 +445,7 @@ class CreditPaymentCreate(BaseModel):
     notes: str = ""
     reference: str = ""
     paid_on: Optional[str] = None
+    anyway: bool = False
 
 
 class PurchaseOrderCreate(BaseModel):
@@ -454,6 +458,10 @@ class PurchaseOrderCreate(BaseModel):
     po_number: Optional[str] = None   # Iter 58 — manual override; blank = auto-generated
     vendor_id: Optional[str] = None
     skip_reason: Optional[str] = None  # why an admin buys without comparing vendor quotes
+    bill_number: Optional[str] = None  # on the supplier's bill; one bill is entered once
+    project_id: Optional[str] = None   # bought for one project's site: its services count in that project's cost
+    same_as: Optional[str] = None      # the Odoo order that is this same purchase: counted once
+    anyway: bool = False               # it looks like one that is entered already, and it is another one
 
 
 class InboundEditLine(BaseModel):

@@ -28,7 +28,7 @@ export default function Movements({ side, refresh, onChanged }) {
   useEffect(() => { setKind(''); setFind(''); setD(null); }, [side]);
   const rows = useMemo(() => {
     const q = find.trim().toLowerCase();
-    return (d?.rows || []).filter((r) => (!kind || r.kind === kind) && (!q || `${r.what} ${r.ref || ''} ${r.by || ''} ${r.reference || ''} ${r.amount}`.toLowerCase().includes(q)));
+    return (d?.rows || []).filter((r) => (!kind || r.kind === kind) && (!q || `${r.what} ${r.ref || ''} ${r.project || ''} ${r.by || ''} ${r.reference || ''} ${r.amount}`.toLowerCase().includes(q)));
   }, [d, find, kind]);
   const changed = () => { load(); onChanged?.(); };
   const open = async (r) => {
@@ -78,7 +78,7 @@ export default function Movements({ side, refresh, onChanged }) {
                   <li key={`${r.kind}-${r.id}-${r.item ?? ''}`} className="flex items-center gap-2 py-2.5" data-testid={`move-${r.id}`}>
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-sm font-medium text-slate-900">{r.what}</p>
-                      <p className="text-xs text-slate-500">{fmtDate(r.day, { day: 'numeric', month: 'short', year: '2-digit' })}, {r.kind_label}{r.ref ? ` ${r.ref}` : ''}{r.reference ? `, ref. ${r.reference}` : ''}{r.by ? `, ${r.by}` : ''}</p>
+                      <p className="text-xs text-slate-500">{fmtDate(r.day, { day: 'numeric', month: 'short', year: '2-digit' })}, {r.project ? `for ${r.project}` : r.kind_label}{r.ref ? ` ${r.ref}` : ''}{r.reference ? `, ref. ${r.reference}` : ''}{r.by ? `, ${r.by}` : ''}</p>
                     </div>
                     <div className="shrink-0 text-right"><p className={`text-sm font-semibold tabular-nums ${isIn ? 'text-emerald-700' : 'text-slate-900'}`}>{money(r.amount)}</p>{r.mode === 'other' ? <Chip tone="amber">Not noted</Chip> : <p className="text-xs text-slate-500">{r.mode_label}</p>}</div>
                     {(mayEdit || mayDrop || page) ? (

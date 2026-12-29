@@ -16,6 +16,7 @@ import { useAuth } from '../../contexts/AuthContext';
 import { useHotkeys, MOD } from '../../lib/hotkeys';
 import FromOdoo from '../odoo/FromOdoo';
 import { STAGE_TONE, HEAT_TONE, OPEN_STAGES, waLink, telLink, firstName, ago, whenLabel, followUpChoices, loadMeta, leadsChanged, inrPlain } from './leadBits';
+import { openWhatsApp } from '../../lib/whatsapp';
 
 const LOG_TYPES = [['call', 'Call'], ['whatsapp', 'WhatsApp'], ['visit', 'Visit'], ['note', 'Note']];
 const OUTCOMES = [['answered', 'Talked'], ['no_answer', 'No answer'], ['busy', 'Busy'], ['call_back', 'Call back later'], ['interested', 'Interested'], ['not_interested', 'Not interested']];
@@ -111,12 +112,13 @@ export default function LeadPanel({ id, onClose, onNext, onPrev, onChanged }) {
   const [logType, setLogType] = useState('call');
   const [outcome, setOutcome] = useState('');
   const [text, setText] = useState('');
-  const [nextKey, setNextKey] = useState('');
+  const [nextKey, setNextKey] = useState('');           // a chip's key, a date picked by hand, or "lost"
+  const [lost, setLost] = useState('');                  // why it isn't going ahead
   const noteRef = useRef(null);
   const choices = useMemo(() => followUpChoices(), [id]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   const load = useCallback(() => crmAPI.get(id).then((r) => setL(r.data)).catch((e) => { toast.error(errText(e, 'Couldn’t open that lead')); onClose(); }), [id, onClose]);
-  useEffect(() => { setL(null); setMode(null); setText(''); setOutcome(''); setNextKey(''); setLogType('call'); load(); }, [load]);
+  useEffect(() => { setL(null); setMode(null); setText(''); setOutcome(''); setNextKey(''); setLost(''); setLogType('call'); load(); }, [load]);
   useEffect(() => { loadMeta().then(setMeta).catch(() => {}); }, []);
 
   const done = (data, msg) => { setL(data); leadsChanged(); onChanged?.(); if (msg) toast.success(msg); };
@@ -125,14 +127,24 @@ export default function LeadPanel({ id, onClose, onNext, onPrev, onChanged }) {
     try { const r = await crmAPI.update(id, patch); done(r.data, msg); setMode(null); return true; }
     catch (e) { toast.error(errText(e)); return false; } finally { setBusy(false); }
   };
+  const mustPlan = !!meta?.follow_up?.required && !!l && OPEN_STAGES.includes(l.status) && logType !== 'note' && !(l.follow_up_on && l.follow_up_state === 'upcoming');
+  const tap = (k) => {          // the usual next step for that answer; another chip changes it
+    const off = outcome === k;
+    setOutcome(off ? '' : k); setLost('');
+    if (!off) setNextKey({ no_answer: 'tomorrow', busy: 'tomorrow', interested: 'tomorrow', answered: '3d', call_back: nextKey === 'lost' ? '' : nextKey, not_interested: 'lost' }[k] ?? '');
+    else setNextKey('');
+  };
   const log = async () => {
     if (logType === 'note' && !text.trim()) { noteRef.current?.focus(); return; }
-    const day = choices.find((c) => c.key === nextKey)?.day || null;
+    const closing = logType !== 'note' && nextKey === 'lost';
+    const day = closing ? null : choices.find((c) => c.key === nextKey)?.day || (/^\d{4}-/.test(nextKey) ? nextKey : null);
+    if (closing && !lost) { toast.error('Say why it isn’t going ahead'); return; }
+    if (mustPlan && !closing && !day) { toast.error('Pick the day of the next follow-up'); return; }
     setBusy(true);
     try {
-      const r = await crmAPI.log(id, { type: logType, outcome: logType === 'note' ? null : (outcome || null), text, follow_up_on: day });
-      done(r.data, logType === 'note' ? 'Note added' : 'Logged');
-      setText(''); setOutcome(''); setNextKey('');
+      const r = await crmAPI.log(id, { type: logType, outcome: logType === 'note' ? null : (outcome || null), text, follow_up_on: day, ...(closing ? { lost_reason: lost } : {}) });
+      done(r.data, logType === 'note' ? 'Note added' : closing ? 'Saved. The lead is closed.' : 'Logged');
+      setText(''); setOutcome(''); setNextKey(''); setLost('');
     } catch (e) { toast.error(errText(e)); } finally { setBusy(false); }
   };
   const remove = async () => {
@@ -141,7 +153,7 @@ export default function LeadPanel({ id, onClose, onNext, onPrev, onChanged }) {
   };
   const whatsapp = () => {
     if (!l) return;
-    window.open(waLink(l.phone, `Hi ${firstName(l.name)}, this is Sensoper. `), '_blank', 'noopener');
+    openWhatsApp(waLink(l.phone, `Hi ${firstName(l.name)}, this is Sensoper. `));
   };
   const newQuote = () => navigate(`/dashboard/quotations/new?lead=${id}`);
 
@@ -154,7 +166,7 @@ export default function LeadPanel({ id, onClose, onNext, onPrev, onChanged }) {
     { keys: 'k', inDialog: true, when: () => !!onPrev, run: () => onPrev?.() },
     // Ctrl+Enter saves the call / note — from the box, or after tapping an outcome or "call again" chip
     { keys: 'mod+enter', inDialog: true, inInput: true, when: () => !!l && !mode && (document.activeElement === noteRef.current || !!document.activeElement?.closest?.('[data-testid="lead-log"]') || !!text.trim() || !!outcome), run: log },
-  ], [l, mode, logType, outcome, text, nextKey, onNext, onPrev]);
+  ], [l, meta, mode, logType, outcome, text, nextKey, lost, onNext, onPrev]);
 
   const isOpen = l && OPEN_STAGES.includes(l.status);
   const fuTone = l?.follow_up_state === 'overdue' ? 'text-rose-700' : l?.follow_up_state === 'today' ? 'text-amber-800' : 'text-slate-700';
@@ -198,11 +210,11 @@ export default function LeadPanel({ id, onClose, onNext, onPrev, onChanged }) {
                   {l.follow_up_on ? (<>
                     <p className={`font-semibold ${fuTone}`}>Next: {whenLabel(l.follow_up_on, l.follow_up_at)}</p>
                     {l.follow_up_note && <p className="text-slate-600">{l.follow_up_note}</p>}
-                  </>) : <p className="text-slate-500">No follow-up planned. Set one so it shows on the right day.</p>}
+                  </>) : <p className="text-amber-800">No next day. Set one, so somebody is reminded to call.</p>}
                 </div>
                 <div className="flex shrink-0 gap-1">
                   <Button variant="outline" size="sm" className="h-8" onClick={() => setMode('followup')} data-testid="lead-set-followup">{l.follow_up_on ? 'Change' : 'Set'}{kbd('F')}</Button>
-                  {l.follow_up_on && <Button variant="ghost" size="sm" className="h-8 px-2 text-slate-500" onClick={() => save({ follow_up_on: '' }, 'Follow-up cleared')} aria-label="Clear the follow-up"><X className="h-4 w-4" /></Button>}
+                  {l.follow_up_on && meta && !meta.follow_up?.required && <Button variant="ghost" size="sm" className="h-8 px-2 text-slate-500" onClick={() => save({ follow_up_on: '' }, 'Follow-up cleared')} aria-label="Clear the follow-up"><X className="h-4 w-4" /></Button>}
                 </div>
               </div>
             ))}
@@ -213,7 +225,7 @@ export default function LeadPanel({ id, onClose, onNext, onPrev, onChanged }) {
                 <p className="font-semibold text-slate-900">What happened?</p>
                 <div className="flex rounded-md bg-slate-100 p-0.5" role="tablist" aria-label="Kind">
                   {LOG_TYPES.map(([k, label]) => (
-                    <button key={k} type="button" role="tab" aria-selected={logType === k} onClick={() => { setLogType(k); setOutcome(''); }}
+                    <button key={k} type="button" role="tab" aria-selected={logType === k} onClick={() => { setLogType(k); setOutcome(''); setLost(''); if (nextKey === 'lost') setNextKey(''); }}
                       className={`rounded px-2.5 py-1 text-xs ${logType === k ? 'bg-white font-medium text-slate-900 shadow-sm' : 'text-slate-600'}`} data-testid={`log-type-${k}`}>{label}</button>
                   ))}
                 </div>
@@ -221,7 +233,7 @@ export default function LeadPanel({ id, onClose, onNext, onPrev, onChanged }) {
               {logType !== 'note' && (
                 <div className="flex flex-wrap gap-1.5">
                   {OUTCOMES.map(([k, label]) => (
-                    <button key={k} type="button" onClick={() => setOutcome(outcome === k ? '' : k)} aria-pressed={outcome === k}
+                    <button key={k} type="button" onClick={() => tap(k)} aria-pressed={outcome === k}
                       className={`rounded-full border px-2.5 py-1 text-xs ${outcome === k ? (k === 'not_interested' ? 'border-rose-600 bg-rose-600 text-white' : 'border-emerald-600 bg-emerald-600 text-white') : 'border-slate-300 bg-white text-slate-700 hover:border-slate-400'}`}
                       data-testid={`log-outcome-${k}`}>{label}</button>
                   ))}
@@ -231,17 +243,22 @@ export default function LeadPanel({ id, onClose, onNext, onPrev, onChanged }) {
                 className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/25"
                 placeholder={logType === 'note' ? 'Write a note…' : 'What did they say? (optional)'} data-testid="lead-log-text" />
               {isOpen && (
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="mr-1 text-xs text-slate-500">Call again</span>
-                  {choices.map((c) => (
-                    <button key={c.key} type="button" onClick={() => setNextKey(nextKey === c.key ? '' : c.key)} aria-pressed={nextKey === c.key}
-                      className={`rounded-full border px-2.5 py-1 text-xs ${nextKey === c.key ? 'border-slate-900 bg-slate-900 text-white' : 'border-slate-300 bg-white text-slate-700'}`}
-                      data-testid={`log-next-${c.key}`}>{c.label}</button>
-                  ))}
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="mr-1 text-xs text-slate-500">Next follow-up{mustPlan ? ' *' : ''}</span>
+                    {choices.map((c) => (
+                      <button key={c.key} type="button" onClick={() => setNextKey(nextKey === c.key ? '' : c.key)} aria-pressed={nextKey === c.key}
+                        className={`rounded-full border px-2.5 py-1 text-xs ${nextKey === c.key ? 'border-slate-900 bg-slate-900 text-white' : 'border-slate-300 bg-white text-slate-700'}`}
+                        data-testid={`log-next-${c.key}`}>{c.label}</button>
+                    ))}
+                    <input type="date" min={choices[0].day} value={/^\d{4}-/.test(nextKey) ? nextKey : ''} onChange={(e) => setNextKey(e.target.value)} aria-label="Another day" className={`h-7 rounded-full border px-2 text-xs ${/^\d{4}-/.test(nextKey) ? 'border-slate-900 bg-slate-900 text-white [color-scheme:dark]' : 'border-slate-300 bg-white text-slate-700'}`} data-testid="log-next-date" />
+                    {logType !== 'note' && <button type="button" onClick={() => setNextKey(nextKey === 'lost' ? '' : 'lost')} aria-pressed={nextKey === 'lost'} className={`rounded-full border px-2.5 py-1 text-xs ${nextKey === 'lost' ? 'border-rose-600 bg-rose-600 text-white' : 'border-slate-300 bg-white text-slate-700'}`} data-testid="log-next-lost">Not going ahead</button>}
+                  </div>
+                  {nextKey === 'lost' && logType !== 'note' && <div className="flex flex-wrap items-center gap-1.5" data-testid="log-lost"><span className="mr-1 text-xs text-slate-500">Why? *</span>{(meta?.lost_reasons || ['Other']).map((r) => <button key={r} type="button" onClick={() => setLost(r)} aria-pressed={lost === r} className={`rounded-full border px-2.5 py-1 text-xs ${lost === r ? 'border-rose-600 bg-rose-600 text-white' : 'border-slate-300 bg-white text-slate-700'}`}>{r}</button>)}</div>}
                 </div>
               )}
               <div className="flex items-center justify-between gap-2">
-                <p className="text-[11px] text-slate-400">{logType === 'note' ? '' : 'Logging a call clears today’s follow-up unless you pick the next one.'}</p>
+                <p className="text-[11px] text-slate-400">{logType === 'note' || !isOpen ? '' : mustPlan ? 'Every open lead needs its next day.' : l.follow_up_on ? `Without a new day it stays ${whenLabel(l.follow_up_on, l.follow_up_at)}.` : ''}</p>
                 <Button onClick={log} disabled={busy || (logType === 'note' && !text.trim())} className="h-9 gap-1.5 bg-slate-900 text-white hover:bg-slate-800" data-testid="lead-log-save">
                   {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}Save<kbd className="ml-1 hidden rounded bg-white/15 px-1 text-[10px] lg:inline">{MOD}+Enter</kbd>
                 </Button>

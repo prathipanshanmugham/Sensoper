@@ -1,7 +1,7 @@
 /* Home: what to do now, how the month is going, and the latest projects. */
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { Activity, CalendarCheck, ChevronRight, ClipboardCheck, Clock, FileText, FolderKanban, FolderPlus, NotebookPen, Package, ShieldCheck, Users } from 'lucide-react';
+import { Activity, CalendarCheck, ChevronRight, ClipboardCheck, Clock, FileText, FolderKanban, FolderPlus, HandCoins, NotebookPen, Package, ShieldCheck, Users } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { amcAPI, attendanceAPI, dailyReportsAPI, dashboardAPI, projectsAPI } from '../utils/api';
 import { MonthlyTargetPanel } from '../components/MonthlyTargetPanel';
@@ -46,6 +46,7 @@ function Today({ user, manager, sees, allowed }) {
   const todo = [
     here && !here.record && new Date().getHours() < 20 && ['/dashboard/attendance', Clock, 'You haven’t checked in today', 'Your time and place are saved when you do', 'checkin-alert'],
     allowed('module_approvals') && waiting > 0 && ['/dashboard/approvals', ClipboardCheck, `${n(waiting, 'request waits', 'requests wait')} for your approval`, 'Quotations, purchases, leave and requests to delete', 'pending-approvals-alert'],
+    stats?.collect_today > 0 && ['/dashboard/credits?section=dues&show=today', HandCoins, `${n(stats.collect_today, 'customer')} to ask for ${money(Math.round(stats.collect_amount))}`, stats.promises_not_kept > 0 ? `${n(stats.promises_not_kept, 'promise wasn’t', 'promises weren’t')} kept` : 'Late bills, and the days customers chose', 'collect-alert'],
     team && team.counts.missing + team.counts.draft > 0 && ['/dashboard/daily-report?tab=team', Users, `${team.counts.submitted} of ${team.counts.expected ?? team.rows.length} daily reports are in`, [team.counts.missing && `${team.counts.missing} not started`, team.counts.draft && `${team.counts.draft} saved but not sent`].filter(Boolean).join(', '), 'team-reports-alert'],
     allowed('module_inventory') && low > 0 && ['/dashboard/inventory?show=low', Package, `${n(low, 'item is', 'items are')} running low`, 'Order before the next installation', 'low-stock-alert'],
     mustReport && mine && mine.status !== 'submitted' && sees('/dashboard/daily-report') && ['/dashboard/daily-report', CalendarCheck, 'Your daily report isn’t sent yet', report, 'my-report-alert'],
@@ -83,7 +84,7 @@ export default function Dashboard() {
   const { user, isAdmin, isManager, perms, can } = useAuth();
   const [sp, setSp] = useSearchParams();
   const ceo = can('module_ceo_dashboard'), tab = ceo && sp.get('tab') === 'health' ? 'health' : 'overview';
-  const menu = NAV_SECTIONS.flatMap((s) => s.items).filter((i) => canSee(i, user?.role, perms || {})).map((i) => i.href);
+  const menu = NAV_SECTIONS.flatMap((s) => s.items).filter((i) => canSee(i, user?.role, perms || {}, user?.location_ids)).map((i) => i.href);
   return (
     <div className="mx-auto max-w-6xl space-y-5 px-4 py-5 sm:px-6">
       <div><p className="text-sm text-slate-500">{new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' })}</p><h1 className="font-['Outfit'] text-2xl font-semibold tracking-tight text-slate-900" data-testid="home-greeting">{greeting()}, {user?.name?.split(' ')[0]}</h1></div>

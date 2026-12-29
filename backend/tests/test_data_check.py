@@ -87,7 +87,7 @@ def test_a_cost_typed_later_reaches_the_older_sales(w):
 
 def test_due_that_is_the_projects_money(w):
     p = w.project(150000, 7500, customer={"name": "Prabhu", "phone": "98765 00092"})
-    due = w.post("/credits", {"customer_name": "Green Lamp (Prabhu 5Kw)", "customer_phone": "9876500092", "total_amount": 150000, "bill_date": ago(9)})["id"]
+    due = w.post("/credits", {"customer_name": "Green Lamp (Prabhu 5Kw)", "customer_phone": "9876500092", "total_amount": 150000, "bill_date": ago(9), "anyway": True})["id"]
     r = next(x for x in rows(w, "due_is_project") if x["id"] == due)
     before = w.get("/accounts/dues")["summary"]
     w.post("/data-check/due_is_project/fix", {"ids": [due], "value": r["options"][0]["id"]})

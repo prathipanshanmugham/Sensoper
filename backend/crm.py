@@ -4,7 +4,8 @@ Phone calls, walk-ins, WhatsApp, referrals, IndiaMART / JustDial, ads and the we
 `website_leads` collection (the name is historical: the website was the first source). The website keeps writing
 there exactly as before; this module adds what a sales team needs on top:
 
-  * a next follow-up (date, optional time and what to do) that reminds the owner in the bell at that time;
+  * a next follow-up (date, optional time and what to do) that reminds the owner in the bell at that time. Every open
+    lead has one (follow_ups.py);
   * a 2-second "log a call" with the outcome, which also moves a New lead to Called;
   * owner, value, size (kW), hot / warm / cold, and where it came from;
   * counts for the strip at the top of the page (due today, overdue, new) and the menu badge;
@@ -26,6 +27,7 @@ from pydantic import BaseModel, Field
 from pymongo import ReturnDocument
 
 import channels
+import follow_ups
 import notify
 from locations import location_allowed, location_scope_filter
 from project_numbers import FIELDS, project_price
@@ -45,6 +47,7 @@ LOST_REASONS = ["Price too high", "Went with another company", "Not ready yet", 
 CLOSED = ("won", "lost")
 QUOTE_LABELS = {"draft": "Draft", "sent": "Sent", "accepted": "Accepted", "rejected": "Not accepted", "converted": "Sold"}
 MAX_VALUE = 1_000_000_000      # ₹100 crore — more is a typing slip
+NEXT_DAY = "When is the next follow-up? Pick a day, or say why the lead isn't going ahead"
 
 
 # ───────────────────────── small helpers ─────────────────────────
@@ -172,6 +175,11 @@ def month_start_utc() -> str:
     return t.replace(day=1, hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc).isoformat()
 
 
+async def next_lead_number(db) -> str:
+    doc = await db.counters.find_one_and_update({"_id": "crm_lead"}, {"$inc": {"seq": 1}}, upsert=True, return_document=ReturnDocument.AFTER)
+    return f"L-{int(doc['seq']):04d}"
+
+
 async def plan_follow_up(db, lead: Dict[str, Any]) -> None:
     """Plan the owner's bell note for the next follow-up (or clear it when there is none / the lead is closed).
     Also used by the Odoo sync for leads it brings in."""
@@ -208,6 +216,7 @@ async def follow_project(db, project: Dict[str, Any], to: str, value: float = 0.
         await db.website_leads.update_one({"_id": lead["_id"]}, {"$set": upd, "$push": {"activity": {
             "at": now, "by": by, "type": "status", "text": f"Moved to {STATUSES[new]}: project {project.get('reference_number') or ''}".strip()}}})
         await plan_follow_up(db, {**lead, **upd})
+        await follow_ups.give_day(db, {**lead, **upd})
 
 
 async def free_leads(db, get_permissions, user_id: str, name: str) -> int:
@@ -284,6 +293,20 @@ class ActivityIn(BaseModel):
     follow_up_at: Optional[str] = None
     follow_up_note: Optional[str] = Field("", max_length=300)
     done: bool = True                          # this was the follow-up that was due → clear it unless a new one is given
+    lost_reason: Optional[str] = Field(None, max_length=200)          # they aren't going ahead: closes the lead in the same step
+
+
+class SpreadIn(BaseModel):
+    which: str = "no_day"                      # no_day | late
+    per_day: int = Field(10, ge=1, le=100)
+    start: Optional[str] = None                # the first day; the next working day when left out
+    give_to: Optional[str] = None              # who takes the leads nobody handles
+
+
+class RulesIn(BaseModel):
+    required: Optional[bool] = None
+    per_day: Optional[int] = Field(None, ge=1, le=100)
+    tell_managers_after: Optional[int] = Field(None, ge=0, le=60)
 
 
 # ───────────────────────── router ─────────────────────────
@@ -390,9 +413,7 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
                           link=f"/dashboard/leads?lead={lead['_id']}", tag=f"assigned-{_iso()[:16]}")
 
     async def _next_number() -> str:
-        doc = await db.counters.find_one_and_update({"_id": "crm_lead"}, {"$inc": {"seq": 1}}, upsert=True,
-                                                    return_document=ReturnDocument.AFTER)
-        return f"L-{int(doc['seq']):04d}"
+        return await next_lead_number(db)
 
     def _choice(v: Optional[str], allowed: Dict[str, str], label: str, default: Optional[str] = None) -> Optional[str]:
         if v in (None, ""):
@@ -422,8 +443,47 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
             "activity_types": [{"key": k, "label": v} for k, v in ACTIVITY_TYPES.items()],
             "outcomes": [{"key": k, "label": v} for k, v in OUTCOMES.items()],
             "lost_reasons": LOST_REASONS, "people": people, "me": user["id"], "sees_all": await _sees_all(user),
-            "today": today_ist(), "odoo": await _odoo_meta(),
+            "today": today_ist(), "odoo": await _odoo_meta(), "follow_up": await follow_ups.settings(db),
         }
+
+    # ───────────── every open lead has a next day (follow_ups.py) ─────────────
+    @router.get("/crm/follow-ups")
+    async def follow_up_state_now(request: Request):
+        """How the open leads stand: due today, late (and whose), without a day, with nobody handling them; and the rules."""
+        user = await get_current_user(request)
+        return {**await follow_ups.state(db, await _scope(user)), "rules": await follow_ups.settings(db)}
+
+    @router.put("/crm/follow-ups/rules")
+    async def set_rules(body: RulesIn, request: Request):
+        user = await get_current_user(request)
+        if user.get("role") != "admin":
+            raise HTTPException(status_code=403, detail="Only an admin can change the follow-up rules")
+        upd = {k: v for k, v in body.model_dump().items() if v is not None}
+        if upd:
+            await db.crm_settings.update_one({"key": "defaults"}, {"$set": {**upd, "updated_at": _iso(), "updated_by": user.get("name")}}, upsert=True)
+            await create_audit_log(user["id"], user.get("name", ""), "update", "follow_up_rules", "defaults", None, upd)
+        return await follow_ups.settings(db)
+
+    @router.post("/crm/follow-ups/spread")
+    async def spread_leads(body: SpreadIn, request: Request):
+        """Gives the open leads without a day (or the late ones) one each: so many a day for each person."""
+        user = await get_current_user(request)
+        if body.which not in ("no_day", "late"):
+            raise HTTPException(status_code=400, detail="Pick the leads without a day, or the late ones")
+        everyone, today = await _sees_all(user), today_ist()
+        q: List[Dict[str, Any]] = [x for x in (await _scope(user),) if x] + [{"status": {"$in": list(OPEN_STATUSES)}, "merged_into": {"$exists": False}}]
+        q.append(follow_ups.NO_DAY if body.which == "no_day" else {"follow_up_on": {"$lt": today, "$nin": [None, ""]}})
+        if not everyone:
+            q.append({"$or": [{"assigned_to": user["id"]}, {"assigned_to": {"$in": [None, ""]}, "created_by": user["id"]}]})
+        rows = await db.website_leads.find({"$and": q}).to_list(5000)
+        if not rows:
+            return {"count": 0, "message": "Every open lead has its day already"}
+        start = datetime.strptime(_date(body.start, "first day") or (await follow_ups.working_days(db, datetime.now(IST).date() + timedelta(days=1), 1))[0].isoformat(), "%Y-%m-%d").date()
+        if start.isoformat() < today:
+            raise HTTPException(status_code=400, detail="The first day has already passed")
+        out = await follow_ups.spread(db, rows, body.per_day, start, {"id": user["id"], "name": user.get("name") or user.get("email")}, await _person(body.give_to) if body.give_to and everyone else None)
+        await create_audit_log(user["id"], user.get("name", ""), "leads_spread", "lead", "many", None, {**out, "which": body.which, "per_day": body.per_day})
+        return {**out, "message": f"{out['count']} lead{'s have' if out['count'] != 1 else ' has'} a day now, the last on {nice_day(out['last_day'])}"}
 
     async def _odoo_meta() -> Optional[Dict[str, Any]]:
         """Odoo's address and the labels of extra Odoo fields on leads (for the "From Odoo" box) — never the key."""
@@ -441,7 +501,15 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
         won_q = {"$and": [base or {}, {"status": "won", "closed_at": {"$gte": month_start_utc()}}]}
         won = await db.website_leads.find(won_q, {"value": 1}).to_list(5000)
         mine = {"$or": [{"assigned_to": user["id"]}, {"$and": [{"assigned_to": {"$in": [None, ""]}}, {"created_by": user["id"]}]}]}
+        sees_all, late_by = await _sees_all(user), []
+        if sees_all:
+            late: Dict[str, Dict[str, Any]] = {}
+            async for x in db.website_leads.find(q({"follow_up_on": {"$lt": today, "$nin": [None, ""]}}), {"assigned_to": 1, "assigned_to_name": 1}):
+                w = late.setdefault(x.get("assigned_to") or "", {"id": x.get("assigned_to") or "none", "name": x.get("assigned_to_name") or "Nobody yet", "count": 0})
+                w["count"] += 1
+            late_by = sorted(late.values(), key=lambda w: -w["count"])
         return {
+            "late_by": late_by, "nobody": await db.website_leads.count_documents(q({"assigned_to": {"$in": [None, ""]}})),
             "open": await db.website_leads.count_documents(open_q),
             "new": await db.website_leads.count_documents({"$and": [base or {}, {"status": "new"}]}),
             "due_today": await db.website_leads.count_documents(q({"follow_up_on": today})),
@@ -542,7 +610,7 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
         if not phone:
             raise HTTPException(status_code=400, detail="Enter a 10-digit mobile number")
         name = _clean(body.name, 80)
-        location_id = body.location_id or user.get("default_location_id")
+        location_id = body.location_id or user.get("branch_id")
         if location_id and not location_allowed(user, location_id):
             raise HTTPException(status_code=403, detail="You can only add leads for your own branch")
         if not body.allow_duplicate:
@@ -556,6 +624,8 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
         owner = await _person(body.assigned_to) if body.assigned_to else {"id": user["id"], "name": user.get("name") or user.get("email")}
         fu_on = _date(body.follow_up_on, "follow-up date")
         fu_at = _time(body.follow_up_at) if fu_on else None
+        if not fu_on and (await follow_ups.settings(db))["required"]:
+            fu_on = await follow_ups.first_day(db)
         now = _iso()
         by = user.get("name") or user.get("email") or "Someone"
         channel = _choice(body.channel, CHANNELS, "sources", "phone")
@@ -678,6 +748,8 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
         if body.follow_up_on is not None and status not in CLOSED:
             # a date is always sent with its time (none = morning); the note stays unless a new one is sent
             d = _date(body.follow_up_on, "follow-up date")
+            if not d and (await follow_ups.settings(db))["required"]:
+                raise HTTPException(status_code=400, detail=NEXT_DAY)
             t = _time(body.follow_up_at) if d else None
             n = (_clean(body.follow_up_note, 200) if body.follow_up_note is not None else (lead.get("follow_up_note") or "")) if d else ""
             if (d, t, n) != (lead.get("follow_up_on") or None, lead.get("follow_up_at") or None, lead.get("follow_up_note") or ""):
@@ -708,6 +780,8 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
         fresh = await db.website_leads.find_one({"_id": lead["_id"]})
         if {"follow_up_on", "follow_up_at", "follow_up_note", "status", "assigned_to"} & set(changed):
             await _remind(fresh)
+            if await follow_ups.give_day(db, fresh, "Open again"):          # it was closed, and closed leads have no day
+                fresh = await db.website_leads.find_one({"_id": lead["_id"]})
         if "assigned_to" in changed:
             await _tell_new_owner(fresh, user)
             await db.material_quotes.update_many({"lead_id": lead_id}, {"$set": {"lead_owner": fresh.get("assigned_to") or None}})
@@ -746,8 +820,13 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
         if body.type == "visit" and lead.get("status") in ("new", "contacted"):
             upd["status"] = "site_visit"
         log = [entry]
-        if lead.get("status") not in CLOSED:
+        lost = _clean(body.lost_reason, 200) if body.lost_reason and lead.get("status") not in CLOSED else ""
+        if lost:
+            upd.update({"status": "lost", "lost_reason": lost, "closed_at": now, "follow_up_on": None, "follow_up_at": None, "follow_up_note": ""})
+        elif lead.get("status") not in CLOSED:
             d = _date(body.follow_up_on, "follow-up date")
+            if not d and body.type != "note" and (await follow_ups.settings(db))["required"] and str(lead.get("follow_up_on") or "") <= today_ist():
+                raise HTTPException(status_code=400, detail=NEXT_DAY)
             if d:
                 t = _time(body.follow_up_at)
                 n = _clean(body.follow_up_note, 200)
@@ -757,7 +836,7 @@ def create_router(db, get_current_user, get_permissions, check_module_permission
             elif body.done and body.type != "note" and lead.get("follow_up_on") and lead["follow_up_on"] <= today_ist():
                 upd.update({"follow_up_on": None, "follow_up_at": None, "follow_up_note": ""})
         if "status" in upd:
-            log.append({"at": now, "by": by, "by_id": user["id"], "type": "status", "text": f"Moved to {STATUSES[upd['status']]}"})
+            log.append({"at": now, "by": by, "by_id": user["id"], "type": "status", "text": f"Moved to {STATUSES[upd['status']]}" + (f": {lost}" if lost else "")})
         took = not lead.get("assigned_to")
         if took:   # whoever calls an unowned lead takes it
             upd.update({"assigned_to": user["id"], "assigned_to_name": by})

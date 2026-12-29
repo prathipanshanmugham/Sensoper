@@ -23,7 +23,9 @@ from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 from locations import location_scope_filter, location_allowed
 from gst_state import clean_gstin, is_inter_state
+import serials
 import stock
+import twice
 from dates import add_months, today_ist
 from guard import not_twice
 
@@ -93,6 +95,7 @@ class SaleCreate(BaseModel):
     lead_source_campaign: Optional[str] = None
     location_id: Optional[str] = None
     material_quote_id: Optional[str] = None   # the sale is made from this material quotation (it becomes Sold)
+    anyway: bool = False                      # the same customer was billed the same amount, and this is another sale (twice.py)
 
 
 class SaleUpdate(BaseModel):
@@ -119,6 +122,7 @@ class SalePaymentAdd(BaseModel):
     reference: Optional[str] = None
     notes: str = ""
     paid_on: Optional[str] = None
+    anyway: bool = False
 
 
 class SaleReturn(BaseModel):
@@ -361,8 +365,9 @@ async def record_sale_payment(db, sale: dict, payment: dict) -> dict:
         raise HTTPException(400, f"₹{amount:,.2f} is more than the ₹{max(due, 0):,.2f} still due on this sale")
     pid = secrets.token_hex(4)
     new_p = {"id": pid, "mode": mode, "amount": _round(amount), "reference": payment.get("reference"), "notes": str(payment.get("notes") or "").strip()[:500], "paid_on": day, "date": day,
-             "recorded_at": datetime.now(timezone.utc).isoformat(), "received_by": payment.get("received_by"), "received_by_name": payment.get("received_by_name")}
-    async with not_twice(db, f"pay:sale:{sale['_id']}:{new_p['amount']}:{mode}:{day}", "This payment"):
+             "recorded_at": datetime.now(timezone.utc).isoformat(), "received_by": payment.get("received_by"), "received_by_name": payment.get("received_by_name"),
+             **{k: payment[k] for k in ("repeat_ok", "odoo_payment") if payment.get(k)}}
+    async with not_twice(db, f"pay:sale:{sale['_id']}:{new_p['amount']}:{mode}:{day}", "This payment", again=bool(payment.get("repeat_ok"))):
         out = await settle_sale(db, sale, [*(sale.get("payments") or []), new_p])
     return {**out, "id": str(sale["_id"]), "payment_id": pid}
 
@@ -384,6 +389,7 @@ async def _restore_stock(db, sale_lines, sale_id, user):
     for r in rows:
         await stock.put(db, {r["item"]: r["qty"]})
     await stock.log(db, rows, user)
+    await serials.sale_undone(db, user or {}, sale_id)
 
 
 def _split_gst(taxable_lines, customer_state, company_state, customer_gstin=None, company_gstin=None):
@@ -454,7 +460,7 @@ async def make_sale(db, user: dict, payload: "SaleCreate", company_profile_fn=No
     # Compute lines (stock cost first, so the margin is real)
     lines = _price_lines(await _with_costs(db, raw_lines), payload.discount_amount or 0)
 
-    location_id = payload.location_id or user.get("default_location_id")
+    location_id = payload.location_id or user.get("branch_id")
     if not location_allowed(user, location_id):
         raise HTTPException(403, "You can only record sales for your own branch")
 
@@ -487,11 +493,12 @@ async def make_sale(db, user: dict, payload: "SaleCreate", company_profile_fn=No
         if quote.get("status") == "converted":
             raise HTTPException(400, f"Quotation {quote.get('number')} is already sold. Invoice {quote.get('invoice_number')}")
 
+    await twice.sale(db, payload.customer.model_dump(), grand_total, payload.anyway or bool(quote))
     # Check stock before the invoice number is taken, so a refused sale doesn't leave a gap in the series
     await stock.needed(db, lines, payload.override_negative_stock)
     # one bill per press of the button: a quotation is billed once, and the same counter sale isn't saved twice by a double click
     key = f"sale:quote:{payload.material_quote_id}" if quote else f"sale:{user.get('id')}:{(payload.customer.phone or payload.customer.name or '').strip()}:{grand_total}:{len(lines)}"
-    async with not_twice(db, key, "This sale", 120 if quote else 12):
+    async with not_twice(db, key, "This sale", 120 if quote else 12, again=payload.anyway and not quote):
         return await _save_sale(db, user, payload, lines, t, payments, payment_status, amount_paid, location_id, quote)
 
 
@@ -548,6 +555,7 @@ async def _save_sale(db, user, payload, lines, t, payments, payment_status, amou
         "material_quote_id": payload.material_quote_id if quote else None,
         "material_quote_number": quote.get("number") if quote else None,
         "created_at": now, "updated_at": now,
+        **({"repeat_ok": True} if payload.anyway else {}),
     }
 
     r = await db.sales.insert_one(doc)
@@ -627,6 +635,7 @@ async def upsert_odoo_sale(db, quote: dict) -> Optional[str]:
         "source": "odoo", "odoo": {"model": "sale.order", "id": oid, "state": odoo.get("state")}, "updated_at": now,
     }
     if existing:
+        doc["location_id"] = doc["location_id"] or existing.get("location_id")          # a branch given here stays when Odoo has none
         same = all(existing.get(k) == v for k, v in doc.items() if k != "updated_at")
         if not same:
             await db.sales.update_one({"_id": existing["_id"]}, {"$set": doc})
@@ -756,7 +765,8 @@ def create_router(db, get_current_user, require_role, generate_pdf=None, company
             raise HTTPException(status_code=403, detail="Permission denied: module_direct_sales.edit")
         sale = await _sale_for(user, sale_id)
         _not_from_odoo(sale)
-        return await record_sale_payment(db, sale, {**payload.model_dump(), "received_by": user.get("id"), "received_by_name": user.get("name")})
+        await twice.receipt(db, payload.amount, payload.paid_on, (sale.get("customer") or {}).get("name"), payload.reference, payload.anyway)
+        return await record_sale_payment(db, sale, {**payload.model_dump(exclude={"anyway"}), "repeat_ok": payload.anyway, "received_by": user.get("id"), "received_by_name": user.get("name")})
 
     @router.post("/{sale_id}/return")
     async def return_sale(sale_id: str, payload: SaleReturn, request: Request):

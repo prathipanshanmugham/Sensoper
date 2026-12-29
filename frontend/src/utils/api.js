@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { confirmAction } from '../components/kit/confirm';
 
 const API_URL = process.env.REACT_APP_BACKEND_URL;
 
@@ -15,6 +16,34 @@ api.interceptors.response.use((r) => {
   if (/^(post|put|patch|delete)$/i.test(r.config?.method || '') && typeof window !== 'undefined') window.dispatchEvent(new Event('sensoper:saved'));
   return r;
 });
+
+// "This looks like one that is entered already" (backend/twice.py): every form asks the same question, and the answer yes sends
+// the same request again with `anyway` (or with the Odoo order it is).
+api.interceptors.response.use(undefined, async (error) => {
+  const d = error.response?.data, config = error.config;
+  if (d?.code !== 'looks_repeated' || !config || config.askedAlready) throw error;
+  const yes = await confirmAction({ title: d.title, items: d.same, confirmLabel: d.save, cancelLabel: 'Don’t save' });
+  if (!yes) { d.detail = 'Not saved. It is entered already.'; throw error; }
+  let body = config.data;
+  if (typeof body === 'string') { try { body = JSON.parse(body); } catch { throw error; } }
+  return api.request({ ...config, askedAlready: true, data: { ...body, ...d.send } });
+});
+
+// What a project really cost (backend/project_costs.py)
+export const projectCostsAPI = {
+  actual: (id) => api.get(`/projects/${id}/actual-cost`),
+  site: (id) => api.get(`/projects/${id}/site-costs`),
+  settings: (data) => api.put('/project-costs/settings', data)
+};
+
+// Odoo against what is entered here (backend/odoo_match.py)
+export const odooMatchAPI = {
+  look: (params) => api.get('/odoo-match', { params }),
+  decide: (data) => api.post('/odoo-match/decide', data),
+  addDue: (bill) => api.post('/odoo-match/add-due', { bill }),
+  recordPayment: (payment, here) => api.post('/odoo-match/record-payment', { payment, here }),
+  settings: (data) => api.put('/odoo-match/settings', data)
+};
 
 export const syncAPI = { version: () => api.get('/sync/version') };
 
@@ -45,6 +74,7 @@ export const inboxAPI = {
 
 // Projects API
 export const projectsAPI = {
+  materialUse: (id) => api.get(`/projects/${id}/material-use`),            // each material: quoted against taken
   getAll: (status = null) => api.get('/projects', { params: status ? { status } : {} }),
   getOne: (id) => api.get(`/projects/${id}`),
   inverterPassword: (id) => api.get(`/projects/${id}/inverter-password`),
@@ -233,6 +263,19 @@ export const deliveriesAPI = {
 };
 
 // Brand Returns
+// Serial numbers of panels, inverters and batteries (backend/serials.py)
+export const serialsAPI = {
+  list: (params) => api.get('/serials', { params }),
+  missing: () => api.get('/serials/missing'),
+  at: (place, ref) => api.get(`/serials/at/${place}/${ref}`),
+  enter: (data) => api.post('/serials', data),               // { serials, place, ref, item_id | name + kind, dcr }
+  skip: (place, ref) => api.post('/serials/skip', { place, ref }),
+  get: (id) => api.get(`/serials/${id}`),
+  change: (id, data) => api.put(`/serials/${id}`, data),
+  claim: (id, data) => api.post(`/serials/${id}/claim`, data),
+  remove: (id) => api.delete(`/serials/${id}`)
+};
+
 export const returnsAPI = {
   create: (data) => api.post('/returns', data),
   list: (params = {}) => api.get('/returns', { params }),
@@ -354,7 +397,11 @@ export const salesAPI = {
 // Subsidy tracking + analytics (Iter 39 Change 2c)
 export const subsidyAPI = {
   get: (project_id) => api.get(`/subsidy/tracking/${project_id}`),
-  upsert: (data) => api.post('/subsidy/tracking', data)
+  upsert: (data) => api.post('/subsidy/tracking', data),
+  board: (params) => api.get('/subsidy/board', { params }),
+  step: (data) => api.post('/subsidy/step', data),               // { project_id, step, day, undo, application_number, amount, record_payment, note }
+  note: (data) => api.post('/subsidy/note', data),               // { project_id, note, look_on, rejected }
+  settings: (data) => api.put('/subsidy/settings', data)
 };
 
 export const healthAPI = {
@@ -496,6 +543,7 @@ export const accountsAPI = {
   update: (id, data) => api.put(`/accounts/${id}`, data),
   delete: (id) => api.delete(`/accounts/${id}`),
   cashBook: (wallet = 'cash') => api.get('/accounts/cash-book', { params: { wallet } }),
+  ways: () => api.get('/accounts/ways'),                                   // { overdraft: true } when payments can go through one
   overview: (params = {}) => api.get('/accounts/overview', { params }),
   moneyIn: (params = {}) => api.get('/accounts/money-in', { params }),
   moneyOut: (params = {}) => api.get('/accounts/money-out', { params }),
@@ -504,6 +552,36 @@ export const accountsAPI = {
   receive: (data) => api.post('/accounts/receive', data),                 // { against: credit|sale|project|amc|other, id, amount, mode, paid_on, reference, notes, payer, category }
   voidReceipt: (data) => api.post('/accounts/receipts/void', data),       // { kind, id, item, reason }
   toReceipt: (id, data) => api.post(`/accounts/${id}/to-receipt`, data)
+};
+
+// Asking customers for the money they owe
+export const collectAPI = {
+  list: (params = {}) => api.get('/accounts/collect', { params }),
+  customer: (key) => api.get('/accounts/collect/customer', { params: { key } }),
+  said: (data) => api.post('/accounts/collect/said', data),               // { key, how, said, text, promise_amount, promise_on, next_on }
+  remove: (id) => api.delete(`/accounts/collect/said/${id}`)
+};
+
+// WhatsApp: the chats of the company's number, the reminders that go by themselves, and the link (admins)
+export const whatsappAPI = {
+  state: () => api.get('/whatsapp/state'),
+  chats: (params = {}) => api.get('/whatsapp/chats', { params }),
+  chat: (phone, before) => api.get(`/whatsapp/chats/${phone}`, { params: before ? { before } : {} }),
+  seen: (phone) => api.post(`/whatsapp/chats/${phone}/seen`),
+  send: (phone, data) => api.post(`/whatsapp/chats/${phone}/send`, data),               // { text, due_key } or { template, language, params }
+  sendFile: (phone, file, caption = '') => { const f = new FormData(); f.append('file', file); f.append('caption', caption); return api.post(`/whatsapp/chats/${phone}/file`, f, { headers: { 'Content-Type': 'multipart/form-data' } }); },
+  change: (phone, data) => api.put(`/whatsapp/chats/${phone}`, data),
+  makeLead: (phone) => api.post(`/whatsapp/chats/${phone}/lead`),
+  fileUrl: (id) => `${API_URL}/api/whatsapp/file?id=${encodeURIComponent(id)}`,
+  messages: () => api.get('/whatsapp/messages'),
+  reminders: () => api.get('/whatsapp/reminders'),
+  setReminders: (data) => api.put('/whatsapp/reminders', data),
+  sendReminders: () => api.post('/whatsapp/reminders/send'),
+  connection: () => api.get('/whatsapp/connection'),
+  link: (data) => api.put('/whatsapp/connection', data),
+  unlink: () => api.delete('/whatsapp/connection'),
+  oldChats: () => api.post('/whatsapp/connection/old-chats'),
+  askApproval: () => api.post('/whatsapp/connection/approval')
 };
 
 // Data check (admins): older records that make the figures wrong
@@ -801,6 +879,16 @@ export const calendarAPI = {
   remove: (id) => api.delete(`/calendar/events/${id}`)
 };
 
+// The owner's pages: each branch, each person, each day (backend/routes/owner_reports.py)
+export const ownerAPI = {
+  branches: (params = {}) => api.get('/branch-profit', { params }),
+  team: (params = {}) => api.get('/performance', { params }),
+  person: (id, params = {}) => api.get(`/performance/${id}`, { params }),
+  day: (date) => api.get('/daily-summary', { params: date ? { date } : {} }),
+  dayAgain: (date) => api.post(`/daily-summary/${date}/again`),
+  daySettings: (data) => api.put('/daily-summary/settings', data)
+};
+
 // Employee Performance manual scores (Iter 44 Batch C)
 export const employeeScoresAPI = {
   list: (params = {}) => api.get('/employee-scores', { params }),
@@ -1017,6 +1105,8 @@ export const crmAPI = {
   create: (data) => api.post('/crm/leads', data),
   update: (id, data) => api.put(`/crm/leads/${id}`, data),
   log: (id, data) => api.post(`/crm/leads/${id}/activity`, data),
+  spread: (data) => api.post('/crm/follow-ups/spread', data),
+  rules: (data) => api.put('/crm/follow-ups/rules', data),
   remove: (id) => api.delete(`/crm/leads/${id}`)
 };
 

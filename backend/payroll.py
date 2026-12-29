@@ -53,6 +53,7 @@ POLICY_KINDS = ("group_health", "personal_accident", "term_life", "other")
 COVERS = ("self", "self_spouse", "family", "family_parents")
 CLAIM_STATUS = ("filed", "approved", "settled", "rejected")
 PAY_MODES = ("bank", "cash", "cheque", "upi")
+PAID_FROM = PAY_MODES + ("od",)          # the month's salaries can also go out of the overdraft account
 DEFAULT_SETTINGS: Dict[str, Any] = {
     "employer_name": "",
     "pay_days": "calendar",              # calendar (days in the month) | fixed_26 | fixed_30
@@ -1597,7 +1598,7 @@ def create_router(db, get_current_user, create_audit_log, get_permissions,
         line = next((l for l in r.get("lines") or [] if l["user_id"] == user_id), None)
         if r["status"] != "paid" or not line or not line.get("hold"):
             raise HTTPException(status_code=400, detail="This salary isn't on hold")
-        one = {"user_id": user_id, "name": line["name"], "amount": line["net"], "paid_on": _past(body.paid_on), "mode": body.mode if body.mode in PAY_MODES else "bank", "reference": _clean_text(body.reference, 100), "by": user["name"], "at": notify.now_utc().isoformat()}
+        one = {"user_id": user_id, "name": line["name"], "amount": line["net"], "paid_on": _past(body.paid_on), "mode": body.mode if body.mode in PAID_FROM else "bank", "reference": _clean_text(body.reference, 100), "by": user["name"], "at": notify.now_utc().isoformat()}
         done = await db.payroll_runs.update_one({"_id": r["_id"], "lines": {"$elemMatch": {"user_id": user_id, "hold": True}}}, {"$set": {"lines.$.hold": False, "lines.$.released_on": one["paid_on"]}, "$push": {"released": one}})
         if not done.modified_count:
             raise HTTPException(status_code=409, detail="Someone just paid it")
@@ -1641,7 +1642,7 @@ def create_router(db, get_current_user, create_audit_log, get_permissions,
             if not l.get("hold"):
                 await _recover(l, month)
         await db.pay_extras.update_many({"run_month": month, "status": "in_payroll"}, {"$set": {"status": "paid", "paid_on": paid_on}})
-        upd = {"status": "paid", "paid_on": paid_on, "paid_mode": body.mode if body.mode in PAY_MODES else "bank", "paid_reference": _clean_text(body.reference, 100), "paid_by": user["name"]}
+        upd = {"status": "paid", "paid_on": paid_on, "paid_mode": body.mode if body.mode in PAID_FROM else "bank", "paid_reference": _clean_text(body.reference, 100), "paid_by": user["name"]}
         await db.payroll_runs.update_one({"_id": r["_id"]}, {"$set": upd})
         paid_ids = [l["user_id"] for l in r["lines"] if not l.get("hold")]
         await notify.plan(db, kind="payslip", source_type="payroll_run", source_id=month, user_ids=paid_ids, tag="paid",

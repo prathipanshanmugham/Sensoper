@@ -60,10 +60,11 @@ export default function DirectSalesPage() {
 
   const rows = useMemo(() => {
     const q = find.trim().toLowerCase();
-    return (sales || []).filter((s) => (show === 'all' || (show === 'back' ? ['returned', 'cancelled'].includes(s.status) || s.part_returned : s.source !== 'odoo' && (s.balance_due || 0) >= 1 && !['returned', 'cancelled'].includes(s.status)))
+    return (sales || []).filter((s) => (show === 'all' || (show === 'back' ? ['returned', 'cancelled'].includes(s.status) || s.part_returned : s.source === 'odoo' ? s.odoo_bill?.left >= 1 : (s.balance_due || 0) >= 1 && !['returned', 'cancelled'].includes(s.status)))
       && (!q || `${s.customer?.name} ${s.customer?.phone || ''} ${s.invoice_number} ${(s.lines || []).map((l) => l.name).join(' ')}`.toLowerCase().includes(q)));
   }, [sales, find, show]);
   const due = (sales || []).filter((s) => s.source !== 'odoo' && !['returned', 'cancelled'].includes(s.status)).reduce((t, s) => t + ((s.balance_due || 0) >= 1 ? s.balance_due : 0), 0);
+  const inOdoo = (sales || []).reduce((t, s) => t + (s.source === 'odoo' && s.odoo_bill?.left >= 1 ? s.odoo_bill.left : 0), 0);
   const known = sum ? Math.max(sum.total_net - sum.unknown_cost_value, 0) : 0;
   return (
     <div className="mx-auto max-w-6xl space-y-4 px-4 py-5" data-testid="sales-page">
@@ -75,7 +76,7 @@ export default function DirectSalesPage() {
       {!sales || !sum ? <Loading /> : <>
         <Tiles>
           <Tile label="Sold, with GST" value={money(Math.round(sum.total_revenue))} sub={`${sum.sale_count} ${sum.sale_count === 1 ? 'bill' : 'bills'}, ${money(Math.round(sum.total_net))} before GST`} testid="tile-sold" />
-          <Tile label="Still to collect" value={money(Math.round(due))} sub={due ? 'See who under “Not fully paid”' : 'Every bill is paid'} onClick={() => { setTab('sales'); setShow('due'); }} testid="tile-due" />
+          <Tile label="Still to collect" value={money(Math.round(due))} sub={inOdoo >= 1 ? `and ${money(Math.round(inOdoo))} on Odoo’s invoices` : due ? 'See who under “Not fully paid”' : 'Every bill is paid'} onClick={() => { setTab('sales'); setShow('due'); }} testid="tile-due" />
           {can('module_pricelist') && <Tile label="Profit" value={sum.margin_pct == null ? '—' : money(Math.round(sum.total_margin))} sub={sum.margin_pct == null ? 'No item has a cost yet' : `${sum.margin_pct}% of ${money(Math.round(known))}${sum.unknown_cost_value > 1 ? `. No cost for ${money(Math.round(sum.unknown_cost_value))}` : ''}`} testid="tile-profit" />}
           <Tile label="Average bill" value={money(Math.round(sum.avg_ticket))} sub={`${qty(sum.total_units)} units sold`} testid="tile-average" />
         </Tiles>
