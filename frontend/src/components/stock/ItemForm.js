@@ -8,6 +8,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '
 import { Field, box, errText, inputCls } from '../kit/PageBits';
 import { money, num } from '../accounts/bits';
 import PhotoStrip from '../PhotoStrip';
+import { hsnProblem, rateHint, suggestHsn } from '../../lib/gst';
 import { isPanel } from '../../lib/stockItem';
 
 const BLANK = { name: '', sku_code: '', category: '', location_id: '', zone: '', aisle: '', shelf: '', rack: '', bin_location: '', quantity: '', quantity_reason: '', unit_price: '', gst_percentage: '', margin_pct: '', hsn_code: '', supplier: '', brand_id: '', reorder_level: '', wattage: '', is_service: false, active: true, photos: [], image_url: '', qc_checklist: [], dcr: '', warranty: '', power_warranty: '' };
@@ -27,6 +28,7 @@ export default function ItemForm({ open, item = null, categories, locations, bra
   }, [open, item, categories]);
   const set = (k) => (e) => setF((x) => ({ ...x, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value }));
   const panel = isPanel(f.category), numbered = panel || /inverter|batter/i.test(f.category), moved = !!item && num(f.quantity) !== num(item.quantity) && f.quantity !== '';
+  const tax = rateHint({ pct: f.gst_percentage, hsn: f.hsn_code, category: f.category, service: f.is_service }), hsnBad = hsnProblem(f.hsn_code);
   const cost = num(f.unit_price), margin = num(f.margin_pct), gst = num(f.gst_percentage);
   const sell = cost > 0 ? cost * (1 + (margin || 0) / 100) : 0;
   const addCheck = () => { const v = check.trim(); if (v) { setF((x) => ({ ...x, qc_checklist: [...x.qc_checklist, v] })); setCheck(''); } };
@@ -67,6 +69,7 @@ export default function ItemForm({ open, item = null, categories, locations, bra
               <Field label="Margin %"><input type="number" step="any" inputMode="decimal" value={f.margin_pct} onChange={set('margin_pct')} className={inputCls} data-testid="item-margin-input" /></Field>
               <Field label="GST %"><input type="number" min="0" step="any" inputMode="decimal" value={f.gst_percentage} onChange={set('gst_percentage')} className={inputCls} data-testid="item-gst-input" /></Field>
             </div>
+            {tax && <p className={`text-xs ${tax.bad ? 'text-amber-800' : 'text-slate-500'}`} data-testid="item-gst-hint">{tax.text}</p>}
             <p className="text-sm text-slate-700" data-testid="item-sells-for">{cost > 0 ? <>Sells for <b className="font-semibold">{money(Math.round(sell * 100) / 100)}</b>{gst >= 0 ? <> + GST = <b className="font-semibold">{money(Math.round(sell * (1 + gst / 100) * 100) / 100)}</b></> : ' before GST'}{f.margin_pct === '' ? ', without a margin' : ''}.{margin < 0 && <span className="mt-1 block text-rose-700">That is {money(Math.round((cost - sell) * 100) / 100)} below its cost. If the cost was typed with GST in it, take the GST off instead.</span>}</> : 'The selling price is worked out from these.'}</p>
           </div>
           {!f.is_service && <div className="grid grid-cols-2 gap-3">
@@ -79,7 +82,7 @@ export default function ItemForm({ open, item = null, categories, locations, bra
           {more && <div className="space-y-4">
             {!f.is_service && <div className="grid grid-cols-5 gap-2">{PLACES.map(([k, l]) => <label key={k}><span className="mb-0.5 block text-[11px] text-slate-500">{l}</span><input value={f[k]} onChange={(e) => setF((x) => ({ ...x, [k]: e.target.value.toUpperCase() }))} className={box('h-10 px-1 text-center')} data-testid={`item-${k}-input`} /></label>)}</div>}
             <div className="grid grid-cols-2 gap-3">
-              <Field label="HSN code"><input value={f.hsn_code} maxLength={10} onChange={set('hsn_code')} className={inputCls} data-testid="item-hsn-input" /></Field>
+              <Field label="HSN code" hint={hsnBad || (!f.hsn_code && suggestHsn(f.category, f.is_service) ? `Usually ${suggestHsn(f.category, f.is_service)}` : undefined)}><input value={f.hsn_code} maxLength={10} onChange={set('hsn_code')} className={inputCls} data-testid="item-hsn-input" /></Field>
               <Field label="Brand"><select value={f.brand_id} onChange={set('brand_id')} className={inputCls} data-testid="item-brand-select"><option value="">No brand</option>{brands.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select></Field>
               <Field label="Usual supplier"><input value={f.supplier} onChange={set('supplier')} className={inputCls} data-testid="item-supplier-input" /></Field>
               {locations.length > 0 && <Field label="Branch"><select value={f.location_id} onChange={set('location_id')} className={inputCls} data-testid="item-location-select"><option value="">Every branch sees it</option>{locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</select></Field>}

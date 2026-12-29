@@ -1,7 +1,7 @@
 /* Accounts → GST: worked out from sales, project invoices and purchases, month by month. Manual entries cover older bills. */
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Loader2, Pencil, Trash2 } from 'lucide-react';
+import { ChevronRight, Loader2, Pencil, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { accountsAPI } from '../../utils/api';
 import { useAuth } from '../../contexts/AuthContext';
@@ -65,7 +65,8 @@ export default function Gst({ refresh, onPaid, onChanged }) {
         </div>
         <Can module="module_credits" action="create"><div className="flex gap-2"><Button variant="outline" className="h-10" onClick={() => setForm({})} data-testid="gst-add">Add a missing bill</Button><Button variant="outline" className="h-10" onClick={onPaid} data-testid="gst-pay">GST paid</Button></div></Can>
       </div>
-      {missing > 0 && <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950">{missing} {missing === 1 ? 'purchase order has' : 'purchase orders have'} no GST rate, so the GST in {missing === 1 ? 'it' : 'them'} isn’t claimed here. <Link to="/dashboard/purchase-inbound" className="font-medium underline">Add the rates on the orders</Link></p>}
+      {d.to_fix > 0 && <Link to="/dashboard/data-check?group=gst" className="flex items-center gap-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-sm text-amber-950 hover:border-amber-300" data-testid="gst-to-fix"><span className="flex-1">{d.to_fix} thing{d.to_fix === 1 ? '' : 's'} about GST to put right: missing rates or codes, rates that have ended, wrong GSTINs.</span><ChevronRight className="h-4 w-4 shrink-0" /></Link>}
+      {missing > 0 && !(d.to_fix > 0) && <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950">{missing} {missing === 1 ? 'purchase order has' : 'purchase orders have'} no GST rate, so the GST in {missing === 1 ? 'it' : 'them'} isn’t claimed here. <Link to="/dashboard/purchase-inbound" className="font-medium underline">Add the rates on the orders</Link></p>}
       <Card title="Month by month" sub="Worked out from the bills in the system. Your accountant’s return is the final word." className="overflow-hidden">
         <div className="-mx-3 overflow-x-auto sm:-mx-4"><table className="w-full min-w-[560px] text-sm">
           <thead><tr className="border-b border-slate-200 text-left text-xs text-slate-500">{['Month', 'On sales', 'On purchases', 'To pay', 'Paid'].map((h, i) => <th key={h} className={`px-4 py-2 font-medium ${i ? 'text-right' : ''}`}>{h}</th>)}</tr></thead>

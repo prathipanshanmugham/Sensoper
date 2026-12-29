@@ -8,6 +8,7 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
+import gst_check
 import money
 import odoo_match
 import project_costs
@@ -342,7 +343,7 @@ async def accounts_dues(request: Request, location_id: Optional[str] = None):
 @router.get("/accounts/gst")
 async def accounts_gst(request: Request, location_id: Optional[str] = None, months: int = 6):
     user = await _reader(request)
-    return {"months": await gst_months(db, location_scope_filter(user, location_id), min(max(months, 1), 24)), "fy": fy_start(today_ist()).isoformat()}
+    return {"months": await gst_months(db, location_scope_filter(user, location_id), min(max(months, 1), 24)), "fy": fy_start(today_ist()).isoformat(), "to_fix": await gst_check.count(db) if user["role"] == "admin" else 0}
 
 
 @router.get("/accounts/cash-book")

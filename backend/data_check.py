@@ -15,6 +15,7 @@ from fastapi import HTTPException
 
 import categories
 import money
+import gst_check
 import project_costs
 import serials
 import twice
@@ -425,6 +426,14 @@ CHECKS = [
     Check("no_cost", "costs", "Items without a cost", "Their profit and stock value can't be worked out. Older sales of the item get this cost too.", no_cost, _fix_no_cost, {"kind": "amount", "label": "Save cost", "hint": "Cost of one, before GST"}),
     Check("below_cost", "costs", "Items that sell for less than they cost", "Their margin is below zero, so every sale of them loses money. Correct the cost or the margin.", below_cost),
     Check("same_purchase", "costs", "The same purchase here and in Odoo", "Spending would count it twice.", same_purchase, _fix_same, {"kind": "button", "label": "Same purchase", "all": True}, _ok_same),
+    Check("gst_item_rate", "gst", "Items without a GST rate", "Quotations and bills can't work out the tax on them.", gst_check.item_rate, gst_check.fix_rate, {"kind": "option", "label": "Set the rate", "many": "Set the usual rates", "all": True}),
+    Check("gst_item_old", "gst", "Items at a rate that isn't there any more", "12% and 28% ended on 22 September 2025. Bills made with them are wrong.", gst_check.item_rate_old, gst_check.fix_rate, {"kind": "option", "label": "Set the rate", "many": "Set the usual rates", "all": True}),
+    Check("gst_item_code", "gst", "Rates that don't fit the HSN code", "One of the two is probably wrong. Ask the accountant when you aren't sure.", gst_check.item_rate_code, gst_check.fix_rate, {"kind": "option", "label": "Set the rate"}),
+    Check("gst_item_hsn", "gst", "Items without a proper HSN code", "Bills to a business must print it.", gst_check.item_hsn, gst_check.fix_hsn, {"kind": "option", "label": "Use this code", "many": "Use the codes suggested", "all": True}),
+    Check("gst_purchases", "gst", "Purchases whose GST can't be claimed", "They have no GST rate, or one that has ended.", gst_check.purchases),
+    Check("gst_bills", "gst", "Bills with something wrong in the tax", "A line without GST, a rate that has ended, or CGST and SGST where IGST belongs.", gst_check.bills),
+    Check("gst_numbers", "gst", "GSTINs that are missing or mistyped", "Input credit is lost when the number on a bill is wrong.", gst_check.gstins),
+    Check("gst_odoo", "gst", "Bills in Odoo without GST", "They are matched here as they are, so correct them in Odoo.", gst_check.in_odoo),
     Check("project_price", "projects", "Won projects without a full price or GST", "Their GST invoice can't be made and the sales figures are too low.", project_price_missing),
     Check("ndcr_subsidy", "projects", "NDCR panels where a subsidy was promised", "PM Surya Ghar and PM-KUSUM pay only for DCR panels. Mark the panels right, or take the subsidy out.", ndcr_subsidy),
     Check("project_size", "projects", "Won projects without a system size", "The kW figures leave them out.", project_size_missing),

@@ -5,6 +5,7 @@ import { ChevronDown, FileSpreadsheet, Loader2, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { salesAPI } from '../../utils/api';
 import { num, priceIt } from '../../utils/quoteMath';
+import { gstinProblem, rateProblem } from '../../lib/gst';
 import { INDIA_STATES, isInterState } from '../../lib/indiaStates';
 import { CHANNELS } from '../../lib/channels';
 import { useAuth } from '../../contexts/AuthContext';
@@ -115,10 +116,11 @@ export default function SaleForm({ open, sale = null, quote = null, items, locat
                 const free = it && !it.is_service ? num(it.quantity) + (had[it.id] || 0) : null;
                 const short = free != null && num(l.quantity) > free;
                 const net = num(l.unit_price) * (1 - num(l.discount_pct) / 100);
+                const taxNote = rateProblem(l.gst_percentage) || (it && it.gst_percentage == null && num(l.gst_percentage) === 18 ? 'The item has no GST rate: check the 18%' : num(l.gst_percentage, -1) === 0 ? 'No GST on it' : '');
                 const below = seesCost && it && num(it.unit_price) > 0 && net > 0 && net < num(it.unit_price) - 0.005;
                 return (
                   <li key={i} className="grid grid-cols-4 gap-2 py-2.5 sm:grid-cols-[1fr_4.5rem_6.5rem_4rem_4rem_5.5rem_2rem] sm:items-center" data-testid={`sale-line-${i}`}>
-                    <div className="col-span-3 min-w-0 self-center sm:col-span-1"><p className="line-clamp-2 text-sm font-medium text-slate-900">{l.name}</p>{(short || below) && <p className="mt-0.5 flex flex-wrap gap-1">{short && <Chip tone="red">{free > 0 ? `Only ${qty(free)} in stock` : 'None in stock'}</Chip>}{below && <Chip tone="amber">Below cost {money(it.unit_price)}</Chip>}</p>}</div>
+                    <div className="col-span-3 min-w-0 self-center sm:col-span-1"><p className="line-clamp-2 text-sm font-medium text-slate-900">{l.name}</p>{(short || below || taxNote) && <p className="mt-0.5 flex flex-wrap gap-1">{taxNote && <Chip tone="amber">{taxNote}</Chip>}{short && <Chip tone="red">{free > 0 ? `Only ${qty(free)} in stock` : 'None in stock'}</Chip>}{below && <Chip tone="amber">Below cost {money(it.unit_price)}</Chip>}</p>}</div>
                     <Button variant="ghost" size="icon" className="h-9 w-9 justify-self-end text-slate-400 sm:order-last" aria-label={`Remove ${l.name}`} onClick={() => setLines((ls) => ls.filter((_, n) => n !== i))}><Trash2 className="h-4 w-4" /></Button>
                     {[['quantity', 'Qty'], ['unit_price', 'Price'], ['discount_pct', 'Disc. %'], ['gst_percentage', 'GST %']].map(([k, label]) => <label key={k}><span className="mb-0.5 block text-[11px] text-slate-500 sm:sr-only">{label}</span><input type="number" step="any" min="0" inputMode="decimal" value={l[k]} onChange={(e) => upd(i, k, e.target.value)} aria-label={`${label} of ${l.name}`} className={small} data-testid={`sale-line-${k}-${i}`} /></label>)}
                     <p className="col-span-4 text-right text-sm font-medium tabular-nums text-slate-900 sm:col-span-1">{money(Math.round((t.rows[i]?.total || 0) * 100) / 100)}</p>
@@ -130,7 +132,7 @@ export default function SaleForm({ open, sale = null, quote = null, items, locat
           <div className="grid grid-cols-2 gap-3">
             <Field label="Customer *"><input value={customer.name} onChange={cust('name')} className={inputCls} data-testid="sale-customer" /></Field>
             <Field label="Phone"><input inputMode="tel" value={customer.phone || ''} onChange={cust('phone')} className={inputCls} data-testid="sale-phone" /></Field>
-            <Field label="GSTIN" hint="Only for a business that claims GST"><input value={customer.gstin || ''} onChange={(e) => { const v = e.target.value.toUpperCase(); setCustomer((c) => ({ ...c, gstin: v })); setMore((m) => ({ ...m, sale_type: v && m.sale_type === 'counter' ? 'b2b' : m.sale_type })); }} className={inputCls} data-testid="sale-gstin" /></Field>
+            <Field label="GSTIN" hint={gstinProblem(customer.gstin) ? <span className="text-amber-800">{gstinProblem(customer.gstin)}</span> : 'Only for a business that claims GST'}><input value={customer.gstin || ''} onChange={(e) => { const v = e.target.value.toUpperCase(); setCustomer((c) => ({ ...c, gstin: v })); setMore((m) => ({ ...m, sale_type: v && m.sale_type === 'counter' ? 'b2b' : m.sale_type })); }} className={inputCls} data-testid="sale-gstin" /></Field>
             <Field label="State"><select value={customer.state || ''} onChange={cust('state')} className={inputCls}>{INDIA_STATES.map((s) => <option key={s}>{s}</option>)}</select></Field>
             {big && <Field label="Address on the bill" hint={(customer.address || '').trim() ? undefined : 'GST rules ask for it on a bill of ₹50,000 or more'} className="col-span-2"><input value={customer.address || ''} onChange={cust('address')} className={inputCls} data-testid="sale-address" /></Field>}
           </div>

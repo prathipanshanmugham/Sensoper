@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Loader2, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { inventoryAPI, purchaseOrdersAPI } from '../../utils/api';
+import { rateProblem } from '../../lib/gst';
 import { Button } from '../ui/button';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '../ui/sheet';
 import { Chip, Field, box, errText, inputCls, todayISO } from '../kit/PageBits';
@@ -103,7 +104,7 @@ export default function OrderForm({ open, po = null, items, locations, rules, re
                     <label><span className="mb-0.5 block text-[11px] text-slate-500">Price of one{withGst ? ', with GST' : withGst === false ? ', before GST' : ''}</span><input type="number" step="any" min="0" inputMode="decimal" value={l.unit_price} onChange={(e) => upd(i, 'unit_price', e.target.value)} className={small} data-testid={`po-item-price-${i}`} /></label>
                     <label><span className="mb-0.5 block text-[11px] text-slate-500">GST %</span><input type="number" step="any" min="0" max="40" inputMode="decimal" value={l.gst_pct} onChange={(e) => upd(i, 'gst_pct', e.target.value)} className={small} data-testid={`po-item-gst-${i}`} /></label>
                   </div>
-                  {u.net > 0 && <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-600">{u.known ? <span>{money(Math.round(u.net * 100) / 100)} + {l.gst_pct}% GST = {money(Math.round(u.gross * 100) / 100)} each</span> : <Chip tone="amber">No GST rate</Chip>}{Math.abs(off) >= 3 && <Chip tone={off > 0 ? 'amber' : 'green'}>{Math.abs(off)}% {off > 0 ? 'more' : 'less'} than the cost now ({money(last)})</Chip>}</p>}
+                  {u.net > 0 && <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-600">{u.known ? <span>{money(Math.round(u.net * 100) / 100)} + {l.gst_pct}% GST = {money(Math.round(u.gross * 100) / 100)} each</span> : <Chip tone="amber">No GST rate</Chip>}{rateProblem(l.gst_pct) && <Chip tone="amber">{rateProblem(l.gst_pct)}</Chip>}{Math.abs(off) >= 3 && <Chip tone={off > 0 ? 'amber' : 'green'}>{Math.abs(off)}% {off > 0 ? 'more' : 'less'} than the cost now ({money(last)})</Chip>}</p>}
                 </li>
               );
             })}</ul>
