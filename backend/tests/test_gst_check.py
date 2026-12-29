@@ -26,7 +26,7 @@ def fix(w, key, ids, value=None):
 
 
 def test_what_is_usual():
-    assert g.gstin_problem("27AAPFU0939F1ZV") is None and g.gstin_problem(GOOD) is None and "wrong" in g.gstin_problem(WRONG) and "15" in g.gstin_problem("33ABCDE1234") and g.gstin_problem("") is None
+    assert g.gstin_problem("27ABCDE1234F1Z0") is None and g.gstin_problem(GOOD) is None and "wrong" in g.gstin_problem(WRONG) and "15" in g.gstin_problem("33ABCDE1234") and g.gstin_problem("") is None
     assert g.odd_rate(None) and "ended" in g.odd_rate(12) and "ended" in g.odd_rate(28) and "isn’t" in g.odd_rate(15) and not g.odd_rate(5) and not g.odd_rate(8.9) and not g.odd_rate(0)
     assert [g.suggest_hsn(x) for x in ({"name": "Waaree 540", "category": "solar_panels"}, {"name": "4 sq mm cable", "category": "cables_accessories"}, {"name": "MC4 connector", "category": "cables_accessories"}, {"name": "Aluminium rail", "category": "mounting_structures"},
                                        {"name": "Installation", "category": "services", "is_service": True}, {"name": "Panel cleaning kit", "category": "other"}, {"name": "ACDB 1 phase", "category": "bos"})] == ["8541", "8544", "8536", "7610", "995461", None, "8537"]
@@ -50,7 +50,7 @@ def test_items(w):
 
 
 def test_purchases_and_suppliers(w):
-    v = w.post("/vendors", {"name": "Sun Distributors", "phone": "9443322110"})["id"]
+    v = w.post("/vendors", {"name": "Sun Distributors", "phone": "9000033221"})["id"]
     po = w.post("/purchase-orders", {"vendor_id": v, "skip_reason": "t", "items": [{"inventory_item_id": w.panel, "name": "Panel", "qty": 2, "unit_price": 9000}]})["id"]
     assert not rows(w, "gst_purchases")          # not approved yet
     w.put(f"/purchase-orders/{po}/approve")

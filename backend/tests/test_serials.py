@@ -34,7 +34,7 @@ def test_reading_what_was_typed():
 
 
 def test_from_the_purchase_to_the_roof(w):
-    v = w.post("/vendors", {"name": "Sun Distributors", "phone": "9443322110"})["id"]
+    v = w.post("/vendors", {"name": "Sun Distributors", "phone": "9000033221"})["id"]
     po = w.post("/purchase-orders", {"vendor_id": v, "skip_reason": "t", "items": [{"inventory_item_id": w.panel, "name": "Panel", "qty": 10, "unit_price": 9000, "gst_pct": 5}, {"inventory_item_id": w.cable, "name": "Cable", "qty": 100, "unit_price": 50, "gst_pct": 18}]})["id"]
     w.put(f"/purchase-orders/{po}/approve")
     assert not w.get(f"/serials/at/po/{po}")["lines"]                      # nothing came in yet

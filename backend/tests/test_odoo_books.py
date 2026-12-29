@@ -75,7 +75,7 @@ def w():
                                                                            "payments": [{"mode": "upi", "amount": paid, "reference": "412345678901", "paid_on": day(8)}] if paid else [], **x})["id"]
         world.murugan = sale(11800, "Murugan Textiles", "9876543210", 5000)          # INV/2026/00045: ₹6,800 left in both
         world.run(db.sales.update_one({"_id": world.one("sales", world.murugan)["_id"]}, {"$set": {"sale_date": day(7)}}))
-        world.kala = world.post("/credits", {"customer_name": "Kala Devi", "customer_phone": "9842099999", "invoice_ref": "INV 2026-44", "total_amount": 50000, "bill_date": day(8)})["id"]          # typed with another total
+        world.kala = world.post("/credits", {"customer_name": "Kala Devi", "customer_phone": "9000099999", "invoice_ref": "INV 2026-44", "total_amount": 50000, "bill_date": day(8)})["id"]          # typed with another total
         world.vendor = world.post("/vendors", {"name": "Blue Sky Traders", "phone": "9443322110"})["id"]
         world.post("/accounts", {"entry_type": "vendor_payment", "vendor_name": "Blue Sky Traders", "entry_date": day(3), "amount": 23600, "paid_by": "bank", "description": "NEFT N123456789"})
         sync(world)
@@ -118,7 +118,7 @@ def test_bills_and_payments_come_in_with_their_branch(w):
     bills = {b["number"]: b for b in w.run(db.odoo_bills.find({}).to_list(None))}
     assert set(bills) == {"INV/2026/00042", "INV/2026/00043", "INV/2026/00044", "INV/2026/00045", "RINV/2026/00003", "", "BILL/2026/0009", "BILL/2026/0010", "BILL/2026/0011"}
     b = bills["INV/2026/00043"]
-    assert (b["kind"], b["total"], b["tax"], b["paid"], b["left"], b["phone"], b["location_id"]) == ("invoice", 2100.0, 100.0, 2100.0, 0.0, "9842099999", w.head)
+    assert (b["kind"], b["total"], b["tax"], b["paid"], b["left"], b["phone"], b["location_id"]) == ("invoice", 2100.0, 100.0, 2100.0, 0.0, "9000099999", w.head)
     assert b["lines"] == [{"name": "Waaree panel", "product": None, "hsn": "85414300", "qty": 2.0, "price": 1000.0, "gst_pct": 5.0, "net": 2000.0, "total": 2100.0}]
     assert bills["INV/2026/00042"]["location_id"] == w.salem and bills["BILL/2026/0009"]["ref"] == "SP/INV/88"
     pays = {p["odoo"]["id"]: p for p in w.run(db.odoo_payments.find({}).to_list(None))}
