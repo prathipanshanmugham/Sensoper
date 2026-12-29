@@ -13,6 +13,7 @@ import { askReason, confirmAction } from '../kit/confirm';
 import { channelLabel } from '../../lib/channels';
 import { AmountInput, Group, PayMode, modeLabel, money, num } from '../accounts/bits';
 import { ReceiveDialog } from '../accounts/MoneyDialogs';
+import SerialsCard from '../serials/SerialsCard';
 import { qty } from '../stock/ItemPicker';
 import HardDeleteButton from '../HardDeleteButton';
 
@@ -126,6 +127,7 @@ export default function SaleSheet({ id, onClose, onEdit, onChanged }) {
               {live && <Button variant="ghost" className="h-10 text-rose-700" onClick={cancel} data-testid="sale-cancel"><XCircle className="mr-1.5 h-4 w-4" />Cancel sale</Button>}
               {!odoo && (isAdmin || isManager) && <HardDeleteButton type="sale" id={s.id} label="Delete for good" onDeleted={() => { onChanged(); onClose(); }} testid={`hard-delete-sale-${s.id}`} />}
             </div>
+            {live && <SerialsCard place="sale" id={s.id} bare />}
             {odoo ? <p className="text-sm text-slate-600">This order was confirmed in Odoo. Its stock and payments are handled there.{s.odoo_bill ? ` Invoice ${s.odoo_bill.numbers.join(', ')}: ${money(s.odoo_bill.total)}, ${s.odoo_bill.left >= 1 ? `${money(s.odoo_bill.left)} still to be paid` : 'paid in full'}.` : s.odoo_bill === null ? ' No invoice was made for it there yet.' : ''}</p> : (
               <div>
                 <p className="mb-1 text-sm font-semibold">Payments</p>

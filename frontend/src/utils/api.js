@@ -262,6 +262,19 @@ export const deliveriesAPI = {
 };
 
 // Brand Returns
+// Serial numbers of panels, inverters and batteries (backend/serials.py)
+export const serialsAPI = {
+  list: (params) => api.get('/serials', { params }),
+  missing: () => api.get('/serials/missing'),
+  at: (place, ref) => api.get(`/serials/at/${place}/${ref}`),
+  enter: (data) => api.post('/serials', data),               // { serials, place, ref, item_id | name + kind, dcr }
+  skip: (place, ref) => api.post('/serials/skip', { place, ref }),
+  get: (id) => api.get(`/serials/${id}`),
+  change: (id, data) => api.put(`/serials/${id}`, data),
+  claim: (id, data) => api.post(`/serials/${id}/claim`, data),
+  remove: (id) => api.delete(`/serials/${id}`)
+};
+
 export const returnsAPI = {
   create: (data) => api.post('/returns', data),
   list: (params = {}) => api.get('/returns', { params }),

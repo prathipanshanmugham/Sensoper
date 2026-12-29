@@ -100,6 +100,8 @@ async def startup_event() -> None:
     await _mq_indexes(db)
     from odoo_sync import ensure_indexes as _odoo_indexes  # noqa: E402
     await _odoo_indexes(db)
+    import serials  # noqa: E402
+    await serials.ensure_indexes(db)
     await db.offer_interests.create_index([("offer_id", 1), ("project_id", 1)], unique=True)
     # What3words was removed (Oct 2026): clear its cache and the saved (encrypted) API key
     await db.w3w_cache.drop()

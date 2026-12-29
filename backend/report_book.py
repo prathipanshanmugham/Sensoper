@@ -184,6 +184,21 @@ async def project_costs(a: Ask) -> Dict[str, Any]:
                 {k: sum(r[f] for r in done) for k, f in (("Material", "material"), ("Labour", "labour"), ("Transport", "transport"), ("Other costs", "other_costs"))})
 
 
+async def serial_numbers(a: Ask) -> Dict[str, Any]:
+    """Every panel, inverter and battery with its number: in the store, at sites and sold, and the warranty claims."""
+    import serials
+    rows = await serials.view(a.db, await a.db.serials.find(a.loc).sort([("item_name", 1), ("serial", 1)]).to_list(None))
+    say = lambda v: "DCR" if v else "NDCR" if v is False else ""  # noqa: E731
+    inside = lambda d: (not a.start or (d or "") >= a.start) and (not a.end or (d or "") <= a.end)  # noqa: E731
+    out = [r for r in rows if r["at"] in ("project", "sale") and inside(r["installed_on"] or r["out_on"] or "")]
+    full = lambda r: {"serial_number": r["serial"], "item": r["item_name"], "dcr": say(r["dcr"]), "customer": r["where"], "result": r["state"], "date": r["installed_on"] or r["out_on"], "supplier": r["supplier"] or "", "warranty_until": r["warranty"]["until"]}  # noqa: E731
+    ends = [r for r in rows if r["at"] in ("project", "sale") and r["warranty"]["left_days"] is not None and 0 <= r["warranty"]["left_days"] <= 90]
+    return _out("Serial numbers", {"in_store_count": sum(r["at"] == "store" for r in rows), "at_sites_count": sum(r["at"] == "project" for r in rows), "sold_count": sum(r["at"] == "sale" for r in rows), "dcr_panels_count": sum(r["dcr"] is True for r in rows), "ndcr_panels_count": sum(r["dcr"] is False for r in rows), "warranty_claims_open_count": sum(bool(r["claim"]) for r in rows)}, {
+        "out": [full(r) for r in out], "in_store": [{"serial_number": r["serial"], "item": r["item_name"], "dcr": say(r["dcr"]), "came_on": r["in_on"], "supplier": r["supplier"] or "", "purchase": r["po_number"] or ""} for r in rows if r["at"] == "store"],
+        "claims": [{"serial_number": r["serial"], "item": r["item_name"], "customer": r["where"], "problem": r["claim"]["problem"], "claimed_on": r["claim"]["on"], "from": r["claim"].get("supplier") or "", "claim_number": r["claim"].get("claim_no") or ""} for r in rows if r["claim"]],
+        "warranty_ending": [full(r) for r in sorted(ends, key=lambda r: r["warranty"]["left_days"])]}, Counter(r["state"] for r in rows))
+
+
 async def odoo_match(a: Ask) -> Dict[str, Any]:
     """Odoo against what is entered here (Accounts → Match with Odoo): one tab for each kind of record, the open differences first."""
     import odoo_match as match
@@ -660,7 +675,7 @@ async def audit(a: Ask) -> Dict[str, Any]:
 
 
 REPORTS: Dict[str, Callable[[Ask], Awaitable[Dict[str, Any]]]] = {f.__name__: f for f in (
-    sales_revenue, profit_leakage, project_costs, odoo_match, project_execution, inventory_material, customer_credit, team_performance, compliance_tax, customer_satisfaction, inbound, outbound, audit, marketing, excess_material, amc, assets, tools,
+    sales_revenue, profit_leakage, project_costs, odoo_match, serial_numbers, project_execution, inventory_material, customer_credit, team_performance, compliance_tax, customer_satisfaction, inbound, outbound, audit, marketing, excess_material, amc, assets, tools,
     expenses, operational_expense, reading_analysis, employee_performance, partner_performance, ecommerce, customer_support, brand_returns)}
 
 

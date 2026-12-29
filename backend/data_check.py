@@ -16,6 +16,7 @@ from fastapi import HTTPException
 import categories
 import money
 import project_costs
+import serials
 import twice
 from business_numbers import is_stock_item, person_key, sell_price
 from buying import is_placed, line_amounts, pair_duplicates, po_day, po_total
@@ -183,6 +184,15 @@ async def site_costs(db) -> List[Dict[str, Any]]:
         e = r["entry"]
         out.append({"id": str(e["_id"]), "title": f"{_inr(_f(e.get('amount')))}: {e.get('description')}", "detail": f"{e.get('entry_date')}, {project_costs.COST_TYPES[project_costs.guess_type(e.get('description'))][0].lower()}",
                     "options": [{"id": str(p["_id"]), "label": project_costs.label(p)} for p in r["projects"]]})
+    return out
+
+
+async def ndcr_subsidy(db) -> List[Dict[str, Any]]:
+    """NDCR panels on a project with a subsidy."""
+    out = []
+    for r in await serials.ndcr_on_subsidy(db):
+        p = r["project"]
+        out.append({"id": str(p["_id"]), "title": project_costs.label(p), "detail": f"{r['numbers']} NDCR panel{'s' if r['numbers'] != 1 else ''} at the site" if r["numbers"] else f"The quotation has {r['panel']}", "link": f"/dashboard/projects/{p['_id']}?tab=work"})
     return out
 
 
@@ -416,6 +426,7 @@ CHECKS = [
     Check("below_cost", "costs", "Items that sell for less than they cost", "Their margin is below zero, so every sale of them loses money. Correct the cost or the margin.", below_cost),
     Check("same_purchase", "costs", "The same purchase here and in Odoo", "Spending would count it twice.", same_purchase, _fix_same, {"kind": "button", "label": "Same purchase", "all": True}, _ok_same),
     Check("project_price", "projects", "Won projects without a full price or GST", "Their GST invoice can't be made and the sales figures are too low.", project_price_missing),
+    Check("ndcr_subsidy", "projects", "NDCR panels where a subsidy was promised", "PM Surya Ghar and PM-KUSUM pay only for DCR panels. Mark the panels right, or take the subsidy out.", ndcr_subsidy),
     Check("project_size", "projects", "Won projects without a system size", "The kW figures leave them out.", project_size_missing),
     Check("category", "stock", "Items without a proper category", "The calculator and kits look for panels, inverters and batteries in their own category.", category, _fix_category, {"kind": "button", "label": "Move", "all": True}),
     Check("low_level", "stock", "Low-stock warnings still at the old 10", "Every new item used to warn at 10, so real shortages were hard to see.", low_level, _fix_level, {"kind": "number", "label": "Set", "hint": "Warn at (0 = never)", "all": True}),

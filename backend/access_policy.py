@@ -458,6 +458,7 @@ for m, pat in [("GET", "/api/inventory/items*"), ("GET", "/api/inventory/alerts"
 
 # pages
 rule("PUT", "/api/odoo-match/settings", None)          # admins only (the code checks)
+rule("*", "/api/serials*", None)          # numbers are entered on purchases, deliveries, sales and projects: the code asks for that page's right
 rule("*", "/api/odoo-match*", page("module_credits"))
 rule("GET", "/api/dashboard/ceo", page("module_ceo_dashboard", V))
 rule("GET", "/api/reports/ceo", page("module_ceo_dashboard", V))

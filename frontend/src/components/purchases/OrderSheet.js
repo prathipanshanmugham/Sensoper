@@ -12,6 +12,7 @@ import { askReason, confirmAction } from '../kit/confirm';
 import { money, num } from '../accounts/bits';
 import { qty } from '../stock/ItemPicker';
 import HardDeleteButton from '../HardDeleteButton';
+import SerialsCard from '../serials/SerialsCard';
 import { StepChip, TO_RECEIVE, unitPrice } from './bits';
 
 const D = { day: 'numeric', month: 'short', year: 'numeric' };
@@ -71,6 +72,7 @@ export default function OrderSheet({ po, orders, onClose, onCorrect, onReceive, 
             <li className="space-y-1 py-2.5"><p className="flex justify-between text-slate-600"><span>Before GST</span><span className="tabular-nums">{money(po.net)}</span></p><p className="flex justify-between text-slate-600"><span>GST</span><span className="tabular-nums">{noRate && !po.gst ? 'Not entered' : money(po.gst)}</span></p><p className="flex justify-between text-base font-semibold"><span>Total</span><span className="tabular-nums">{money(po.total)}</span></p></li>
           </ul>
           {noRate && !['rejected', 'cancelled'].includes(po.status) && <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950">The GST of this bill isn’t entered, so it can’t be claimed in the GST figures.{isAdmin || po.status === 'pending' ? ' Press Correct to add it.' : ' An admin can add it.'}</p>}
+          {['part_received', 'completed'].includes(po.status) && !(odoo && po.same_as) && <SerialsCard place="po" id={po.id} bare />}
           {!odoo && <div className="flex flex-wrap gap-2">
             {po.status === 'pending' && can('can_approve_purchase') && <><Button className="h-10 bg-emerald-600 text-white hover:bg-emerald-700" disabled={busy} onClick={() => act(() => purchaseOrdersAPI.approve(po.id), 'Approved')} data-testid={`approve-${po.id}`}><CheckCircle2 className="mr-1.5 h-4 w-4" />Approve</Button><Button variant="outline" className="h-10" disabled={busy} onClick={() => why({ title: `Don’t approve ${po.po_number}?`, confirmLabel: 'Don’t approve' }, purchaseOrdersAPI.reject, 'Not approved')} data-testid={`reject-${po.id}`}>Don’t approve</Button></>}
             {TO_RECEIVE.includes(po.status) && can('module_purchase_inbound', 'create') && <Button className="h-10 bg-emerald-600 text-white hover:bg-emerald-700" onClick={() => onReceive(po)} data-testid={`receive-${po.id}`}><PackageCheck className="mr-1.5 h-4 w-4" />Goods came in</Button>}

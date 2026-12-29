@@ -62,7 +62,7 @@ class World:
         await db.users.delete_many({"email": {"$regex": self.tag}})
         for c in ("account_entries", "customer_credits", "credit_payments", "payments", "sales", "projects", "project_invoices", "material_quotes", "website_leads", "inventory_items", "inventory_movements",
                   "inventory_transactions", "purchase_orders", "deliveries", "amc_contracts", "amc_service_visits", "ecommerce_orders", "partners", "partner_assignments", "partner_payments", "loans", "loan_payments",
-                  "payroll_runs", "investor_ledger", "customers", "recent_saves", "action_requests", "deletion_requests", "approvals", "brand_returns", "vendors", "purchase_requests", "locations"):
+                  "payroll_runs", "investor_ledger", "customers", "recent_saves", "action_requests", "deletion_requests", "approvals", "brand_returns", "vendors", "purchase_requests", "locations", "serials", "serial_skips"):
             await db[c].delete_many({})
 
     def run(self, coro):

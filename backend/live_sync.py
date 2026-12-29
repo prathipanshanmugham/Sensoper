@@ -27,7 +27,7 @@ ALIAS = {
 # What else a change in one area shows up in. "money" is every screen with balances, dues or sales figures on it.
 LINKED = {
     "accounts": ("money", "credits", "sales", "projects", "amc"), "credits": ("money", "sales", "projects"), "payments": ("money", "projects"), "sales": ("money", "inventory", "credits", "material-quotes", "crm", "approvals"),
-    "projects": ("money", "approvals"), "purchases": ("money", "inventory", "approvals"), "deliveries": ("inventory", "approvals"), "returns": ("money", "inventory", "approvals"), "material-reconciliation": ("inventory", "projects"),
+    "projects": ("money", "approvals"), "purchases": ("money", "inventory", "approvals"), "deliveries": ("inventory", "approvals"), "returns": ("money", "inventory", "approvals", "serials"), "serials": ("returns", "inventory"), "material-reconciliation": ("inventory", "projects"),
     "hard-delete": ("money", "inventory", "sales", "purchases", "deliveries"), "approvals": ("money", "projects", "sales", "purchases", "inventory", "deliveries", "returns"),
     "action-requests": ("approvals", "money", "sales", "inventory", "deliveries", "returns"), "inbound-action-requests": ("approvals", "money", "purchases", "inventory"), "agent-approvals": ("approvals",),
     "material-quotes": ("money", "sales", "inventory", "crm"), "ecommerce": ("money", "inventory"), "amc": ("money",), "assets": ("money",), "partners": ("money",), "payroll": ("money",), "loans": ("money",), "investors": ("money",),

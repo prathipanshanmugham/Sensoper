@@ -23,6 +23,7 @@ from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 from locations import location_scope_filter, location_allowed
 from gst_state import clean_gstin, is_inter_state
+import serials
 import stock
 import twice
 from dates import add_months, today_ist
@@ -388,6 +389,7 @@ async def _restore_stock(db, sale_lines, sale_id, user):
     for r in rows:
         await stock.put(db, {r["item"]: r["qty"]})
     await stock.log(db, rows, user)
+    await serials.sale_undone(db, user or {}, sale_id)
 
 
 def _split_gst(taxable_lines, customer_state, company_state, customer_gstin=None, company_gstin=None):

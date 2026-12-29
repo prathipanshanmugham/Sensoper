@@ -6,6 +6,7 @@ from typing import Any, Dict, List, Optional
 from bson import ObjectId
 from fastapi import APIRouter, HTTPException, Request
 
+import serials
 import stock
 from core import check_module_permission, create_audit_log, db, get_current_user, require_module
 from dates import now_iso, to_day, today_ist
@@ -203,6 +204,7 @@ async def apply_delivery_cancellation(delivery_id: str, user: Dict[str, Any]) ->
         back = _of(d.get("items"))
         await stock.put(db, back)
         await stock.log(db, [{"item": k, "qty": q, "kind": "delivery_cancelled", "ref_type": "delivery", "ref_id": delivery_id, "note": _where(d)} for k, q in back.items()], user)
+    await serials.back(db, user, "delivery_id", delivery_id, f"Delivery {d.get('number') or ''} cancelled")
     return True
 
 

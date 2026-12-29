@@ -7,6 +7,7 @@ from bson import ObjectId
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
+import serials
 import stock
 from core import create_audit_log, db, get_current_user, project_in_scope
 from dates import now_iso, today_ist
@@ -32,9 +33,12 @@ async def _return_for(user: Dict[str, Any], return_id: str) -> Dict[str, Any]:
 
 @router.post("/returns")
 async def create_return(ret: BrandReturnCreate, request: Request):
+    return await add_return(await get_current_user(request), ret)
+
+
+async def add_return(user: Dict[str, Any], ret: BrandReturnCreate, extra: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Goods going back to the brand. `from_stock` takes them off the shelf now; goods that came back from a site and were never
-    put into stock leave it alone."""
-    user = await get_current_user(request)
+    put into stock leave it alone. `extra`: the serial number of a warranty claim."""
     if not ret.item_name.strip():
         raise HTTPException(status_code=400, detail="Enter the item")
     if not 0 < ret.quantity <= 1e6:
@@ -50,9 +54,9 @@ async def create_return(ret: BrandReturnCreate, request: Request):
         "reason": ret.reason, "notes": ret.notes, "stock_taken": bool(need),
         "location_id": (project or {}).get("location_id") or user.get("default_location_id"),
         "status": "pending", "created_by": user["id"], "created_by_name": user["name"],
-        "created_at": now_iso()
+        "created_at": now_iso(), **(extra or {})
     }
-    async with not_twice(db, f"return:{user['id']}:{doc['item_name']}:{ret.quantity}:{ret.supplier_name}", "This return"):
+    async with not_twice(db, f"return:{user['id']}:{doc['item_name']}:{ret.quantity}:{ret.supplier_name}:{doc.get('serial') or ''}", "This return"):
         await stock.take(db, need, False, found)
         result = await db.brand_returns.insert_one(doc)
     rid = str(result.inserted_id)
@@ -79,6 +83,7 @@ class ReturnDone(BaseModel):
     amount: Optional[float] = None      # refunded / credit_note: how much
     mode: str = "bank"
     notes: str = ""
+    new_serial: Optional[str] = None    # replaced: the number of the piece that came for one with a serial number
 
 
 @router.put("/returns/{return_id}/complete")
@@ -96,6 +101,7 @@ async def complete_return(return_id: str, request: Request):
         raise HTTPException(status_code=400, detail="Say what the brand did: replaced, refunded, credit note, repaired or refused")
     amount = clean_amount(body.amount) if body.outcome == "refunded" or body.amount else None
     mode = clean_mode(body.mode, "bank")
+    new_serial = await serials.free(db, body.new_serial) if doc.get("serial_id") and body.outcome == "replaced" and (body.new_serial or "").strip() else None
     now = now_iso()
     r = await db.brand_returns.update_one({"_id": doc["_id"], "status": "pending"}, {"$set": {"status": "completed", "completed_at": now, "completed_by": user["name"], "outcome": body.outcome,
                                                                                              "outcome_amount": amount, "outcome_notes": body.notes.strip()[:500]}})
@@ -105,6 +111,7 @@ async def complete_return(return_id: str, request: Request):
     if iid and doc.get("stock_taken") and body.outcome in ("replaced", "repaired", "refused"):
         await stock.put(db, {iid: float(doc.get("quantity") or 0)})
         await stock.log(db, [{"item": iid, "qty": float(doc.get("quantity") or 0), "kind": "brand_return_in", "ref_type": "brand_return", "ref_id": return_id, "note": OUTCOMES[body.outcome]}], user)
+    await serials.settled(db, user, doc, body.outcome, new_serial)
     if body.outcome == "refunded":
         await db.account_entries.insert_one({"entry_type": "money_in", "category": "refund", "entry_date": today_ist().isoformat(), "amount": amount, "paid_by": mode,
                                              "description": f"Refund from {doc.get('supplier_name') or 'the brand'}: {doc.get('item_name')}", "return_id": return_id, "location_id": doc.get("location_id"),
@@ -142,6 +149,8 @@ async def _delete_brand_return(return_id: str, user_id: str, user_name: str, rea
         await stock.put(db, {doc["inventory_item_id"]: float(doc.get("quantity") or 0)})
         await stock.log(db, [{"item": doc["inventory_item_id"], "qty": float(doc.get("quantity") or 0), "kind": "brand_return_cancelled", "ref_type": "brand_return", "ref_id": return_id,
                               "note": reason}], {"id": user_id, "name": user_name})
+    if doc.get("serial_id") and doc.get("status") == "pending":          # the claim is dropped; the piece is where it was
+        await db.serials.update_one({"_id": ObjectId(doc["serial_id"])}, {"$set": {"claim": None, "updated_at": now_iso()}, "$push": {"history": serials._note({"name": user_name}, f"Warranty claim dropped: {reason}", now_iso())}})
     await db.action_requests.update_many({"resource_type": "brand_return", "resource_id": return_id, "status": "pending"},
                                          {"$set": {"status": "superseded", "resolved_at": datetime.now(timezone.utc).isoformat()}})
     await create_audit_log(user_id, user_name, "brand_return_deleted", "brand_return", return_id, snapshot, None,

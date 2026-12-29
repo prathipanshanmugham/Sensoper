@@ -9,6 +9,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 from pymongo import ReturnDocument
 
+import serials
 import stock
 import twice
 from buying import OPEN, order_amounts, pair_duplicates, po_day, po_net, po_total, unit_cost
@@ -645,6 +646,7 @@ async def _reverse(po: Dict[str, Any], user: Dict[str, Any], why: str) -> None:
         await stock.put(db, need)
         raise HTTPException(status_code=409, detail="Someone else just changed this order. Reload it")
     await stock.log(db, [{"item": iid, "qty": -q, "kind": "purchase_inbound_reversal", "ref_type": "purchase_order", "ref_id": str(po["_id"]), "note": f"{po.get('po_number')}: {why}"} for iid, q in need.items()], user)
+    await serials.unreceive(db, user, str(po["_id"]), f"The receipt of {po.get('po_number')} was undone")
 
 
 @router.delete("/purchase-orders/{po_id}/inbound")

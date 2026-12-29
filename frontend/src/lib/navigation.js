@@ -13,7 +13,7 @@ import {
   CreditCard, AlertTriangle, BarChart3, MapPin, Building2, UserCog, Shield, Map, SlidersHorizontal, ScrollText,
   Layers, History, KeyRound, LockKeyhole, FileText, UserRound, Clock, Network, Gift, Landmark,
   LifeBuoy, CalendarDays, BadgeCheck, IdCard, HandCoins, Bot, Wallet, Banknote, MessageCircleQuestion, Globe, Contact, FileSpreadsheet, CloudDownload,
-  Sun, PieChart, SearchCheck, GitCompareArrows,
+  Sun, PieChart, SearchCheck, GitCompareArrows, Barcode,
 } from 'lucide-react';
 
 // Every page, with its help. The menu itself is NAV_SECTIONS below: the same pages grouped by the job they're for.
@@ -271,6 +271,18 @@ const RAW_SECTIONS = [
         help: {
           what: 'Material dispatched from the store to a project or customer.',
           steps: ['Create a delivery for a project and pick the items from stock.', '“Take out of stock” is on: the quantity leaves stock when you save.', 'Mark it delivered when it reaches the site. Cancelling a delivery puts the material back.'],
+        },
+      },
+      {
+        href: '/dashboard/serials', label: 'Serial numbers', icon: Barcode, module: 'module_inventory',
+        keywords: 'serial number barcode scan panel inverter battery dcr ndcr warranty claim tracking',
+        help: {
+          what: 'Every panel, inverter and battery by its number: which purchase it came with, whose roof it is on, DCR or NDCR, and until when the warranty runs.',
+          steps: ['Goods came in? Open the purchase and press “Enter numbers”: paste them, scan them, or fill in a run.',
+            'Sending or selling some? On the delivery or the sale, tick the ones that leave. They move there by themselves.',
+            'On a project, “List for the EB” makes the PDF the electricity board and the subsidy portal ask for.',
+            'One doesn’t work? Open its number and press “Doesn’t work”. The claim waits under Brand returns, and a replacement takes its place.'],
+          tip: 'Say DCR or NDCR and the warranty years once on the stock item. NDCR panels on a subsidy project are pointed out.',
         },
       },
       {
@@ -620,7 +632,7 @@ const GROUPS = [
   { id: 'service', label: 'After-sales service', icon: RefreshCw, blurb: 'AMC visits and customer complaints',
     hrefs: ['/dashboard/amc', '/dashboard/support'] },
   { id: 'stock', label: 'Stock & buying', icon: Package, blurb: 'What we have, buy and send out',
-    hrefs: ['/dashboard/inventory', '/dashboard/purchase-inbound', '/dashboard/delivery-outbound', '/dashboard/pricelist', '/dashboard/inventory/kits',
+    hrefs: ['/dashboard/inventory', '/dashboard/purchase-inbound', '/dashboard/delivery-outbound', '/dashboard/serials', '/dashboard/pricelist', '/dashboard/inventory/kits',
       '/dashboard/vendors', '/dashboard/brands', '/dashboard/returns'] },
   { id: 'money', label: 'Money', icon: Wallet, blurb: 'Cash, credits, expenses and loans',
     hrefs: ['/dashboard/credits', '/dashboard/odoo-match', '/dashboard/loans', '/dashboard/investors'] },

@@ -23,6 +23,7 @@ import HandoverCard from '../components/project/HandoverCard';
 import SiteTab, { SYSTEM } from '../components/project/SiteTab';
 import ProjectProfitCard from '../components/ProjectProfitCard';
 import ActualCostCard from '../components/project/ActualCostCard';
+import SerialsCard from '../components/serials/SerialsCard';
 import SubsidyTrackingCard from '../components/SubsidyTrackingCard';
 import MaterialCheckCard, { SentCard } from '../components/project/MaterialCard';
 import ProjectPartnerCard from '../components/ProjectPartnerCard';
@@ -133,6 +134,7 @@ export default function ProjectDetails() {
         {p.status !== 'draft' && p.status !== 'rejected' && <Button asChild variant="outline" className="h-10"><Link to={`/dashboard/site-diary?project=${id}`} data-testid="open-site-diary-btn"><NotebookPen className="mr-1.5 h-4 w-4" />Open the site diary</Link></Button>}
         <HandoverCard project={p} />
         {won && <SentCard projectId={id} done={p.status === 'completed'} />}
+        {won && <SerialsCard place="project" id={id} project={p} />}
         <SubsidyTrackingCard projectId={id} />
         <ProjectTeamsCard projectId={id} canManage={boss} />
         {boss && <ProjectPartnerCard projectId={id} canManage={boss} />}

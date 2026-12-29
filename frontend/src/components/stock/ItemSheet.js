@@ -39,6 +39,7 @@ export default function ItemSheet({ id, label, branch, onClose, onEdit, onChange
               <div><dt className="text-xs text-slate-500">Sells for</dt><dd className="font-semibold tabular-nums">{i.sell_price > 0 ? money(i.sell_price) : '—'}</dd></div>
               <div><dt className="text-xs text-slate-500">GST</dt><dd className="font-semibold tabular-nums">{i.gst_percentage == null ? '—' : `${i.gst_percentage}%`}</dd></div>
             </dl>
+            {(i.specs?.is_dcr != null || i.specs?.warranty_years > 0) && <p className="text-sm text-slate-600">{[i.specs.is_dcr != null && i.specs.is_dcr !== '' && ([true, 'true', 'yes', 1].includes(i.specs.is_dcr) ? 'DCR panel' : 'NDCR panel'), i.specs.warranty_years > 0 && `${i.specs.warranty_years} years warranty`, i.specs.power_warranty_years > 0 && `${i.specs.power_warranty_years} years on its output`].filter(Boolean).join(', ')}. <Link to={`/dashboard/serials?q=${encodeURIComponent(i.name)}`} className="text-emerald-700 hover:underline">Serial numbers</Link></p>}
             {gapText(i) && <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950">{gapText(i)}. Quotations can’t price it properly until that is put right.</p>}
             {i.last_purchase_price > 0 && <p className="text-xs text-slate-500">Last bought at {money(i.last_purchase_price)}{i.last_purchase_at ? ` on ${fmtDate(i.last_purchase_at)}` : ''}{i.hsn_code ? `. HSN ${i.hsn_code}` : ''}.</p>}
             <div className="flex flex-wrap gap-2">
