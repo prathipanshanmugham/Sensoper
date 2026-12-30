@@ -155,7 +155,8 @@ def create_router(db, get_current_user, require_role, create_audit_log):
         if r.matched_count == 0:
             raise HTTPException(status_code=404, detail="Branch not found")
         await create_audit_log(user["id"], user["name"], "location_removed", "location", location_id)
-        return {"message": "Branch removed"}
+        costs = await db.fixed_costs.count_documents({"location_id": location_id, "ends_on": None})
+        return {"message": "Branch removed" + (f". {'A fixed cost of it still goes' if costs == 1 else f'{costs} fixed costs of it still go'} on, like its rent: stop {'it' if costs == 1 else 'them'} under Accounts → Fixed costs" if costs else "")}
 
     @router.put("/users/{user_id}/locations")
     async def assign_user_locations(user_id: str, payload: Dict[str, Any], request: Request):

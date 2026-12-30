@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 import access_policy
 import collect
 import daily_summary
+import fixed_costs
 import follow_ups
 import paperwork
 import wa_inbox
@@ -160,6 +161,7 @@ async def startup_event() -> None:
     await db.material_usage_logs.create_index("project_id")
     await db.account_entries.create_index([("entry_type", 1), ("entry_date", -1)])
     await db.account_entries.create_index("entry_date")
+    await db.account_entries.create_index("fixed_cost_id", sparse=True)
     await db.readings.create_index("status")
     await db.readings.create_index("start_date")
     await db.customer_credits.create_index("status")
@@ -266,6 +268,7 @@ async def startup_event() -> None:
                                                     ("passwords", features.vault.sync_rotation_alerts), ("activity log", features.log_archive.run_due),
                                                     ("late follow-ups", lambda: follow_ups.remind(db, get_permissions)),
                                                     ("money to ask for", lambda: collect.remind(db, get_permissions)),
+                                                    ("fixed costs", lambda: fixed_costs.remind(db, get_permissions)),
                                                     ("subsidy and net meter papers", lambda: paperwork.remind(db, get_permissions))],
                                              timed=[("whatsapp reminders", lambda: wa_reminders.hour(db), lambda: wa_reminders.send_now(db)),
                                                     ("summary of the day", lambda: daily_summary.hour(db), lambda: daily_summary.run(db, get_permissions))])

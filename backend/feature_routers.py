@@ -4,6 +4,7 @@ a router another part of the ERP uses is also kept on core.features."""
 from bson import ObjectId
 
 import agents
+import fixed_costs
 from adhoc_promotion import create_router as adhoc_router
 from amc import create_router as amc_router
 from amc_ops import create_router as amc_ops_router
@@ -118,6 +119,7 @@ def include_main(api, app) -> None:
         ("module_amc", _calendar_amc), ("module_projects", _calendar_projects),
         ("module_purchase_inbound", lambda s, e, u: features.procurement.calendar_items(s, e)),
         ("module_brands", lambda s, e, u: features.brands.calendar_items(s, e)), ("module_loans", lambda s, e, u: features.loans.calendar_items(s, e)),
+        ("module_credits", lambda s, e, u: fixed_costs.calendar_items(db, s, e, u)),
         ("", _calendar_hr),
     ])
     api.include_router(features.calendar)

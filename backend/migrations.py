@@ -145,9 +145,16 @@ async def _logo_home(db) -> Dict[str, int]:
     return {"companies": r.modified_count}
 
 
+async def _fixed_costs(db) -> Dict[str, int]:
+    """The list of fixed costs starts with the rent, EB, software and the like that are in the expenses already."""
+    import fixed_costs
+    return {"costs": await fixed_costs.begin(db)}
+
+
 ALL: List[Tuple[str, Callable[[Any], Awaitable[Dict[str, int]]]]] = [
     ("won_dates_v1", _won_dates), ("ce_numbers_v2", _estimates), ("due_words_v1", _due_words), ("deletion_flag_v1", _deletion_flag), ("categories_v1", _categories),
-    ("placeholders_v1", _placeholders), ("calc_table_v1", _calc_table), ("asset_people_v1", _asset_people), ("logo_home_v1", _logo_home), ("odoo_books_v1", _odoo_books)]
+    ("placeholders_v1", _placeholders), ("calc_table_v1", _calc_table), ("asset_people_v1", _asset_people), ("logo_home_v1", _logo_home), ("odoo_books_v1", _odoo_books),
+    ("fixed_costs_v1", _fixed_costs)]
 
 
 async def run(db) -> Dict[str, Any]:

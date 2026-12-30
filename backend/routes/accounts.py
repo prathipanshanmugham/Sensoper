@@ -8,6 +8,7 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
+import fixed_costs
 import gst_check
 import money
 import odoo_match
@@ -144,11 +145,11 @@ async def _its_branch(user: Dict[str, Any], doc: Dict[str, Any], asked: Optional
     if asked is None:
         return
     if asked in ("", "all"):
-        doc["location_id"] = None
+        doc.update({"location_id": None, "shared": True})          # said so, unlike one where nobody thought of the branch
         return
     if not location_allowed(user, asked) or not await db.locations.find_one({"_id": oid(asked, "Branch"), "active": {"$ne": False}}, {"_id": 1}):
         raise HTTPException(status_code=400, detail="Pick one of your branches")
-    doc["location_id"] = asked
+    doc.update({"location_id": asked, "shared": False})
 
 
 async def _its_project(user: Dict[str, Any], doc: Dict[str, Any]) -> None:
@@ -162,7 +163,7 @@ async def _its_project(user: Dict[str, Any], doc: Dict[str, Any]) -> None:
 
 def _out(d: Dict[str, Any]) -> Dict[str, Any]:
     keys = ("entry_type", "entry_date", "amount", "description", "marketing_channel", "campaign_name", "target_district", "paid_by", "category", "direction", "vendor_name", "po_number", "project_id", "cost_type", "location_id",
-            "entered_by_id", "entered_by", "created_at", "partner_id", "reference_id")
+            "entered_by_id", "entered_by", "created_at", "partner_id", "reference_id", "fixed_cost_id", "fixed_for")
     return {"id": str(d["_id"]), "label": money.ENTRY_LABEL.get(d.get("entry_type"), d.get("entry_type")), **{k: d.get(k) for k in keys}, "amount": d.get("amount", 0), "description": d.get("description", "")}
 
 
@@ -192,13 +193,14 @@ async def create_account_entry(entry: AccountEntryCreate, request: Request):
         await twice.receipt(db, doc["amount"], doc["entry_date"], doc["description"], "", entry.anyway)
     else:
         await twice.spending(db, doc, entry.anyway)
+    due = await fixed_costs.recognise(db, doc, entry.anyway)
     if entry.anyway:
         doc["repeat_ok"] = True
     key = f"entry:{user['id']}:{doc['entry_type']}:{doc['entry_date']}:{doc['amount']}:{doc['description']}"
     async with not_twice(db, key, "This entry", 8, again=entry.anyway):
         result = await db.account_entries.insert_one(doc)
     await create_audit_log(user["id"], user.get("name", ""), "create", "account_entry", str(result.inserted_id), None, doc)
-    return {"id": str(result.inserted_id), "message": "Account entry created"}
+    return {"id": str(result.inserted_id), "message": f"Saved. It is {due['name']} for {due['label']}, on the Fixed costs list" if due else "Account entry created", "fixed": due}
 
 
 async def _has_overdraft(doc: Dict[str, Any]) -> None:

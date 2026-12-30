@@ -4,7 +4,25 @@ Your server already has `/root/Sensoper/deploy.sh`. It pulls the code, installs 
 copies the build to `/var/www/sensoper`, restarts the `sensoper` service and checks the live bundle. This release needs
 nothing new installed.
 
-## This release: Odoo's books matched, real project cost, WhatsApp, each branch and each day (December 2026)
+## This release: Fixed costs (December 2026)
+
+No new packages, no server settings. Records are only added to. On the server, as root:
+
+    cd /root/Sensoper/backend
+    URL=$(grep -m1 '^MONGO_URL=' .env | cut -d= -f2- | tr -d "\"'\r")
+    DB=$(grep -m1 '^DB_NAME=' .env | cut -d= -f2- | tr -d "\"'\r")
+    mongodump --uri="$URL" --db="$DB" --gzip --archive=/root/sensoper-before-fixed-costs.gz && /root/Sensoper/deploy.sh
+
+At its first start the list of fixed costs begins with the rent, EB, software, auditor and the like that were typed as expenses in the last
+year, each with the payments that are in. Then, once, under **Money → Accounts & cash → Fixed costs**:
+
+1. Open each one: is the amount, the day and how often it comes right? EB is taken as every 2 months.
+2. **Enter what was paid** for the months that were missed, or say that a month wasn't due.
+3. **Add** what isn't there yet: insurance, internet, domain, software, memberships.
+
+To go back: press Revert on the pull request in GitHub and deploy again. Payments entered here are ordinary expenses, so they stay.
+
+## Earlier release: Odoo's books matched, real project cost, WhatsApp, each branch and each day (December 2026)
 
 No new packages, no server settings. New records are only added to, but take a copy of the database first. On the server, as root:
 

@@ -16,6 +16,7 @@ from fastapi import HTTPException
 
 import branch_profit
 import collect
+import fixed_costs
 import follow_ups
 import money
 import notify
@@ -112,6 +113,7 @@ async def stand(db, day: date) -> Dict[str, Any]:
     late = await follow_ups.state(db)
     papers = sum(1 for r in await paperwork.board(db, {}) if r["late"] and not r["finished"])
     low = await low_stock(db)
+    fixed = [r["view"] for r in await fixed_costs.rows_of(db, None, day) if r["view"]["open"]]
     apart = (await odoo_match.last_run(db) or {}).get("open", 0)
     boss = {"id": "", "role": "admin", "location_ids": []}
     waiting = await pending_count(db, boss)
@@ -124,6 +126,7 @@ async def stand(db, day: date) -> Dict[str, Any]:
         late["no_day"] and {"text": f"{n(late['no_day'], 'open lead has', 'open leads have')} no day to call", "link": "/dashboard/leads?view=no_follow_up"},
         waiting and {"text": f"{n(waiting, 'request waits', 'requests wait')} for approval", "link": "/dashboard/approvals"},
         papers and {"text": f"{n(papers, 'subsidy or net meter paper is', 'subsidy or net meter papers are')} late", "link": "/dashboard/subsidy"},
+        fixed and {"text": f"{n(len(fixed), 'fixed cost')} to pay or enter: {', '.join(v['name'] for v in fixed[:3])}{' and more' if len(fixed) > 3 else ''}, {money.money(round(sum(v['open_amount'] for v in fixed)))}", "link": "/dashboard/credits?section=fixed"},
         low and {"text": f"{n(len(low), 'item is', 'items are')} running low", "link": "/dashboard/inventory?show=low"},
         apart and {"text": f"{n(apart, 'difference', 'differences')} between Odoo and here", "link": "/dashboard/odoo-match"},
         bank["counted"] is None and {"text": "No bank balance has been entered yet", "link": "/dashboard/credits?enter=account_balance"},

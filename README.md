@@ -23,6 +23,7 @@ page and an Excel file ask the same function, so they can't disagree. Before add
 | What a branch earns after its running costs | `branch_profit.py` |
 | What a person did: sales, visits, installations, calls | `performance.py` |
 | The day: sales, receipts, spending, profit | `daily_summary.py` |
+| Costs that come back: when they are due, paid, missed, what they take each month | `fixed_costs.py` |
 | Cash in hand, bank balance, what customers owe, what came in | `money.py` (money moving between them: `money_moves.py`) |
 | What is in stock, and every change to it | `stock.py` |
 | What was ordered, received, returned to a supplier | `buying.py` |
