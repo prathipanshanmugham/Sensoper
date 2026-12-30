@@ -403,7 +403,10 @@ def test_sales_that_carry_it(w):
     w.add("loans", lender="Closed Bank", loan_type="vehicle", principal=1000.0, disbursed_amount=1000.0, interest_rate=10, emi_amount=900.0, disbursal_date=ago(2), status="closed")
     m = w.get("/accounts/fixed")["every_month"]
     assert {p["key"]: p["amount"] for p in m["parts"]} == {"fixed": 10000, "salaries": 30000, "emi": 5000} and m["total"] == 45000
-    assert m["margin_pct"] == 20 and m["sales_for_fixed"] == 50000 and m["sales_for_all"] == 225000
+    assert m["margin_pct"] == 20 and m["sales_for_fixed"] == 50000 and m["sales_for_all"] == 225000 and m["known"] == m["sold"] == 10000
+    w.sale([w.line(w.item("Odd clamp", cost=0.0), 1, 500.0)])          # nobody knows what this one cost: it says nothing about the margin
+    m = w.get("/accounts/fixed")["every_month"]
+    assert (m["margin_pct"], m["known"], m["sold"], m["sales_for_fixed"]) == (20, 10000, 10500, 50000)
     w.add("payroll_runs", month=ago(1)[:7], status="approved", totals={"net": 40000, "cost": 44000})
     m = w.get("/accounts/fixed")["every_month"]
     assert next(p for p in m["parts"] if p["key"] == "salaries")["amount"] == 44000

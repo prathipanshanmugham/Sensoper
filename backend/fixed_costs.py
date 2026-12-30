@@ -342,8 +342,9 @@ def moved(cost: Dict[str, Any], entries: List[Dict[str, Any]], today: date) -> L
 
 # ───────────── what goes out every month ─────────────
 async def every_month(db, fixed: float) -> Dict[str, Any]:
-    """What has to be paid each month whatever is sold, and the sales that carry it at this year's gross margin."""
-    from business_numbers import sold, summary
+    """What has to be paid each month whatever is sold, and the sales that carry it at what this year's sales really left after the
+    goods and the installations (branch_profit)."""
+    from branch_profit import work_out
     from loans import REVOLVING, apply_payments
     today = today_ist()
     parts = [{"key": "fixed", "label": "Fixed costs", "amount": fixed, "note": None}]
@@ -367,11 +368,11 @@ async def every_month(db, fixed: float) -> Dict[str, Any]:
     interest = round(sum(x["interest_month"] for x in limits if x["entered"]), 2)
     if interest:
         parts.append({"key": "od", "label": "Overdraft interest", "amount": interest, "note": "On what is used now"})
-    year = summary(await sold(db, {}, fy_start(today).isoformat(), today.isoformat()))
-    total, margin = round(sum(p["amount"] for p in parts), 2), year["margin_pct"] if year["known"] else None
-    need = lambda v: round(v / margin * 100) if margin and margin > 0 else None  # noqa: E731
+    year = (await work_out(db, fy_start(today).isoformat(), today.isoformat()))["total"]
+    total, known = round(sum(p["amount"] for p in parts), 2), round(year["net"] - year["unknown"], 2)
+    need = lambda v: round(v * known / year["gross"]) if known > 0 and year["gross"] > 0 else None  # noqa: E731
     return {"parts": parts, "total": total, "missing": [w for w, there in (("salaries", any(p["key"] == "salaries" for p in parts)), ("overdraft", all(x["entered"] for x in limits))) if not there],
-            "margin_pct": margin, "sales_for_fixed": need(fixed), "sales_for_all": need(total)}
+            "margin_pct": year["margin_pct"] if known > 0 else None, "known": known, "sold": year["net"], "sales_for_fixed": need(fixed), "sales_for_all": need(total)}
 
 
 # ───────────── reminders ─────────────
