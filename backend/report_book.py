@@ -280,6 +280,31 @@ async def operational_expense(a: Ask) -> Dict[str, Any]:
                  "by_month": [{"month": m, "amount": round(v)} for m, v in sorted(month.items(), reverse=True)]}, _months(month))
 
 
+async def fixed_costs(a: Ask) -> Dict[str, Any]:
+    """Rent, EB, software and the like: the list, every due day of the period with what was paid, and month by month."""
+    import fixed_costs as fixed
+    says = {"paid": "Paid", "part": "Paid in part", "skipped": "Wasn't due", "late": "Missed", "due": "Due now", "later": "To come"}
+    today, rows, days = today_ist(), await fixed.rows_of(a.db, a.loc), []
+    month: Dict[str, Dict[str, float]] = defaultdict(lambda: {"due_amount": 0.0, "paid": 0.0, "missed_amount": 0.0})
+    kinds: Dict[str, float] = defaultdict(float)
+    lst = []
+    for r in rows:
+        v = r["view"]
+        mine = [d for d in fixed.days_of(r["cost"], r["entries"], today, to_day(a.end) or today) if a.has(d["due"])]
+        for d in mine:
+            days.append({"due": d["due"], "cost": v["name"], "branch": v["branch"] or "Every branch", "amount": d["usual"], "paid": d["paid"], "paid_on": d["paid_on"] or "", "days_late": max(0, days_between(d["due"], d["paid_on"] or today.isoformat())) if d["state"] in ("paid", "part", "late") else 0, "status": says[d["state"]]})
+            if d["state"] != "skipped":
+                m = month[d["due"][:7]]
+                m["due_amount"], m["paid"], m["missed_amount"] = m["due_amount"] + (d["paid"] if d["state"] == "paid" else d["usual"]), m["paid"] + d["paid"], m["missed_amount"] + (d["left"] if d["state"] == "late" else 0)
+        if not v["stopped"]:
+            kinds[v["kind_label"]] += v["per_month"]
+        lst.append({"cost": v["name"], "kind": v["kind_label"], "branch": v["branch"] or "Every branch", "comes": v["every_label"].capitalize(), "amount": v["amount"], "per_month_amount": 0 if v["stopped"] else v["per_month"], "next_due": v["next_due"] or "", "paid": round(sum(d["paid"] for d in mine), 2),
+                    "missed_amount": round(sum(d["left"] for d in mine if d["state"] == "late"), 2), "status": "Stopped" if v["stopped"] else "Missed" if v["state"] == "late" else "To pay" if v["state"] == "due" else "Up to date"})
+    t = fixed.totals(rows, today)
+    return _out("Fixed Costs Report", {"fixed_costs_count": t["count"], "per_month_amount": t["per_month"], "per_year_amount": t["per_year"], "paid_amount": round(sum(d["paid"] for d in days), 2), "missed_amount": round(sum(x["missed_amount"] for x in lst), 2)} if rows else {},
+                {"list": lst, "due_days": sorted(days, key=lambda d: (d["due"], d["cost"]), reverse=True), "by_month": [{"month": m, **{k: round(x, 2) for k, x in v.items()}} for m, v in sorted(month.items(), reverse=True)]}, [{"name": k, "value": round(v)} for k, v in sorted(kinds.items(), key=lambda x: -x[1])])
+
+
 async def compliance_tax(a: Ask) -> Dict[str, Any]:
     """GST on bills that were raised, against GST on purchases. (It used to add up the GST of drafts and rejected quotations.)"""
     from gst_book import gst_months
@@ -666,7 +691,7 @@ async def audit(a: Ask) -> Dict[str, Any]:
 
 REPORTS: Dict[str, Callable[[Ask], Awaitable[Dict[str, Any]]]] = {f.__name__: f for f in (
     sales_revenue, profit_leakage, project_costs, odoo_match, serial_numbers, subsidy_papers, project_execution, inventory_material, customer_credit, branch_profit, team_performance, compliance_tax, customer_satisfaction, inbound, outbound, audit, marketing, excess_material, amc, assets, tools,
-    expenses, operational_expense, reading_analysis, employee_performance, partner_performance, ecommerce, customer_support, brand_returns)}
+    expenses, operational_expense, fixed_costs, reading_analysis, employee_performance, partner_performance, ecommerce, customer_support, brand_returns)}
 
 
 async def run(a: Ask, kind: str, tab: Optional[str] = None) -> Dict[str, Any]:

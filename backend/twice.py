@@ -80,7 +80,7 @@ def _same_receipt(a: Dict[str, Any], b: Dict[str, Any]) -> bool:
 
 
 def _same_spending(a: Dict[str, Any], b: Dict[str, Any]) -> bool:
-    if a["kind"] != b["kind"] or not _equal(a["amount"], b["amount"]):
+    if a["kind"] != b["kind"] or not _equal(a["amount"], b["amount"]) or a.get("fixed") and b.get("fixed") and a["fixed"] != b["fixed"]:          # two months of one rent
         return False
     gap = abs(days_between(a["day"], b["day"]))
     if a["kind"] == "vendor_payment":
@@ -112,7 +112,7 @@ async def spending(db, entry: Dict[str, Any], anyway: bool = False, skip: Option
     if anyway or kind not in money.OUT_ENTRIES or _f(entry.get("amount")) <= 0 or not to_day(entry.get("entry_date")):
         return
     d = to_day(entry["entry_date"])
-    new = {"kind": kind, "amount": _f(entry["amount"]), "day": d.isoformat(), "what": entry.get("description") or money.OUT_ENTRIES[kind], "ref": entry.get("vendor_name")}
+    new = {"kind": kind, "amount": _f(entry["amount"]), "day": d.isoformat(), "what": entry.get("description") or money.OUT_ENTRIES[kind], "ref": entry.get("vendor_name"), "fixed": f"{entry['fixed_cost_id']} {entry.get('fixed_for')}" if entry.get("fixed_cost_id") else None}
     rows = await money.outflows(db, {}, (d - timedelta(days=SUPPLIER_NEAR)).isoformat(), (d + timedelta(days=SUPPLIER_NEAR)).isoformat())
     same = [r for r in rows if r["id"] != skip and _same_spending(new, r)]
     if same:

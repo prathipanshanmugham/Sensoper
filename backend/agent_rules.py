@@ -205,7 +205,8 @@ for _p in ("/api/deletion-requests/{}/approve", "/api/action-requests/{}/approve
     _confirm("POST", _p, "Approves a request to delete or reverse a record. It runs as soon as it is approved.")
 _confirm("PUT", "/api/approvals/{}/approve", "Approves a request, which may delete or change records.")
 # undoing money, orders and invoices
-for _m, _p, _w in (("POST", "/api/accounts/receipts/void", "Removes a payment that was recorded. The customer owes it again."), ("POST", "/api/payments/{}/void", "Removes a payment that was recorded. The customer owes it again."),
+for _m, _p, _w in (("POST", "/api/accounts/receipts/void", "Removes a payment that was recorded. The customer owes it again."), ("POST", "/api/accounts/fixed/{}/undo", "Deletes this payment from the expenses."),
+                   ("POST", "/api/payments/{}/void", "Removes a payment that was recorded. The customer owes it again."),
                    ("POST", "/api/partners/payments/{}/void", "Removes a payment made to a subcontractor."), ("POST", "/api/credits/{}/write-off", "Writes off what a customer owes, so it no longer has to be paid."),
                    ("POST", "/api/projects/{}/invoice/cancel", "Cancels this project's GST invoice. Its number stays used."), ("POST", "/api/sales/{}/return", "Takes goods back from a customer and records the refund."),
                    ("PUT", "/api/purchase-orders/{}/cancel", "Cancels this purchase order."), ("PUT", "/api/purchase-orders/{}/close", "Closes this purchase order without the rest of its goods."),

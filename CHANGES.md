@@ -1,5 +1,19 @@
 # Sensoper — change log
 
+## December 2026 · Fixed costs
+
+- **Fixed costs** (Money → Accounts & cash). Rent, EB, internet, software, insurance, the auditor: entered once, with the amount, the
+  due day, the branch, and how often it comes (every month, 2, 3 or 6 months, or every year).
+- A reminder in the bell before the due day. One press on **Paid** puts it in the expenses, with Undo. A bill that is different each
+  time, like EB, asks for the amount; a part can be paid now and the rest later.
+- **Missed months** stay on the list until someone enters them, several at once, each on its own day, or says it wasn't due.
+- **Renewals** of the next three months: insurance, domain, software, memberships.
+- What it all takes each month and, for the owner, with salaries and EMIs, the sales needed to cover it.
+- The list starts by itself with what the expenses already show. A rent typed under Money paid out finds its month, and is asked about
+  when that month is paid already.
+- Also on Home, in the event calendar and the daily summary, and as a report with Excel and PDF.
+- An expense said to be shared by all branches is no longer listed on Data check as one without a branch.
+
 ## December 2026 · Odoo's books matched, real cost of every project, WhatsApp, each branch and each day
 
 ### Money

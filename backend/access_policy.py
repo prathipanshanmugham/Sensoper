@@ -115,7 +115,7 @@ SECTIONS: List[Dict[str, Any]] = [
         _page("module_assets", "Assets & tools", "Vehicles, tools and safety gear.", staff=(V, E), manager=(V, C, E, X)),
     ]},
     {"id": "money", "label": "Finance & insights", "pages": [
-        _page("module_credits", "Accounts", "Money owed, payments, expenses and GST.", manager=(V, C, E, D, X)),
+        _page("module_credits", "Accounts", "Money owed, payments, expenses, fixed costs and GST.", manager=(V, C, E, D, X)),
         _page("module_loans", "Loans", "The company's loans: EMIs, interest and what is still owed."),
         _page("module_alerts", "Profit alerts", "Projects that may be losing money.", actions=(V, E, X), manager=(V, E, X)),
         _page("module_reports", "Reports", "Ready-made reports to download.", actions=(V, X), manager=(V, X)),

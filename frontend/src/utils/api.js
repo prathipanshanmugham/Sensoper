@@ -554,6 +554,21 @@ export const accountsAPI = {
   toReceipt: (id, data) => api.post(`/accounts/${id}/to-receipt`, data)
 };
 
+// Costs that come back: rent, EB, software, insurance (backend/fixed_costs.py)
+export const fixedAPI = {
+  list: (params = {}) => api.get('/accounts/fixed', { params }),
+  get: (id) => api.get(`/accounts/fixed/${id}`),
+  add: (data) => api.post('/accounts/fixed', data),
+  change: (id, data) => api.put(`/accounts/fixed/${id}`, data),            // ends_on stops it, ends_on '' starts it again
+  remove: (id) => api.delete(`/accounts/fixed/${id}`),
+  pay: (id, data) => api.post(`/accounts/fixed/${id}/pay`, data),          // { payments: [{ due, amount, paid_on }], paid_by, note, part, new_amount }
+  undo: (id, entry_id) => api.post(`/accounts/fixed/${id}/undo`, { entry_id }),
+  link: (id, entry_id, due) => api.post(`/accounts/fixed/${id}/link`, { entry_id, due }),
+  unlink: (id, entry_id) => api.post(`/accounts/fixed/${id}/unlink`, { entry_id }),
+  skip: (id, due, why = '', undo = false) => api.post(`/accounts/fixed/${id}/skip`, { due, why, undo }),
+  ignore: (key) => api.post('/accounts/fixed/ignore', { key })
+};
+
 // Asking customers for the money they owe
 export const collectAPI = {
   list: (params = {}) => api.get('/accounts/collect', { params }),

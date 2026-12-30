@@ -7,6 +7,7 @@ from bson import ObjectId
 from fastapi import APIRouter, HTTPException, Request
 
 import collect
+import fixed_costs
 import money
 from approvals_inbox import pending_count
 from business_numbers import STREAMS, by_person, low_stock, sold, stock_value, summary, total, win_rate
@@ -70,6 +71,9 @@ async def get_dashboard_stats(request: Request):
     if user["role"] == "admin" or await check_module_permission(user, "module_credits", "create"):
         ask = (await collect.customers(db, loc))["summary"]
         stats["collect_today"], stats["collect_amount"], stats["promises_not_kept"] = ask["today"], ask["today_amount"], ask["not_kept"]
+        pay = [r["view"] for r in await fixed_costs.rows_of(db, loc) if r["view"]["open"]]
+        stats["fixed_to_pay"], stats["fixed_amount"], stats["fixed_names"] = len(pay), round(sum(v["open_amount"] for v in pay), 2), [v["name"] for v in sorted(pay, key=lambda v: v["open"][0]["due"])][:3]
+        stats["fixed_late"] = sum(1 for v in pay for d in v["open"] if d["state"] == "late")
     return stats
 
 

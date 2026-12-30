@@ -1,7 +1,7 @@
 /* Home: what to do now, how the month is going, and the latest projects. */
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { Activity, CalendarCheck, ChevronRight, ClipboardCheck, Clock, FileText, FolderKanban, FolderPlus, HandCoins, NotebookPen, Package, ShieldCheck, Users } from 'lucide-react';
+import { Activity, CalendarCheck, ChevronRight, ClipboardCheck, Clock, FileText, FolderKanban, FolderPlus, HandCoins, NotebookPen, Package, Repeat, ShieldCheck, Users } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { amcAPI, attendanceAPI, dailyReportsAPI, dashboardAPI, projectsAPI } from '../utils/api';
 import { MonthlyTargetPanel } from '../components/MonthlyTargetPanel';
@@ -47,6 +47,7 @@ function Today({ user, manager, sees, allowed }) {
     here && !here.record && new Date().getHours() < 20 && ['/dashboard/attendance', Clock, 'You haven’t checked in today', 'Your time and place are saved when you do', 'checkin-alert'],
     allowed('module_approvals') && waiting > 0 && ['/dashboard/approvals', ClipboardCheck, `${n(waiting, 'request waits', 'requests wait')} for your approval`, 'Quotations, purchases, leave and requests to delete', 'pending-approvals-alert'],
     stats?.collect_today > 0 && ['/dashboard/credits?section=dues&show=today', HandCoins, `${n(stats.collect_today, 'customer')} to ask for ${money(Math.round(stats.collect_amount))}`, stats.promises_not_kept > 0 ? `${n(stats.promises_not_kept, 'promise wasn’t', 'promises weren’t')} kept` : 'Late bills, and the days customers chose', 'collect-alert'],
+    stats?.fixed_to_pay > 0 && ['/dashboard/credits?section=fixed', Repeat, `${n(stats.fixed_to_pay, 'fixed cost')} to pay, ${money(Math.round(stats.fixed_amount))}`, `${stats.fixed_late > 0 ? `${stats.fixed_late} missed: ` : ''}${stats.fixed_names.join(', ')}${stats.fixed_to_pay > stats.fixed_names.length ? ' and more' : ''}`, 'fixed-costs-alert'],
     team && team.counts.missing + team.counts.draft > 0 && ['/dashboard/daily-report?tab=team', Users, `${team.counts.submitted} of ${team.counts.expected ?? team.rows.length} daily reports are in`, [team.counts.missing && `${team.counts.missing} not started`, team.counts.draft && `${team.counts.draft} saved but not sent`].filter(Boolean).join(', '), 'team-reports-alert'],
     allowed('module_inventory') && low > 0 && ['/dashboard/inventory?show=low', Package, `${n(low, 'item is', 'items are')} running low`, 'Order before the next installation', 'low-stock-alert'],
     mustReport && mine && mine.status !== 'submitted' && sees('/dashboard/daily-report') && ['/dashboard/daily-report', CalendarCheck, 'Your daily report isn’t sent yet', report, 'my-report-alert'],

@@ -143,7 +143,7 @@ async def without_branch(db) -> List[Dict[str, Any]]:
             add("projects", p, won_day(p), project_price(p), (p.get("customer") or {}).get("name"), p.get("created_by"), place.get("district"), place.get("address"))
     async for c in db.amc_contracts.find({**none, "status": {"$ne": "cancelled"}, "start_date": {"$gte": since}}, {"customer_name": 1, "annual_value": 1, "start_date": 1, "district": 1, "site_address": 1}):
         add("amc_contracts", c, str(c.get("start_date"))[:10], _f(c.get("annual_value")), c.get("customer_name"), None, c.get("district"), c.get("site_address"))
-    async for e in db.account_entries.find({**none, "entry_type": {"$in": list(money.EXPENSES)}, "entry_date": {"$gte": since}}, {"description": 1, "amount": 1, "entry_date": 1, "entered_by_id": 1, "target_district": 1}):
+    async for e in db.account_entries.find({**none, "shared": {"$ne": True}, "entry_type": {"$in": list(money.EXPENSES)}, "entry_date": {"$gte": since}}, {"description": 1, "amount": 1, "entry_date": 1, "entered_by_id": 1, "target_district": 1}):
         add("account_entries", e, str(e.get("entry_date"))[:10], _f(e.get("amount")), e.get("description") or "Expense", e.get("entered_by_id"), e.get("target_district"), e.get("description"))
     out.sort(key=lambda r: r["day"], reverse=True)
     return out

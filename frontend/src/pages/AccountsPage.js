@@ -9,11 +9,12 @@ import { PageHeader, PillTabs } from '../components/kit/PageBits';
 import { useLiveRefresh } from '../lib/liveSync';
 import Overview from '../components/accounts/Overview';
 import Movements from '../components/accounts/Movements';
+import Fixed from '../components/accounts/Fixed';
 import Dues from '../components/accounts/Dues';
 import Gst from '../components/accounts/Gst';
 import { CountDialog, ReceiveDialog, SpendDialog } from '../components/accounts/MoneyDialogs';
 
-const TABS = [['overview', 'Overview'], ['in', 'Money in'], ['out', 'Money out'], ['dues', 'Customer dues'], ['gst', 'GST']];
+const TABS = [['overview', 'Overview'], ['in', 'Money in'], ['out', 'Money out'], ['fixed', 'Fixed costs'], ['dues', 'Customer dues'], ['gst', 'GST']];
 const OLD = { customer: 'dues', credits: 'dues', accounts: 'overview', expenses: 'out' };       // links saved from the older page
 
 export default function AccountsPage() {
@@ -44,6 +45,7 @@ export default function AccountsPage() {
       <PillTabs tabs={TABS} value={tab} onChange={goto} label="Accounts" testid="accounts-tab" />
       {tab === 'overview' && <Overview refresh={refresh} onCount={(wallet, now, od) => setCount({ wallet, now, od })} goto={goto} />}
       {(tab === 'in' || tab === 'out') && <Movements key={tab} side={tab} refresh={refresh} onChanged={again} />}
+      {tab === 'fixed' && <Fixed refresh={refresh} onChanged={again} />}
       {tab === 'dues' && <Dues refresh={refresh} onChanged={again} />}
       {tab === 'gst' && <Gst refresh={refresh} onPaid={() => setSpend('gst_payment')} onChanged={again} />}
       <ReceiveDialog open={receive} onClose={() => setReceive(false)} onDone={again} />

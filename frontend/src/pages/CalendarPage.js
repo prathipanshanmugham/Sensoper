@@ -18,7 +18,7 @@ import { confirmAction } from '../components/kit/confirm';
 // one colour per kind of entry (categorical slots, fixed order) — every entry also carries its text label
 const SOURCES = {
   event: ['Events', '#2a78d6'], amc: ['AMC visits', '#1baf7a'], projects: ['Installations & crews', '#eb6834'], purchases: ['Purchases', '#eda100'],
-  hr: ['HR', '#6250d6'], loans: ['Loan EMIs', '#e87ba4'], brands: ['Trademarks & brands', '#008300'],
+  hr: ['HR', '#6250d6'], loans: ['Loan EMIs', '#e87ba4'], brands: ['Trademarks & brands', '#008300'], fixed_costs: ['Fixed costs', '#5b6b82'],
 };
 const TYPES = [['meeting', 'Meeting'], ['holiday', 'Holiday'], ['training', 'Training'], ['deadline', 'Deadline'], ['celebration', 'Celebration'], ['site', 'Site work'], ['other', 'Other']];
 const WEEK = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -129,7 +129,7 @@ export default function CalendarPage() {
     calendarAPI.range(start, end, show === 'all' ? null : show).then((r) => setItems(r.data.items)).catch((e) => { toast.error(errText(e, 'Could not load the calendar')); setItems([]); });
   }, [start, end, show]);
   useEffect(() => { load(); }, [load]);
-  useLiveRefresh(['calendar', 'hr', 'amc', 'loans', 'brands', 'purchases', 'projects'], load);
+  useLiveRefresh(['calendar', 'hr', 'amc', 'loans', 'brands', 'purchases', 'projects', 'money'], load);
   const byDay = useMemo(() => Object.fromEntries(days.map((d) => [d, (items || []).filter((it) => covers(it, d))])), [days, items]);
   const today = todayISO();
   const month = new Date(`${first}T00:00:00`).toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });

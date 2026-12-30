@@ -116,7 +116,7 @@ export function ReceiveDialog({ open, preset = null, among = null, own = false, 
 const OUT_KINDS = [['operational_expense', 'Running cost'], ['marketing_expense', 'Marketing'], ['vendor_payment', 'Supplier'], ['gst_payment', 'GST paid'], ['transfer', 'Between our accounts'], ['other_payment', 'Other']];
 const ACCOUNTS = [['cash', 'Cash'], ['bank', 'Bank'], ['od', 'Overdraft']];
 const OUT_HINT = {
-  operational_expense: 'Petrol, transport, rent, tools, office',
+  operational_expense: 'Petrol, transport, tools, office. Rent, EB, software and the like are quicker under Fixed costs.',
   marketing_expense: 'Counts towards what a new customer costs',
   vendor_payment: 'Pays a purchase order that is already entered. It isn’t counted as a cost again.',
   gst_payment: 'What was paid to the government for a month’s return',
@@ -166,9 +166,9 @@ export function SpendDialog({ open, entry = null, kind = 'operational_expense', 
       const body = { entry_type: t, entry_date: f.entry_date, amount, description: f.description || '', paid_by: f.paid_by, ...(t === 'marketing_expense' ? { marketing_channel: f.marketing_channel, campaign_name: f.campaign_name || '', target_district: f.target_district || '' } : {}),
         ...(['operational_expense', 'partner_payment'].includes(t) ? { project_id: f.project_id || '', cost_type: f.project_id ? f.cost_type || null : null } : {}),
         ...(ofBranch ? { location_id: f.location_id || 'all' } : {}), ...(t === 'transfer' ? { direction: f.direction } : {}), ...(t === 'vendor_payment' ? { vendor_name: f.vendor_name || '', po_number: f.po_number || '' } : {}) };
-      if (entry) await accountsAPI.update(entry.id, body); else await accountsAPI.create(body);
-      const wallet = t === 'transfer' ? null : f.paid_by === 'cash' ? 'cash' : null;
-      if (wallet) { const b = await accountsAPI.cashBook('cash').catch(() => null); toast.success(b ? `Saved. Cash in hand is now ${money(b.data.amount)}` : 'Saved'); } else toast.success('Saved');
+      const made = entry ? await accountsAPI.update(entry.id, body) : await accountsAPI.create(body), due = made.data?.fixed;          // the rent, typed here: it isn't asked for again
+      const wallet = t === 'transfer' ? null : f.paid_by === 'cash' ? 'cash' : null, b = wallet && await accountsAPI.cashBook('cash').catch(() => null);
+      toast.success(['Saved', due && `It counts as ${due.name} for ${due.label} under Fixed costs`, b && `Cash in hand is now ${money(b.data.amount)}`].filter(Boolean).join('. '));
       onDone?.(); onClose();
     } catch (e) { toast.error(errText(e, 'Could not save')); } finally { setBusy(false); }
   };

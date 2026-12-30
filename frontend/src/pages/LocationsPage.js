@@ -36,7 +36,7 @@ function BranchDialog({ branch, mayRemove, onClose, onDone }) {
   };
   const remove = async () => {
     if (!await confirmAction({ title: `Remove ${branch.name}?`, message: 'Its past projects and sales stay, and show under “All branches”.', confirmLabel: 'Remove', tone: 'danger' })) return;
-    try { await locationsAPI.remove(branch.id); toast.success('Branch removed'); onDone(); onClose(); } catch (e) { toast.error(errText(e, 'Could not remove it')); }
+    try { toast.success((await locationsAPI.remove(branch.id)).data.message || 'Branch removed'); onDone(); onClose(); } catch (e) { toast.error(errText(e, 'Could not remove it')); }
   };
   return (
     <Dialog open={!!branch} onOpenChange={(o) => !o && onClose()}>

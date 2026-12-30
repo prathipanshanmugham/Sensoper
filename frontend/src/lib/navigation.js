@@ -431,11 +431,12 @@ const RAW_SECTIONS = [
     id: 'money', label: 'Finance & insights', items: [
       {
         href: '/dashboard/credits', label: 'Accounts', icon: CreditCard, module: 'module_credits',
-        keywords: 'credits receivables payments expenses dues outstanding ageing promise collection overdraft od cash in hand bank balance gst receipt petty',
+        keywords: 'credits receivables payments expenses dues outstanding ageing promise collection overdraft od cash in hand bank balance gst receipt petty fixed costs recurring monthly rent eb electricity internet software subscription insurance renewal auditor',
         help: {
           what: 'Cash in hand, the bank balance, every rupee in and out, what customers still owe, and the GST to pay.',
           steps: ['Money received: pick the customer’s bill, and it comes off what they owe. Interest, loans and advances go under “Something else”.',
             'Money paid out: petrol, transport, marketing, a supplier, GST. Say how it was paid, so cash and bank stay right.',
+            'Fixed costs: enter the rent, EB, software or insurance once, with its day. You are reminded before it is due, one press on Paid puts it in the expenses, and missed months stay on the list.',
             'Count the cash or enter the bank balance now and then. It should match; if not, something wasn’t entered.',
             'Customer dues is one line per customer, the ones to ask today first. Tap one to call or remind them, note when they promised to pay, or record a payment.',
             'An overdraft shows its limit, what is used and what is left, each on its own.',
